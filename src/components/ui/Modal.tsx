@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useRef, useId } from "react";
 import { createPortal } from "react-dom";
-import { cn } from "@/lib/utils";
+import { cn } from "../../utils";
 import { X } from "lucide-react";
 
 export interface ModalHeaderProps {

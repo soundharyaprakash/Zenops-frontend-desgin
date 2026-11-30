@@ -48,11 +48,11 @@ export const THEME_TOKENS = {
         brandTint: "rgba(31, 107, 255, 0.18)",
       },
       dark: {
-        hairline: "rgba(255, 255, 255, 0.08)",
-        hairlineStrong: "rgba(255, 255, 255, 0.14)",
+        hairline: "transparent",
+        hairlineStrong: "transparent",
         brandTint: "rgba(31, 107, 255, 0.18)",
-        glassHairlineTop: "rgba(255, 255, 255, 0.20)",
-        glassHairlineBottom: "rgba(255, 255, 255, 0.04)",
+        glassHairlineTop: "transparent",
+        glassHairlineBottom: "transparent",
       },
     },
     text: {

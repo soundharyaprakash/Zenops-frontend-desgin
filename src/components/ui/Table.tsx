@@ -9,7 +9,7 @@ export function Table({
   ...props
 }: React.HTMLAttributes<HTMLTableElement>) {
   return (
-    <div className="w-full overflow-x-auto min-w-0 border border-border rounded-lg bg-surface">
+    <div className="w-full overflow-x-auto min-w-0 border border-border dark:border-transparent rounded-lg bg-surface">
       <table
         className={cn("w-full caption-bottom text-sm border-collapse text-left", className)}
         {...props}
@@ -28,7 +28,7 @@ export function TableHeader({
   return (
     <thead
       className={cn(
-        "bg-elevated/70 border-b border-border text-xs font-semibold text-secondary uppercase tracking-wider select-none",
+        "bg-elevated/70 border-b border-border dark:border-transparent text-xs font-semibold text-secondary uppercase tracking-wider select-none",
         className
       )}
       {...props}
@@ -44,7 +44,7 @@ export function TableBody({
   ...props
 }: React.HTMLAttributes<HTMLTableSectionElement>) {
   return (
-    <tbody className={cn("divide-y divide-border/60", className)} {...props}>
+    <tbody className={cn("divide-y divide-border/60 dark:divide-transparent", className)} {...props}>
       {children}
     </tbody>
   );
@@ -57,7 +57,7 @@ export function TableFooter({
 }: React.HTMLAttributes<HTMLTableSectionElement>) {
   return (
     <tfoot
-      className={cn("bg-elevated/40 border-t border-border font-medium text-secondary text-xs", className)}
+      className={cn("bg-elevated/40 border-t border-border dark:border-transparent font-medium text-secondary text-xs", className)}
       {...props}
     >
       {children}

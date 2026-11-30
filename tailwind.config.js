@@ -14,6 +14,9 @@ module.exports = {
   ],
   theme: {
     extend: {
+      borderColor: {
+        DEFAULT: "var(--border)",
+      },
       colors: {
         // Core Jira/Atlassian Structural Tokens
         app: "var(--bg-app)",

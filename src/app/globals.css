@@ -71,9 +71,9 @@
   --overlay: #1C263D;
   --sunken: #080D18;
 
-  /* Subtle Hairline Borders: No harsh white borders in dark mode */
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  /* Seamless Dark Surfaces: Remove all harsh white border lines on boxes, cards and tables */
+  --border: transparent;
+  --border-strong: transparent;
   --border-brand-tint: rgba(31, 107, 255, 0.18);
 
   --text-default: #F8FAFC;
@@ -383,5 +383,35 @@ label {
   .dark .btn-glass-secondary {
     background: #161F33 !important;
   }
+}
+
+/* =========================================================================
+   DARK MODE: Remove harsh white border lines on all tables, cards, and box containers
+   ========================================================================= */
+.dark table,
+.dark table thead,
+.dark table tbody,
+.dark table tfoot,
+.dark table tr,
+.dark table th,
+.dark table td {
+  border-color: transparent !important;
+}
+
+.dark .divide-border > :not([hidden]) ~ :not([hidden]),
+.dark .divide-border\/60 > :not([hidden]) ~ :not([hidden]),
+.dark .divide-border\/70 > :not([hidden]) ~ :not([hidden]),
+.dark .divide-border\/80 > :not([hidden]) ~ :not([hidden]) {
+  border-color: transparent !important;
+}
+
+.dark .border-border,
+.dark .border-border-strong,
+.dark [class*="border-border/"] {
+  border-color: transparent !important;
+}
+
+.dark .card {
+  border-color: transparent;
 }
 

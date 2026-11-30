@@ -11,8 +11,8 @@ export function Card({ className, hoverEffect = false, children, ...props }: Car
   return (
     <div
       className={cn(
-        "bg-surface rounded-card border border-border shadow-card dark:shadow-none transition-all duration-200 overflow-hidden text-default",
-        hoverEffect && "hover:border-border-strong hover:shadow-raised dark:hover:shadow-none hover:-translate-y-0.5 cursor-pointer",
+        "bg-surface rounded-card border border-border dark:border-transparent shadow-card dark:shadow-none transition-all duration-200 overflow-hidden text-default",
+        hoverEffect && "hover:border-border-strong dark:hover:border-transparent hover:shadow-raised dark:hover:shadow-none hover:-translate-y-0.5 cursor-pointer",
         className
       )}
       {...props}
@@ -30,7 +30,7 @@ export function CardHeader({
   return (
     <div
       className={cn(
-        "px-5 py-3.5 border-b border-border flex items-center justify-between gap-3 bg-surface",
+        "px-5 py-3.5 border-b border-border dark:border-transparent flex items-center justify-between gap-3 bg-surface",
         className
       )}
       {...props}

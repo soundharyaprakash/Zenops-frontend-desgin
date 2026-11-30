@@ -40,7 +40,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { TrustScoreRing } from "@/components/ui/TrustScoreRing";
 import { InfoHint } from "@/components/ui/InfoHint";
-import { Modal } from "@/components/ui/Modal";
+import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
 import { cn } from "@/lib/utils";
 import { usePermission } from "@/components/rbac/usePermission";
@@ -1060,41 +1060,62 @@ export function BusinessServicesView() {
         <Modal
           isOpen={Boolean(selectedServiceForModal)}
           onClose={() => setSelectedServiceForModal(null)}
-          title={`Mapped Infrastructure: ${selectedServiceForModal.canonicalName}`}
-          description={`${selectedServiceForModal.ciCount} configuration items connected through the CMDB dependency graph.`}
-          maxWidth="2xl"
+          size="2xl"
+          header={
+            <ModalHeader
+              title={`Mapped Infrastructure: ${selectedServiceForModal.canonicalName}`}
+              description={`${selectedServiceForModal.ciCount} configuration items connected through the CMDB dependency graph.`}
+              onClose={() => setSelectedServiceForModal(null)}
+            />
+          }
+          footer={
+            <ModalFooter
+              link={
+                <Link
+                  href={`/relationships?ci=${selectedServiceForModal.id}`}
+                  className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
+                >
+                  View Full Topology Graph <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              }
+            >
+              <Button size="sm" variant="secondary" onClick={() => setSelectedServiceForModal(null)}>
+                Close
+              </Button>
+            </ModalFooter>
+          }
         >
-          <div className="space-y-4 pt-2">
-            {/* Breakdown summary by class */}
-            <div className="p-3 rounded-lg bg-sunken border border-border/60">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block mb-2">
-                Class Distribution Summary
-              </span>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                {Object.entries(selectedServiceForModal.ciCountByClass).map(([cls, count]) => (
-                  <div key={cls} className="p-2 rounded bg-surface border border-border">
-                    <span className="text-text-muted text-[11px] block truncate">{cls}</span>
-                    <span className="font-mono font-bold text-text-default text-sm">
-                      {count} node{count > 1 ? "s" : ""}
-                    </span>
-                  </div>
-                ))}
-              </div>
+          {/* Breakdown summary by class */}
+          <div className="p-3.5 rounded-lg bg-sunken border border-border">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block mb-2">
+              Class Distribution Summary
+            </span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              {Object.entries(selectedServiceForModal.ciCountByClass).map(([cls, count]) => (
+                <div key={cls} className="p-2.5 rounded bg-surface border border-border">
+                  <span className="text-text-muted text-[11px] block truncate">{cls}</span>
+                  <span className="font-mono font-bold text-text-default text-sm">
+                    {count} node{count > 1 ? "s" : ""}
+                  </span>
+                </div>
+              ))}
             </div>
+          </div>
 
-            {/* List of Connected CIs */}
+          {/* List of Connected CIs */}
+          <div className="space-y-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block">
+              Connected CI Nodes
+            </span>
             <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block">
-                Connected CI Nodes
-              </span>
               {selectedServiceForModal.dependentCIs.map((ci) => (
                 <div
                   key={ci.id}
-                  className="p-2.5 rounded-md border border-border/60 bg-surface hover:bg-sunken flex items-center justify-between gap-3 text-xs"
+                  className="p-2.5 rounded-md border border-border bg-surface hover:bg-sunken flex items-center justify-between gap-3 text-xs transition-colors"
                 >
-                  <div className="space-y-0.5 min-w-0">
+                  <div className="space-y-0.5 min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-text-default">
+                      <span className="font-mono text-xs font-semibold text-text-default shrink-0">
                         {ci.id}
                       </span>
                       <span className="text-text-secondary truncate">{ci.name}</span>
@@ -1119,19 +1140,6 @@ export function BusinessServicesView() {
                   </div>
                 </div>
               ))}
-            </div>
-
-            {/* Modal Footer Actions */}
-            <div className="pt-3 border-t border-border flex items-center justify-between">
-              <Link
-                href={`/relationships?ci=${selectedServiceForModal.id}`}
-                className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
-              >
-                View Full Topology Graph <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-              <Button size="sm" variant="secondary" onClick={() => setSelectedServiceForModal(null)}>
-                Close
-              </Button>
             </div>
           </div>
         </Modal>

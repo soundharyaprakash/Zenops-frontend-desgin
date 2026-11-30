@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import {
   getAllRoles,
   saveCustomRole,
@@ -1029,377 +1030,337 @@ export default function RolesManagementPage() {
       </div>
 
       {/* What-If Role Assignment Modal */}
-      {whatIfModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-lg w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2">
-                <HelpCircle className="w-5 h-5 text-primary" />
-                <h3 className="text-base font-bold text-default">What-If Role Assignment Preview</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setWhatIfModalOpen(false)}
-                className="text-muted hover:text-default text-sm"
+      <Modal
+        isOpen={whatIfModalOpen}
+        onClose={() => setWhatIfModalOpen(false)}
+        title="What-If Role Assignment Preview"
+        size="lg"
+        footer={
+          <ModalFooter>
+            <Button variant="primary" size="sm" onClick={() => setWhatIfModalOpen(false)}>
+              Close Preview
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-secondary">
+            Simulate granting a role to an active user to inspect incremental permissions and proactively detect Separation of Duties (SoD) conflicts before applying.
+          </p>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="font-semibold text-default block">Select Target User:</label>
+              <select
+                value={whatIfUserId}
+                onChange={(e) => setWhatIfUserId(e.target.value)}
+                className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-default"
               >
-                ✕
-              </button>
+                {RoleHoldersService.getAllHolders().map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name} ({h.roleKey})
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <div className="space-y-3 text-xs">
-              <p className="text-secondary">
-                Simulate granting a role to an active user to inspect incremental permissions and proactively detect Separation of Duties (SoD) conflicts before applying.
-              </p>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="font-semibold text-default block">Select Target User:</label>
-                  <select
-                    value={whatIfUserId}
-                    onChange={(e) => setWhatIfUserId(e.target.value)}
-                    className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-default"
-                  >
-                    {RoleHoldersService.getAllHolders().map((h) => (
-                      <option key={h.id} value={h.id}>
-                        {h.name} ({h.roleKey})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="font-semibold text-default block">Select Role to Add:</label>
-                  <select
-                    value={whatIfRoleKey}
-                    onChange={(e) => setWhatIfRoleKey(e.target.value)}
-                    className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-default"
-                  >
-                    {Object.values(roles).map((r) => (
-                      <option key={r.key} value={r.key}>
-                        {r.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Simulation Result */}
-              <div className="p-3.5 rounded-lg border border-border bg-sunken space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-default">Simulation Verdict:</span>
-                  {whatIfEval.wouldBlock ? (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/10 text-rose-600 border border-rose-500/20">
-                      BLOCKED BY SOD
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
-                      PERMITTED
-                    </span>
-                  )}
-                </div>
-
-                <div className="text-[11px] space-y-1">
-                  <p>
-                    <span className="text-muted">Current user permissions:</span>{" "}
-                    <span className="font-semibold text-default">{whatIfEval.currentCount} permissions</span>
-                  </p>
-                  <p>
-                    <span className="text-muted">Incremental permissions gained:</span>{" "}
-                    <span className="font-semibold text-primary">
-                      +{whatIfEval.incrementalPerms.length} ({whatIfEval.incrementalPerms.join(", ") || "none"})
-                    </span>
-                  </p>
-                </div>
-
-                {whatIfEval.conflicts.length > 0 && (
-                  <div className="p-2.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-800 dark:text-rose-200 space-y-1">
-                    <span className="font-bold block">Toxic SoD Conflicts Detected:</span>
-                    {whatIfEval.conflicts.map((c, i) => (
-                      <p key={i} className="text-[10px] leading-relaxed">
-                        &bull; {c.reason}
-                      </p>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="pt-3 border-t border-border flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => setWhatIfModalOpen(false)}>
-                Close Preview
-              </Button>
+            <div className="space-y-1">
+              <label className="font-semibold text-default block">Select Role to Add:</label>
+              <select
+                value={whatIfRoleKey}
+                onChange={(e) => setWhatIfRoleKey(e.target.value)}
+                className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-default"
+              >
+                {Object.values(roles).map((r) => (
+                  <option key={r.key} value={r.key}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
+
+          {/* Simulation Result */}
+          <div className="p-3.5 rounded-lg border border-border bg-sunken space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-default">Simulation Verdict:</span>
+              {whatIfEval.wouldBlock ? (
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/10 text-rose-600 border border-rose-500/20">
+                  BLOCKED BY SOD
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+                  PERMITTED
+                </span>
+              )}
+            </div>
+
+            <div className="text-[11px] space-y-1">
+              <p>
+                <span className="text-muted">Current user permissions:</span>{" "}
+                <span className="font-semibold text-default">{whatIfEval.currentCount} permissions</span>
+              </p>
+              <p>
+                <span className="text-muted">Incremental permissions gained:</span>{" "}
+                <span className="font-semibold text-primary">
+                  +{whatIfEval.incrementalPerms.length} ({whatIfEval.incrementalPerms.join(", ") || "none"})
+                </span>
+              </p>
+            </div>
+
+            {whatIfEval.conflicts.length > 0 && (
+              <div className="p-2.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-800 dark:text-rose-200 space-y-1">
+                <span className="font-bold block">Toxic SoD Conflicts Detected:</span>
+                {whatIfEval.conflicts.map((c, i) => (
+                  <p key={i} className="text-[10px] leading-relaxed">
+                    &bull; {c.reason}
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
-      )}
+      </Modal>
 
       {/* SoD Exceptions Report Modal */}
-      {sodReportOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-xl w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-5 h-5 text-amber-600" />
-                <h3 className="text-base font-bold text-default">
-                  Separation of Duties (SoD) Exceptions Audit Report
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSodReportOpen(false)}
-                className="text-muted hover:text-default text-sm"
-              >
-                ✕
-              </button>
-            </div>
+      <Modal
+        isOpen={sodReportOpen}
+        onClose={() => setSodReportOpen(false)}
+        title="Separation of Duties (SoD) Exceptions Audit Report"
+        size="xl"
+        footer={
+          <ModalFooter>
+            <Button variant="primary" size="sm" onClick={() => setSodReportOpen(false)}>
+              Dismiss Report
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-secondary">
+            Comprehensive security scan across all active users, SSO directory group mappings, and temporary Just-In-Time elevations to identify combined toxic privilege combinations.
+          </p>
 
-            <div className="space-y-3 text-xs">
-              <p className="text-secondary">
-                Comprehensive security scan across all active users, SSO directory group mappings, and temporary Just-In-Time elevations to identify combined toxic privilege combinations.
+          <div className="space-y-2">
+            {/* Seeded findings */}
+            <div className="p-3 rounded-lg border border-rose-500/30 bg-rose-500/5 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-rose-700 dark:text-rose-300">
+                  Michael Vance (mvance.legacy@zenops.local)
+                </span>
+                <span className="text-[10px] font-bold text-rose-600 bg-rose-500/10 px-1.5 py-0.2 rounded border border-rose-500/20">
+                  CRITICAL RISK
+                </span>
+              </div>
+              <p className="text-secondary text-[11px]">
+                User possesses Administrator role while holding legacy DBA-Team approvals. Inactive for 118 days.
               </p>
-
-              <div className="space-y-2">
-                {/* Seeded findings */}
-                <div className="p-3 rounded-lg border border-rose-500/30 bg-rose-500/5 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-rose-700 dark:text-rose-300">
-                      Michael Vance (mvance.legacy@zenops.local)
-                    </span>
-                    <span className="text-[10px] font-bold text-rose-600 bg-rose-500/10 px-1.5 py-0.2 rounded border border-rose-500/20">
-                      CRITICAL RISK
-                    </span>
-                  </div>
-                  <p className="text-secondary text-[11px]">
-                    User possesses Administrator role while holding legacy DBA-Team approvals. Inactive for 118 days.
-                  </p>
-                  <p className="text-[10px] font-mono text-muted">
-                    Remediation: Revoke standing Administrator assignment; mandate JIT elevation for maintenance.
-                  </p>
-                </div>
-
-                <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-emerald-700 dark:text-emerald-300">
-                      Standard Directory Users (11 Profiles Checked)
-                    </span>
-                    <span className="text-[10px] font-bold text-emerald-600 bg-emerald-500/10 px-1.5 py-0.2 rounded border border-emerald-500/20">
-                      COMPLIANT
-                    </span>
-                  </div>
-                  <p className="text-secondary text-[11px]">
-                    All other users conform strictly to single-persona role boundaries without toxic privilege overlap.
-                  </p>
-                </div>
-              </div>
+              <p className="text-[10px] font-mono text-muted">
+                Remediation: Revoke standing Administrator assignment; mandate JIT elevation for maintenance.
+              </p>
             </div>
 
-            <div className="pt-3 border-t border-border flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => setSodReportOpen(false)}>
-                Dismiss Report
-              </Button>
+            <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                  Standard Directory Users (11 Profiles Checked)
+                </span>
+                <span className="text-[10px] font-bold text-emerald-600 bg-emerald-500/10 px-1.5 py-0.2 rounded border border-emerald-500/20">
+                  COMPLIANT
+                </span>
+              </div>
+              <p className="text-secondary text-[11px]">
+                All other users conform strictly to single-persona role boundaries without toxic privilege overlap.
+              </p>
             </div>
           </div>
         </div>
-      )}
+      </Modal>
 
       {/* Copy Role Modal */}
-      {copyModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-2xl w-full p-6 space-y-5 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2">
-                <Copy className="w-4 h-4 text-primary" />
-                <h3 className="text-base font-bold text-default">
-                  Clone Role: {targetCopyRole?.name}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCopyModalOpen(false)}
-                className="text-muted hover:text-default text-sm"
-              >
-                ✕
-              </button>
+      <Modal
+        isOpen={copyModalOpen}
+        onClose={() => setCopyModalOpen(false)}
+        title={`Clone Role: ${targetCopyRole?.name ?? ""}`}
+        size="2xl"
+        footer={
+          <ModalFooter>
+            <Button variant="secondary" size="sm" type="button" onClick={() => setCopyModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" size="sm" type="submit" form="custom-role-form">
+              Save Custom Role
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <form id="custom-role-form" onSubmit={handleSaveCustomRole} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">Custom Role Name *</label>
+            <input
+              type="text"
+              value={newRoleName}
+              onChange={(e) => setNewRoleName(e.target.value)}
+              required
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">Description</label>
+            <textarea
+              rows={2}
+              value={newRoleDesc}
+              onChange={(e) => setNewRoleDesc(e.target.value)}
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+            />
+          </div>
+
+          {/* Item 1: Enforced Scope Boundary Configuration */}
+          <div className="p-3 bg-sunken/60 rounded-lg border border-border space-y-3">
+            <div className="flex items-center gap-2">
+              <Globe className="w-4 h-4 text-primary" />
+              <h4 className="text-xs font-bold text-default">Scope Boundary Configuration</h4>
             </div>
 
-            <form onSubmit={handleSaveCustomRole} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">Custom Role Name *</label>
-                <input
-                  type="text"
-                  value={newRoleName}
-                  onChange={(e) => setNewRoleName(e.target.value)}
-                  required
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">Description</label>
-                <textarea
-                  rows={2}
-                  value={newRoleDesc}
-                  onChange={(e) => setNewRoleDesc(e.target.value)}
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-
-              {/* Item 1: Enforced Scope Boundary Configuration */}
-              <div className="p-3 bg-sunken/60 rounded-lg border border-border space-y-3">
-                <div className="flex items-center gap-2">
-                  <Globe className="w-4 h-4 text-primary" />
-                  <h4 className="text-xs font-bold text-default">Scope Boundary Configuration</h4>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-default block">
-                      Base Scope Mode *
-                    </label>
-                    <select
-                      value={customScopeType}
-                      onChange={(e) => setCustomScopeType(e.target.value)}
-                      className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                    >
-                      <option value="whole_tenant">Whole Tenant</option>
-                      <option value="owned_by_my_groups">Owned by my groups (owner_group IN $user.groups)</option>
-                      <option value="service_scoped">Service Scoped (service IN $user.services)</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-default block">
-                      Environment Constraint
-                    </label>
-                    <select
-                      value={selectedEnvScope}
-                      onChange={(e) => setSelectedEnvScope(e.target.value as any)}
-                      className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                    >
-                      <option value="all">All Environments (Prod + Non-Prod)</option>
-                      <option value="production">Production Only</option>
-                      <option value="non_production">Non-Production Only (Staging, QA, Dev)</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Region constraints */}
-                <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-default flex items-center justify-between">
-                    <span className="flex items-center gap-1">
-                      <MapPin className="w-3 h-3 text-muted" /> Region Constraints
-                    </span>
-                    <span className="text-[10px] text-muted">
-                      {selectedRegions.length === 0 ? "Global / All Regions" : `${selectedRegions.length} selected`}
-                    </span>
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {["us-east-1", "us-west-2", "eu-west-1", "ap-southeast-1"].map((reg) => {
-                      const isSelected = selectedRegions.includes(reg);
-                      return (
-                        <button
-                          key={reg}
-                          type="button"
-                          onClick={() => {
-                            if (isSelected) {
-                              setSelectedRegions(selectedRegions.filter((r) => r !== reg));
-                            } else {
-                              setSelectedRegions([...selectedRegions, reg]);
-                            }
-                          }}
-                          className={cn(
-                            "px-2 py-0.5 rounded text-[11px] font-mono transition-colors border",
-                            isSelected
-                              ? "bg-primary text-white border-primary"
-                              : "bg-surface text-secondary border-border hover:bg-sunken"
-                          )}
-                        >
-                          {reg}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* CI Class constraints */}
-                <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-default flex items-center justify-between">
-                    <span className="flex items-center gap-1">
-                      <Layers className="w-3 h-3 text-muted" /> CI Class Constraints
-                    </span>
-                    <span className="text-[10px] text-muted">
-                      {selectedClasses.length === 0 ? "All Classes Allowed" : `${selectedClasses.length} selected`}
-                    </span>
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {["Server/VM", "Database", "Network Router/Switch", "Cloud Service", "Application"].map((cls) => {
-                      const isSelected = selectedClasses.includes(cls);
-                      return (
-                        <button
-                          key={cls}
-                          type="button"
-                          onClick={() => {
-                            if (isSelected) {
-                              setSelectedClasses(selectedClasses.filter((c) => c !== cls));
-                            } else {
-                              setSelectedClasses([...selectedClasses, cls]);
-                            }
-                          }}
-                          className={cn(
-                            "px-2 py-0.5 rounded text-[11px] transition-colors border",
-                            isSelected
-                              ? "bg-primary text-white border-primary"
-                              : "bg-surface text-secondary border-border hover:bg-sunken"
-                          )}
-                        >
-                          {cls}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-default block">
-                  Selected Permissions ({selectedPerms.length})
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-default block">
+                  Base Scope Mode *
                 </label>
-                <div className="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto border border-border p-2 rounded-md bg-sunken/40">
-                  {ALL_PERMISSIONS.map((perm) => {
-                    const checked = selectedPerms.includes(perm);
-                    return (
-                      <label
-                        key={perm}
-                        className={cn(
-                          "flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs select-none transition-colors",
-                          checked ? "bg-selected/70 text-primary font-medium" : "hover:bg-sunken text-secondary"
-                        )}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => togglePermission(perm)}
-                          className="rounded border-border text-primary h-3.5 w-3.5"
-                        />
-                        <span className="font-mono text-[11px] truncate">{perm}</span>
-                      </label>
-                    );
-                  })}
-                </div>
+                <select
+                  value={customScopeType}
+                  onChange={(e) => setCustomScopeType(e.target.value)}
+                  className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  <option value="whole_tenant">Whole Tenant</option>
+                  <option value="owned_by_my_groups">Owned by my groups (owner_group IN $user.groups)</option>
+                  <option value="service_scoped">Service Scoped (service IN $user.services)</option>
+                </select>
               </div>
 
-              <div className="pt-3 border-t border-border flex items-center justify-end gap-2">
-                <Button variant="secondary" size="sm" type="button" onClick={() => setCopyModalOpen(false)}>
-                  Cancel
-                </Button>
-                <Button variant="primary" size="sm" type="submit">
-                  Save Custom Role
-                </Button>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-default block">
+                  Environment Constraint
+                </label>
+                <select
+                  value={selectedEnvScope}
+                  onChange={(e) => setSelectedEnvScope(e.target.value as any)}
+                  className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  <option value="all">All Environments (Prod + Non-Prod)</option>
+                  <option value="production">Production Only</option>
+                  <option value="non_production">Non-Production Only (Staging, QA, Dev)</option>
+                </select>
               </div>
-            </form>
+            </div>
+
+            {/* Region constraints */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-default flex items-center justify-between">
+                <span className="flex items-center gap-1">
+                  <MapPin className="w-3 h-3 text-muted" /> Region Constraints
+                </span>
+                <span className="text-[10px] text-muted">
+                  {selectedRegions.length === 0 ? "Global / All Regions" : `${selectedRegions.length} selected`}
+                </span>
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {["us-east-1", "us-west-2", "eu-west-1", "ap-southeast-1"].map((reg) => {
+                  const isSelected = selectedRegions.includes(reg);
+                  return (
+                    <button
+                      key={reg}
+                      type="button"
+                      onClick={() => {
+                        if (isSelected) {
+                          setSelectedRegions(selectedRegions.filter((r) => r !== reg));
+                        } else {
+                          setSelectedRegions([...selectedRegions, reg]);
+                        }
+                      }}
+                      className={cn(
+                        "px-2 py-0.5 rounded text-[11px] font-mono transition-colors border",
+                        isSelected
+                          ? "bg-primary text-white border-primary"
+                          : "bg-surface text-secondary border-border hover:bg-sunken"
+                      )}
+                    >
+                      {reg}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* CI Class constraints */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-default flex items-center justify-between">
+                <span className="flex items-center gap-1">
+                  <Layers className="w-3 h-3 text-muted" /> CI Class Constraints
+                </span>
+                <span className="text-[10px] text-muted">
+                  {selectedClasses.length === 0 ? "All Classes Allowed" : `${selectedClasses.length} selected`}
+                </span>
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {["Server/VM", "Database", "Network Router/Switch", "Cloud Service", "Application"].map((cls) => {
+                  const isSelected = selectedClasses.includes(cls);
+                  return (
+                    <button
+                      key={cls}
+                      type="button"
+                      onClick={() => {
+                        if (isSelected) {
+                          setSelectedClasses(selectedClasses.filter((c) => c !== cls));
+                        } else {
+                          setSelectedClasses([...selectedClasses, cls]);
+                        }
+                      }}
+                      className={cn(
+                        "px-2 py-0.5 rounded text-[11px] transition-colors border",
+                        isSelected
+                          ? "bg-primary text-white border-primary"
+                          : "bg-surface text-secondary border-border hover:bg-sunken"
+                      )}
+                    >
+                      {cls}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-default block">
+              Selected Permissions ({selectedPerms.length})
+            </label>
+            <div className="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto border border-border p-2 rounded-md bg-sunken/40">
+              {ALL_PERMISSIONS.map((perm) => {
+                const checked = selectedPerms.includes(perm);
+                return (
+                  <label
+                    key={perm}
+                    className={cn(
+                      "flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs select-none transition-colors",
+                      checked ? "bg-selected/70 text-primary font-medium" : "hover:bg-sunken text-secondary"
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => togglePermission(perm)}
+                      className="rounded border-border text-primary h-3.5 w-3.5"
+                    />
+                    <span className="font-mono text-[11px] truncate">{perm}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

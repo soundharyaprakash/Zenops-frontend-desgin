@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Users, Plus, Shield, ArrowRight, RefreshCw, Layers, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import {
   GroupMappingService,
   GroupRoleMapping,
@@ -215,85 +216,76 @@ export default function GroupMappingPage() {
       </div>
 
       {/* Add Mapping Modal */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-md w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <h3 className="text-base font-bold text-default">Add Group Role Mapping</h3>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="text-muted hover:text-default text-sm"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateMapping} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">Directory Group Name *</label>
-                <input
-                  type="text"
-                  placeholder="e.g. SRE-Database-Owners"
-                  value={newGroup}
-                  onChange={(e) => setNewGroup(e.target.value)}
-                  required
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">Target CMDB Role *</label>
-                <select
-                  value={selectedRoleKey}
-                  onChange={(e) => setSelectedRoleKey(e.target.value)}
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                >
-                  {Object.values(roles).map((r) => (
-                    <option key={r.key} value={r.key}>
-                      {r.name} ({r.permissions.length} perms)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">Sync Source</label>
-                <select
-                  value={syncSource}
-                  onChange={(e) => setSyncSource(e.target.value as any)}
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none"
-                >
-                  <option value="Okta SCIM">Okta SCIM 2.0</option>
-                  <option value="Azure AD SAML">Microsoft Entra ID (Azure AD)</option>
-                  <option value="Google Workspace OIDC">Google Workspace OIDC</option>
-                  <option value="Local LDAP">Corporate LDAP / Active Directory</option>
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">Description</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Database cluster technical custodians"
-                  value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-
-              <div className="pt-3 border-t border-border flex items-center justify-end gap-2">
-                <Button variant="secondary" size="sm" type="button" onClick={() => setModalOpen(false)}>
-                  Cancel
-                </Button>
-                <Button variant="primary" size="sm" type="submit">
-                  Save Mapping
-                </Button>
-              </div>
-            </form>
+      <Modal
+        isOpen={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title="Add Group Role Mapping"
+        size="md"
+        footer={
+          <ModalFooter>
+            <Button variant="secondary" size="sm" type="button" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" size="sm" type="submit" form="group-mapping-form">
+              Save Mapping
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <form id="group-mapping-form" onSubmit={handleCreateMapping} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">Directory Group Name *</label>
+            <input
+              type="text"
+              placeholder="e.g. SRE-Database-Owners"
+              value={newGroup}
+              onChange={(e) => setNewGroup(e.target.value)}
+              required
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+            />
           </div>
-        </div>
-      )}
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">Target CMDB Role *</label>
+            <select
+              value={selectedRoleKey}
+              onChange={(e) => setSelectedRoleKey(e.target.value)}
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+            >
+              {Object.values(roles).map((r) => (
+                <option key={r.key} value={r.key}>
+                  {r.name} ({r.permissions.length} perms)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">Sync Source</label>
+            <select
+              value={syncSource}
+              onChange={(e) => setSyncSource(e.target.value as any)}
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none"
+            >
+              <option value="Okta SCIM">Okta SCIM 2.0</option>
+              <option value="Azure AD SAML">Microsoft Entra ID (Azure AD)</option>
+              <option value="Google Workspace OIDC">Google Workspace OIDC</option>
+              <option value="Local LDAP">Corporate LDAP / Active Directory</option>
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">Description</label>
+            <input
+              type="text"
+              placeholder="e.g. Database cluster technical custodians"
+              value={newDesc}
+              onChange={(e) => setNewDesc(e.target.value)}
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+            />
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

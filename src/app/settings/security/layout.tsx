@@ -9,6 +9,7 @@ import { AccessDenied } from "@/components/rbac/AccessDenied";
 import { PERMISSIONS, RbacConfig, RbacMode, RbacModeDetails, AccessAuditService, AccessAlert } from "@/lib/rbac";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { cn } from "@/lib/utils";
 
 export default function SecurityLayout({ children }: { children: React.ReactNode }) {
@@ -274,193 +275,166 @@ export default function SecurityLayout({ children }: { children: React.ReactNode
       <div className="flex-1 p-6 max-w-7xl w-full mx-auto">{children}</div>
 
       {/* Enforcement Mode Switch Modal with Dual-Custody Approval */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-lg w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2">
-                <SlidersHorizontal className="w-4 h-4 text-primary" />
-                <h3 className="text-base font-bold text-default">
-                  Change Enforcement Policy Mode
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="text-muted hover:text-default text-sm"
+      <Modal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        dismissible={false}
+        title="Change Enforcement Policy Mode"
+        size="lg"
+        footer={
+          <ModalFooter>
+            <Button variant="secondary" size="sm" type="button" onClick={() => setIsModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" size="sm" type="submit" form="enforcement-mode-form">
+              Confirm & Log Mode Change
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <form id="enforcement-mode-form" onSubmit={handleConfirmModeChange} className="space-y-4">
+          <div className="p-3 bg-sunken rounded-lg border border-border text-xs space-y-1">
+            <p className="font-semibold text-default">
+              Switching to:{" "}
+              <span
+                className={
+                  targetMode === "enforce"
+                    ? "text-emerald-600 font-bold"
+                    : "text-amber-600 font-bold"
+                }
               >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleConfirmModeChange} className="space-y-4">
-              <div className="p-3 bg-sunken rounded-lg border border-border text-xs space-y-1">
-                <p className="font-semibold text-default">
-                  Switching to:{" "}
-                  <span
-                    className={
-                      targetMode === "enforce"
-                        ? "text-emerald-600 font-bold"
-                        : "text-amber-600 font-bold"
-                    }
-                  >
-                    {targetMode === "enforce" ? "Enforcing (Blocking)" : "Audit-only (Permissive)"}
-                  </span>
-                </p>
-                <p className="text-secondary">
-                  {targetMode === "audit-only"
-                    ? "In Audit-only mode, policies will evaluate and log violations to the audit stream, but requests will proceed without blocking. Audit-only mode is strictly time-limited."
-                    : "Strict least-privilege mode. All policy violations, SoD conflicts, and tenant mismatches are blocked."}
-                </p>
-              </div>
-
-              {targetMode === "audit-only" && (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-default block">
-                    Time-Limit Duration (Auto-Reverts to Enforcing)
-                  </label>
-                  <select
-                    value={durationHours}
-                    onChange={(e) => setDurationHours(Number(e.target.value))}
-                    className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                  >
-                    <option value={1}>1 Hour (Quick diagnosis)</option>
-                    <option value={4}>4 Hours (Standard diagnostic window)</option>
-                    <option value={8}>8 Hours (Full shift testing)</option>
-                    <option value={24}>24 Hours (Maintenance cycle)</option>
-                  </select>
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">
-                  Business Justification (Mandatory Audit Requirement) *
-                </label>
-                <textarea
-                  rows={2}
-                  value={changeReason}
-                  onChange={(e) => setChangeReason(e.target.value)}
-                  required
-                  placeholder="Detail why the enforcement mode is being adjusted..."
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block flex items-center gap-1.5">
-                  <UserCheck className="w-3.5 h-3.5 text-primary" />
-                  Dual-Custody Second Approver (Simulated Independent Manager) *
-                </label>
-                <select
-                  value={secondApprover}
-                  onChange={(e) => setSecondApprover(e.target.value)}
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                >
-                  <option value="David Chen (CMDB Manager)">David Chen (CMDB Manager)</option>
-                  <option value="Marcus Vance (CMDB Manager)">Marcus Vance (CMDB Manager)</option>
-                  <option value="Rachel Moore (Lead Auditor)">Rachel Moore (Lead Auditor)</option>
-                  <option value="Priya Sharma (Data Steward Lead)">Priya Sharma (Data Steward Lead)</option>
-                </select>
-                <p className="text-[10px] text-muted">
-                  Per Zero Trust policy, modifying the core enforcement posture requires verification from an authorized second custodian.
-                </p>
-              </div>
-
-              <div className="pt-3 border-t border-border flex items-center justify-end gap-2">
-                <Button variant="secondary" size="sm" type="button" onClick={() => setIsModalOpen(false)}>
-                  Cancel
-                </Button>
-                <Button variant="primary" size="sm" type="submit">
-                  Confirm & Log Mode Change
-                </Button>
-              </div>
-            </form>
+                {targetMode === "enforce" ? "Enforcing (Blocking)" : "Audit-only (Permissive)"}
+              </span>
+            </p>
+            <p className="text-secondary">
+              {targetMode === "audit-only"
+                ? "In Audit-only mode, policies will evaluate and log violations to the audit stream, but requests will proceed without blocking. Audit-only mode is strictly time-limited."
+                : "Strict least-privilege mode. All policy violations, SoD conflicts, and tenant mismatches are blocked."}
+            </p>
           </div>
-        </div>
-      )}
+
+          {targetMode === "audit-only" && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-default block">
+                Time-Limit Duration (Auto-Reverts to Enforcing)
+              </label>
+              <select
+                value={durationHours}
+                onChange={(e) => setDurationHours(Number(e.target.value))}
+                className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+              >
+                <option value={1}>1 Hour (Quick diagnosis)</option>
+                <option value={4}>4 Hours (Standard diagnostic window)</option>
+                <option value={8}>8 Hours (Full shift testing)</option>
+                <option value={24}>24 Hours (Maintenance cycle)</option>
+              </select>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">
+              Business Justification (Mandatory Audit Requirement) *
+            </label>
+            <textarea
+              rows={2}
+              value={changeReason}
+              onChange={(e) => setChangeReason(e.target.value)}
+              required
+              placeholder="Detail why the enforcement mode is being adjusted..."
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block flex items-center gap-1.5">
+              <UserCheck className="w-3.5 h-3.5 text-primary" />
+              Dual-Custody Second Approver (Simulated Independent Manager) *
+            </label>
+            <select
+              value={secondApprover}
+              onChange={(e) => setSecondApprover(e.target.value)}
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+            >
+              <option value="David Chen (CMDB Manager)">David Chen (CMDB Manager)</option>
+              <option value="Marcus Vance (CMDB Manager)">Marcus Vance (CMDB Manager)</option>
+              <option value="Rachel Moore (Lead Auditor)">Rachel Moore (Lead Auditor)</option>
+              <option value="Priya Sharma (Data Steward Lead)">Priya Sharma (Data Steward Lead)</option>
+            </select>
+            <p className="text-[10px] text-muted">
+              Per Zero Trust policy, modifying the core enforcement posture requires verification from an authorized second custodian.
+            </p>
+          </div>
+        </form>
+      </Modal>
 
       {/* Zero Trust Computed Controls Modal */}
-      {showZeroTrustModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-lg w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2">
-                <Shield className="w-5 h-5 text-primary" />
-                <h3 className="text-base font-bold text-default">
-                  Zero Trust Architecture - Computed Controls
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowZeroTrustModal(false)}
-                className="text-muted hover:text-default text-sm"
-              >
-                ✕
-              </button>
+      <Modal
+        isOpen={showZeroTrustModal}
+        onClose={() => setShowZeroTrustModal(false)}
+        title="Zero Trust Architecture - Computed Controls"
+        size="lg"
+        footer={
+          <ModalFooter>
+            <Button variant="primary" size="sm" onClick={() => setShowZeroTrustModal(false)}>
+              Close
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="p-3 rounded-lg border border-border bg-sunken space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-default flex items-center gap-1.5">
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                Standing Administrator Limit
+              </span>
+              <span className="font-mono font-bold text-amber-600">4 / 3 (Alert)</span>
             </div>
+            <p className="text-secondary text-[11px]">
+              Enterprise policy recommends a ceiling of 3 permanent administrators. Current count is 4 (review Michael Vance for offboarding).
+            </p>
+          </div>
 
-            <div className="space-y-3 text-xs">
-              <div className="p-3 rounded-lg border border-border bg-sunken space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-default flex items-center gap-1.5">
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    Standing Administrator Limit
-                  </span>
-                  <span className="font-mono font-bold text-amber-600">4 / 3 (Alert)</span>
-                </div>
-                <p className="text-secondary text-[11px]">
-                  Enterprise policy recommends a ceiling of 3 permanent administrators. Current count is 4 (review Michael Vance for offboarding).
-                </p>
-              </div>
-
-              <div className="p-3 rounded-lg border border-border bg-sunken space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-default flex items-center gap-1.5">
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    Separation of Duties (SoD) Engine
-                  </span>
-                  <span className="font-mono font-bold text-emerald-600">6 Active Rules</span>
-                </div>
-                <p className="text-secondary text-[11px]">
-                  Actively enforces admin_cannot_approve, four_eyes_for_production, rule_author_cannot_approve, and role administration separation.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-lg border border-border bg-sunken space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-default flex items-center gap-1.5">
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    JIT Auto-Expiring Exceptions
-                  </span>
-                  <span className="font-mono font-bold text-emerald-600">Enforced</span>
-                </div>
-                <p className="text-secondary text-[11px]">
-                  All emergency and temporary role assignments require business justification, manager approval, and expire automatically.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-lg border border-border bg-sunken space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-default flex items-center gap-1.5">
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    Cross-Tenant Boundary Isolation
-                  </span>
-                  <span className="font-mono font-bold text-emerald-600">404 Not Found</span>
-                </div>
-                <p className="text-secondary text-[11px]">
-                  Requests targeting foreign tenant CIs fail with 404 Not Found rather than 403, preventing metadata discovery across organizations.
-                </p>
-              </div>
+          <div className="p-3 rounded-lg border border-border bg-sunken space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-default flex items-center gap-1.5">
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                Separation of Duties (SoD) Engine
+              </span>
+              <span className="font-mono font-bold text-emerald-600">6 Active Rules</span>
             </div>
+            <p className="text-secondary text-[11px]">
+              Actively enforces admin_cannot_approve, four_eyes_for_production, rule_author_cannot_approve, and role administration separation.
+            </p>
+          </div>
 
-            <div className="pt-3 border-t border-border flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => setShowZeroTrustModal(false)}>
-                Close
-              </Button>
+          <div className="p-3 rounded-lg border border-border bg-sunken space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-default flex items-center gap-1.5">
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                JIT Auto-Expiring Exceptions
+              </span>
+              <span className="font-mono font-bold text-emerald-600">Enforced</span>
             </div>
+            <p className="text-secondary text-[11px]">
+              All emergency and temporary role assignments require business justification, manager approval, and expire automatically.
+            </p>
+          </div>
+
+          <div className="p-3 rounded-lg border border-border bg-sunken space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-default flex items-center gap-1.5">
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                Cross-Tenant Boundary Isolation
+              </span>
+              <span className="font-mono font-bold text-emerald-600">404 Not Found</span>
+            </div>
+            <p className="text-secondary text-[11px]">
+              Requests targeting foreign tenant CIs fail with 404 Not Found rather than 403, preventing metadata discovery across organizations.
+            </p>
           </div>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

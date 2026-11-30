@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { Clock, Plus, Shield, CheckCircle2, AlertTriangle, XCircle, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import {
   TemporaryAccessService,
   TemporaryAccessException,
@@ -201,109 +202,101 @@ export default function TemporaryAccessPage() {
       </div>
 
       {/* JIT Elevation Request Modal */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-md w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <h3 className="text-base font-bold text-default">Request Just-In-Time (JIT) Elevation</h3>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="text-muted hover:text-default text-sm"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateException} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">Target User *</label>
-                <input
-                  type="text"
-                  value={userName}
-                  onChange={(e) => setUserName(e.target.value)}
-                  placeholder="e.g. Alex Rivera"
-                  required
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">User Email *</label>
-                <input
-                  type="email"
-                  value={userEmail}
-                  onChange={(e) => setUserEmail(e.target.value)}
-                  placeholder="e.g. alex.rivera@gmail.com"
-                  required
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">Elevate to Role *</label>
-                <select
-                  value={elevatedRole}
-                  onChange={(e) => setElevatedRole(e.target.value)}
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none"
-                >
-                  {Object.values(roles).map((r) => (
-                    <option key={r.key} value={r.name}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-default block">Change / Ticket ID</label>
-                  <input
-                    type="text"
-                    value={ticketId}
-                    onChange={(e) => setTicketId(e.target.value)}
-                    placeholder="e.g. CHG-9402"
-                    className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-default block">Duration (Hours)</label>
-                  <select
-                    value={durationHours}
-                    onChange={(e) => setDurationHours(Number(e.target.value))}
-                    className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none"
-                  >
-                    <option value={4}>4 Hours</option>
-                    <option value={8}>8 Hours (1 Shift)</option>
-                    <option value={24}>24 Hours</option>
-                    <option value={72}>72 Hours (Weekend)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">Business Justification *</label>
-                <textarea
-                  rows={2}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  required
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none"
-                />
-              </div>
-
-              <div className="pt-3 border-t border-border flex items-center justify-end gap-2">
-                <Button variant="secondary" size="sm" type="button" onClick={() => setModalOpen(false)}>
-                  Cancel
-                </Button>
-                <Button variant="primary" size="sm" type="submit">
-                  Approve & Grant Elevation
-                </Button>
-              </div>
-            </form>
+      <Modal
+        isOpen={modalOpen}
+        onClose={() => setModalOpen(false)}
+        dismissible={false}
+        title="Request Just-In-Time (JIT) Elevation"
+        size="md"
+        footer={
+          <ModalFooter>
+            <Button variant="secondary" size="sm" type="button" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" size="sm" type="submit" form="jit-elevation-form">
+              Approve & Grant Elevation
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <form id="jit-elevation-form" onSubmit={handleCreateException} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">Target User *</label>
+            <input
+              type="text"
+              value={userName}
+              onChange={(e) => setUserName(e.target.value)}
+              placeholder="e.g. Alex Rivera"
+              required
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+            />
           </div>
-        </div>
-      )}
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">User Email *</label>
+            <input
+              type="email"
+              value={userEmail}
+              onChange={(e) => setUserEmail(e.target.value)}
+              placeholder="e.g. alex.rivera@gmail.com"
+              required
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">Elevate to Role *</label>
+            <select
+              value={elevatedRole}
+              onChange={(e) => setElevatedRole(e.target.value)}
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none"
+            >
+              {Object.values(roles).map((r) => (
+                <option key={r.key} value={r.name}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-default block">Change / Ticket ID</label>
+              <input
+                type="text"
+                value={ticketId}
+                onChange={(e) => setTicketId(e.target.value)}
+                placeholder="e.g. CHG-9402"
+                className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-default block">Duration (Hours)</label>
+              <select
+                value={durationHours}
+                onChange={(e) => setDurationHours(Number(e.target.value))}
+                className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none"
+              >
+                <option value={4}>4 Hours</option>
+                <option value={8}>8 Hours (1 Shift)</option>
+                <option value={24}>24 Hours</option>
+                <option value={72}>72 Hours (Weekend)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">Business Justification *</label>
+            <textarea
+              rows={2}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              required
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none"
+            />
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

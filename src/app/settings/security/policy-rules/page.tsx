@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Scale, ShieldAlert, CheckCircle2, Lock, Eye, AlertOctagon, SlidersHorizontal, UserCheck, Shield } from "lucide-react";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { SOD_RULES, PERMISSIONS, AccessAuditService } from "@/lib/rbac";
 import { usePermission } from "@/components/rbac/usePermission";
 
@@ -120,73 +121,59 @@ export default function PolicyRulesPage() {
       </div>
 
       {/* Edit SoD Rule Modal with Dual Custody */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-lg w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2">
-                <SlidersHorizontal className="w-4 h-4 text-primary" />
-                <h3 className="text-base font-bold text-default">
-                  Calibrate SoD Rule: {targetRule?.name}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="text-muted hover:text-default text-sm"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleSavePolicyChange} className="space-y-4 text-xs">
-              <div className="p-3 bg-sunken rounded-lg border border-border space-y-1">
-                <span className="font-semibold text-default block">Rule ID: {targetRule?.id}</span>
-                <p className="text-secondary text-[11px]">{targetRule?.description}</p>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="font-semibold text-default block">
-                  Mandatory Audit Justification *
-                </label>
-                <textarea
-                  rows={2}
-                  value={changeReason}
-                  onChange={(e) => setChangeReason(e.target.value)}
-                  required
-                  placeholder="Explain why this Separation of Duties threshold is being adjusted..."
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="font-semibold text-default block flex items-center gap-1.5">
-                  <UserCheck className="w-3.5 h-3.5 text-primary" />
-                  Dual-Custody Approving Officer (Mandatory for SoD Modification) *
-                </label>
-                <select
-                  value={secondApprover}
-                  onChange={(e) => setSecondApprover(e.target.value)}
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default"
-                >
-                  <option value="David Chen (CMDB Manager)">David Chen (CMDB Manager)</option>
-                  <option value="Marcus Vance (CMDB Manager)">Marcus Vance (CMDB Manager)</option>
-                  <option value="Rachel Moore (Lead Compliance Auditor)">Rachel Moore (Lead Compliance Auditor)</option>
-                </select>
-              </div>
-
-              <div className="pt-3 border-t border-border flex items-center justify-end gap-2">
-                <Button variant="secondary" size="sm" type="button" onClick={() => setModalOpen(false)}>
-                  Cancel
-                </Button>
-                <Button variant="primary" size="sm" type="submit">
-                  Save Changes with Dual-Approval
-                </Button>
-              </div>
-            </form>
+      <Modal
+        isOpen={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={`Calibrate SoD Rule: ${targetRule?.name ?? ""}`}
+        size="lg"
+        footer={
+          <ModalFooter>
+            <Button variant="secondary" size="sm" type="button" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" size="sm" type="submit" form="sod-rule-form">
+              Save Changes with Dual-Approval
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <form id="sod-rule-form" onSubmit={handleSavePolicyChange} className="space-y-4 text-xs">
+          <div className="p-3 bg-sunken rounded-lg border border-border space-y-1">
+            <span className="font-semibold text-default block">Rule ID: {targetRule?.id}</span>
+            <p className="text-secondary text-[11px]">{targetRule?.description}</p>
           </div>
-        </div>
-      )}
+
+          <div className="space-y-1.5">
+            <label className="font-semibold text-default block">
+              Mandatory Audit Justification *
+            </label>
+            <textarea
+              rows={2}
+              value={changeReason}
+              onChange={(e) => setChangeReason(e.target.value)}
+              required
+              placeholder="Explain why this Separation of Duties threshold is being adjusted..."
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-primary"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="font-semibold text-default block flex items-center gap-1.5">
+              <UserCheck className="w-3.5 h-3.5 text-primary" />
+              Dual-Custody Approving Officer (Mandatory for SoD Modification) *
+            </label>
+            <select
+              value={secondApprover}
+              onChange={(e) => setSecondApprover(e.target.value)}
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default"
+            >
+              <option value="David Chen (CMDB Manager)">David Chen (CMDB Manager)</option>
+              <option value="Marcus Vance (CMDB Manager)">Marcus Vance (CMDB Manager)</option>
+              <option value="Rachel Moore (Lead Compliance Auditor)">Rachel Moore (Lead Compliance Auditor)</option>
+            </select>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

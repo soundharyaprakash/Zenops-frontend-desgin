@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { AccessAuditService, can, PERMISSIONS } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
 
@@ -243,88 +244,75 @@ export default function BreakGlassPage() {
       </div>
 
       {/* Activation Modal */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-lg w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2">
-                <ShieldAlert className="w-5 h-5 text-rose-600" />
-                <h3 className="text-base font-bold text-default">
-                  Emergency Break-Glass Authorization
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="text-muted hover:text-default text-sm"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleActivateBreakGlass} className="space-y-4">
-              <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-xs text-rose-800 dark:text-rose-200">
-                <p className="font-bold">WARNING: High-Priority Emergency Protocol</p>
-                <p className="mt-1 text-[11px]">
-                  Activating this emergency credential dispatches real-time security alerts to executive leadership and the SOC. All actions are immutably logged.
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">
-                  Incident or Change Ticket ID (Mandatory) *
-                </label>
-                <input
-                  type="text"
-                  value={ticketId}
-                  onChange={(e) => setTicketId(e.target.value)}
-                  required
-                  placeholder="e.g. INC-9912 or CHG-4401"
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-rose-500"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">
-                  Emergency Business Justification *
-                </label>
-                <textarea
-                  rows={2}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  required
-                  placeholder="Describe catastrophic condition necessitating break-glass..."
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-rose-500"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-default block">
-                  Secondary Authorizing Officer (Dual Custody) *
-                </label>
-                <select
-                  value={secondaryAuthOfficer}
-                  onChange={(e) => setSecondaryAuthOfficer(e.target.value)}
-                  className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default"
-                >
-                  <option value="David Chen (CISO On-Call)">David Chen (CISO On-Call)</option>
-                  <option value="Marcus Vance (VP Infrastructure)">Marcus Vance (VP Infrastructure)</option>
-                  <option value="Sarah Jenkins (Platform Eng Lead)">Sarah Jenkins (Platform Eng Lead)</option>
-                </select>
-              </div>
-
-              <div className="pt-3 border-t border-border flex items-center justify-end gap-2">
-                <Button variant="secondary" size="sm" type="button" onClick={() => setModalOpen(false)}>
-                  Cancel
-                </Button>
-                <Button variant="danger" size="sm" type="submit">
-                  Authorize & Unlock Account
-                </Button>
-              </div>
-            </form>
+      <Modal
+        isOpen={modalOpen}
+        onClose={() => setModalOpen(false)}
+        dismissible={false}
+        title="Emergency Break-Glass Authorization"
+        size="lg"
+        footer={
+          <ModalFooter>
+            <Button variant="secondary" size="sm" type="button" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="danger" size="sm" type="submit" form="break-glass-form">
+              Authorize & Unlock Account
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <form id="break-glass-form" onSubmit={handleActivateBreakGlass} className="space-y-4">
+          <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-xs text-rose-800 dark:text-rose-200">
+            <p className="font-bold">WARNING: High-Priority Emergency Protocol</p>
+            <p className="mt-1 text-[11px]">
+              Activating this emergency credential dispatches real-time security alerts to executive leadership and the SOC. All actions are immutably logged.
+            </p>
           </div>
-        </div>
-      )}
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">
+              Incident or Change Ticket ID (Mandatory) *
+            </label>
+            <input
+              type="text"
+              value={ticketId}
+              onChange={(e) => setTicketId(e.target.value)}
+              required
+              placeholder="e.g. INC-9912 or CHG-4401"
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-rose-500"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">
+              Emergency Business Justification *
+            </label>
+            <textarea
+              rows={2}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              required
+              placeholder="Describe catastrophic condition necessitating break-glass..."
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default focus:outline-none focus:ring-1 focus:ring-rose-500"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-default block">
+              Secondary Authorizing Officer (Dual Custody) *
+            </label>
+            <select
+              value={secondaryAuthOfficer}
+              onChange={(e) => setSecondaryAuthOfficer(e.target.value)}
+              className="w-full bg-surface border border-border rounded-md px-3 py-2 text-xs text-default"
+            >
+              <option value="David Chen (CISO On-Call)">David Chen (CISO On-Call)</option>
+              <option value="Marcus Vance (VP Infrastructure)">Marcus Vance (VP Infrastructure)</option>
+              <option value="Sarah Jenkins (Platform Eng Lead)">Sarah Jenkins (Platform Eng Lead)</option>
+            </select>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

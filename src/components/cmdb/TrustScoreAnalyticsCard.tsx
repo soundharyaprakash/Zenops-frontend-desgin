@@ -126,8 +126,7 @@ export function TrustScoreAnalyticsCard() {
                 ? "bg-surface text-primary shadow-xs font-semibold"
                 : "text-text-secondary hover:text-text-default"
             )}
-            title="Distribution Histogram"
-          >
+            title="Distribution Histogram">
             <BarChart3 className="w-3.5 h-3.5 shrink-0" />
             <span>Distribution</span>
           </button>

@@ -69,6 +69,8 @@ import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { useCMDB, detectDependencyCycle, getNormalizedDependencies } from "@/context/cmdb-context";
 import { getNodeRelationships, NodeNeighborRelationship } from "@/lib/relationships/impact-logic";
+import { N8nGraphCanvas } from "./graph/N8nGraphCanvas";
+import { computeHighestImpactCi } from "./graph/graph-layout";
 import { cn } from "@/lib/utils";
 
 type GraphMode = "all" | "upstream" | "downstream";
@@ -145,8 +147,18 @@ export function RelationshipGraph() {
     showToast,
   } = useCMDB();
 
-  // Initial State: Open with CI-1002 (aurora-pg-payments-cluster) selected in All relations mode
-  const [selectedCiId, setSelectedCiId] = useState<string>("CI-1002");
+  // Initial State: Compute highest dependency score on page load (Requirement 3: Do NOT hardcode CI-1002)
+  const initialComputedCiId = useMemo(() => {
+    return computeHighestImpactCi(cis, getImpactAnalysis);
+  }, [cis, getImpactAnalysis]);
+
+  const [selectedCiId, setSelectedCiId] = useState<string>(initialComputedCiId || "CI-1002");
+
+  useEffect(() => {
+    if (initialComputedCiId && (!selectedCiId || selectedCiId === "CI-1002")) {
+      setSelectedCiId(initialComputedCiId);
+    }
+  }, [initialComputedCiId]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [filterType, setFilterType] = useState<string>("");
   const [filterClass, setFilterClass] = useState<string>("");
@@ -613,30 +625,11 @@ export function RelationshipGraph() {
     }
   }, [selectedCi, graphMode, upstreamImpact, downstreamImpact]);
 
-  // Center/scroll canvas to node on first load
-  useEffect(() => {
-    if (selectedCiId) {
-      const timer = setTimeout(() => {
-        const el = nodeRefs.current.get(selectedCiId);
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
-        }
-      }, 350);
-      return () => clearTimeout(timer);
-    }
-  }, []);
-
-  // Node selection handler (scrolls to node, opens drawer, updates single source of truth)
+  // Node selection handler (opens drawer, updates single source of truth)
   const handleNodeClick = (id: string) => {
     setSelectedCiId(id);
     setSelectedEdgeId(null);
     setDrawerOpen(true);
-    setTimeout(() => {
-      const el = nodeRefs.current.get(id);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
-      }
-    }, 100);
   };
 
   // Dropdown CI selection handler (one source of truth)
@@ -646,7 +639,9 @@ export function RelationshipGraph() {
       setSelectedEdgeId(null);
       setDrawerOpen(false);
     } else {
-      handleNodeClick(id);
+      setSelectedCiId(id);
+      setSelectedEdgeId(null);
+      setDrawerOpen(true);
     }
   };
 
@@ -1166,9 +1161,16 @@ export function RelationshipGraph() {
           <Card className="bg-surface border-border overflow-hidden shadow-card relative">
             <CardHeader className="flex flex-row items-center justify-between pb-2 pt-3 px-4">
               <div>
-                <CardTitle className="text-sm font-bold">5-Tier Architectural Topology</CardTitle>
+                <CardTitle className="text-sm font-bold flex items-center gap-2">
+                  <span>Interactive Dependency Workflow Canvas</span>
+                  <Lozenge appearance="bold" variant="info" size="xs">
+                    n8n Engine
+                  </Lozenge>
+                </CardTitle>
                 <CardDescription className="text-xs">
-                  Fixed y horizontal tier bands with directional dependency arrows and animated blast radius
+                  {selectedCi
+                    ? `Displaying 3-hop relationship subgraph centered on ${selectedCi.name}`
+                    : "Select a CI to inspect blast radius, impacted business services and root-cause dependencies"}
                 </CardDescription>
               </div>
               <div className="flex items-center gap-2">
@@ -1176,761 +1178,35 @@ export function RelationshipGraph() {
                   {filteredRelationships.length} Mapped Edges
                 </Lozenge>
                 <Lozenge appearance="subtle" variant="neutral" size="xs">
-                  {totalVisibleNodes} Nodes
+                  {cis.length} Total CIs
                 </Lozenge>
               </div>
             </CardHeader>
 
-            {/* Canvas Scrollable Container */}
-            <div
-              ref={canvasRef}
-              onMouseDown={handleMouseDown}
-              onMouseMove={handleMouseMove}
-              onMouseUp={handleMouseUp}
-              onMouseLeave={handleMouseUp}
-              className={cn(
-                "p-4 bg-sunken/40 overflow-x-auto overflow-y-auto min-h-[620px] relative cursor-grab select-none",
-                isDragging && "cursor-grabbing"
-              )}
-            >
-              {/* Canvas Inner Container (Measured for SVG overlay coordinates) */}
-              <div
-                ref={canvasInnerRef}
-                className="transition-transform duration-75 origin-top-left space-y-6 p-4 rounded-card bg-surface border border-border min-w-[760px] relative"
-                style={{
-                  transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomLevel})`,
-                }}
-              >
-                {/* ------------------------------------------------------------- */}
-                {/* SVG CONNECTOR LINES & ARROWS OVERLAY */}
-                {/* ------------------------------------------------------------- */}
-                <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible z-10">
-                  <defs>
-                    <marker
-                      id="arrow-manual"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="6"
-                      markerHeight="6"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#94A3B8" />
-                    </marker>
-                    <marker
-                      id="arrow-discovered"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="6"
-                      markerHeight="6"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#14B8A6" />
-                    </marker>
-                    <marker
-                      id="arrow-pending"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="6"
-                      markerHeight="6"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#F59E0B" />
-                    </marker>
-                    <marker
-                      id="arrow-stale"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="6"
-                      markerHeight="6"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#64748B" opacity="0.45" />
-                    </marker>
-                    <marker
-                      id="arrow-failure"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="7"
-                      markerHeight="7"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#EF4444" />
-                    </marker>
-                    <marker
-                      id="arrow-failure-start"
-                      viewBox="0 0 10 10"
-                      refX="2"
-                      refY="5"
-                      markerWidth="7"
-                      markerHeight="7"
-                      orient="auto"
-                    >
-                      <path d="M 10 1.5 L 2 5 L 10 8.5 z" fill="#EF4444" />
-                    </marker>
-                    <marker
-                      id="arrow-downstream"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="7"
-                      markerHeight="7"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#3B82F6" />
-                    </marker>
-                    <marker
-                      id="arrow-downstream-start"
-                      viewBox="0 0 10 10"
-                      refX="2"
-                      refY="5"
-                      markerWidth="7"
-                      markerHeight="7"
-                      orient="auto"
-                    >
-                      <path d="M 10 1.5 L 2 5 L 10 8.5 z" fill="#3B82F6" />
-                    </marker>
-                    <marker
-                      id="arrow-start-manual"
-                      viewBox="0 0 10 10"
-                      refX="2"
-                      refY="5"
-                      markerWidth="6"
-                      markerHeight="6"
-                      orient="auto"
-                    >
-                      <path d="M 10 1.5 L 2 5 L 10 8.5 z" fill="#94A3B8" />
-                    </marker>
-                  </defs>
-
-                  {/* Draw each mapped relationship edge */}
-                  {filteredRelationships.map((rel) => {
-                    const pos1 = nodePositions.get(rel.parentCiId);
-                    const pos2 = nodePositions.get(rel.childCiId);
-                    if (!pos1 || !pos2) return null;
-
-                    const showUpstream = graphMode === "all" || graphMode === "upstream";
-                    const showDownstream = graphMode === "all" || graphMode === "downstream";
-                    const isUpstreamFailure = showUpstream && upstreamEdgeIds.has(rel.id);
-                    const isDownstreamRoot = showDownstream && downstreamEdgeIds.has(rel.id);
-                    const isSelectedEdge = selectedEdgeId === rel.id;
-                    const isBidirectional = rel.relationshipType === "Connects to";
-                    const isStale = isEdgeStale(rel);
-                    const isPending = rel.status === "pending-review" || rel.status === "pending";
-                    const isDiscovered = rel.source === "discovered" && !isPending && !isStale;
-
-                    // Focus View fading
-                    const isFaded =
-                      focusedNodeIds !== null &&
-                      (!focusedNodeIds.has(rel.parentCiId) || !focusedNodeIds.has(rel.childCiId));
-
-                    // In normalized dependency: parent depends on child (arrow from parent to child)
-                    // If "Contains" or "Provides to", child depends on parent (arrow from child to parent)
-                    let startX = pos1.x;
-                    let startY = pos1.y + pos1.height / 2;
-                    let endX = pos2.x;
-                    let endY = pos2.y - pos2.height / 2;
-
-                    if (rel.relationshipType === "Contains" || rel.relationshipType === "Provides to") {
-                      startX = pos2.x;
-                      startY = pos2.y - pos2.height / 2;
-                      endX = pos1.x;
-                      endY = pos1.y + pos1.height / 2;
-                    }
-
-                    // Cubic bezier curve path
-                    const dy = endY - startY;
-                    const c1y = startY + dy * 0.45;
-                    const c2y = startY + dy * 0.55;
-                    const pathData = `M ${startX} ${startY} C ${startX} ${c1y}, ${endX} ${c2y}, ${endX} ${endY}`;
-
-                    let strokeColor = "#94A3B8";
-                    let strokeDash = undefined;
-                    let markerEnd = "url(#arrow-manual)";
-                    let markerStart = isBidirectional ? "url(#arrow-start-manual)" : undefined;
-
-                    if (isUpstreamFailure) {
-                      strokeColor = "#EF4444";
-                      strokeDash = "6 4";
-                      markerEnd = "url(#arrow-failure)";
-                      if (isBidirectional) markerStart = "url(#arrow-failure-start)";
-                    } else if (isDownstreamRoot) {
-                      strokeColor = "#3B82F6";
-                      strokeDash = "6 4";
-                      markerEnd = "url(#arrow-downstream)";
-                      if (isBidirectional) markerStart = "url(#arrow-downstream-start)";
-                    } else if (isDiscovered) {
-                      strokeColor = "#14B8A6";
-                      strokeDash = "6 4";
-                      markerEnd = "url(#arrow-discovered)";
-                    } else if (isPending) {
-                      strokeColor = "#F59E0B";
-                      strokeDash = "3 3";
-                      markerEnd = "url(#arrow-pending)";
-                    } else if (isStale) {
-                      strokeColor = "#64748B";
-                      strokeDash = "2 2";
-                      markerEnd = "url(#arrow-stale)";
-                    }
-
-                    return (
-                      <g
-                        key={rel.id}
-                        className={cn(
-                          "transition-opacity duration-200",
-                          isFaded ? "opacity-5" : isSelectedEdge ? "opacity-100" : "opacity-90"
-                        )}
-                      >
-                        {/* Visible Line */}
-                        <path
-                          d={pathData}
-                          fill="none"
-                          stroke={strokeColor}
-                          strokeWidth={isUpstreamFailure || isDownstreamRoot || isSelectedEdge ? 3.5 : 2}
-                          strokeDasharray={strokeDash}
-                          strokeOpacity={isStale ? 0.45 : 1}
-                          markerEnd={markerEnd}
-                          markerStart={markerStart}
-                          className={cn(
-                            (isUpstreamFailure || isDownstreamRoot) && liveTraffic && "animate-pulse"
-                          )}
-                        />
-                        {/* Invisible wider clickable hit-path */}
-                        <path
-                          d={pathData}
-                          fill="none"
-                          stroke="transparent"
-                          strokeWidth={20}
-                          className="pointer-events-auto cursor-pointer"
-                          onClick={() => handleEdgeClick(rel)}
-                        >
-                          <title>{`${rel.parentCiName} -> ${rel.childCiName} (${rel.relationshipType})`}</title>
-                        </path>
-                      </g>
-                    );
-                  })}
-                </svg>
-
-                {/* ------------------------------------------------------------- */}
-                {/* TIER 0: BUSINESS SERVICES */}
-                {/* ------------------------------------------------------------- */}
-                <div className="space-y-2 relative z-20">
-                  <div className="flex items-center justify-between border-b border-primary/20 pb-1">
-                    <button
-                      type="button"
-                      onClick={() => toggleTierCollapse(0)}
-                      className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-primary hover:underline"
-                    >
-                      {collapsedTiers.has(0) ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                      <span>Tier 0 &bull; Business Services & APIs</span>
-                    </button>
-                    <span className="text-[10px] text-text-muted">Top-level user outcomes</span>
-                  </div>
-
-                  {!collapsedTiers.has(0) && (
-                    <div className="flex flex-wrap gap-3">
-                      {safeTier0.map((node) => {
-                        const isSelected = node.id === selectedCiId;
-                        const showUpstream = graphMode === "all" || graphMode === "upstream";
-                        const showDownstream = graphMode === "all" || graphMode === "downstream";
-                        const uHop = showUpstream ? upstreamNodeHopMap.get(node.id) : undefined;
-                        const dHop = showDownstream ? downstreamNodeHopMap.get(node.id) : undefined;
-                        const isUpstream = uHop !== undefined;
-                        const isDownstream = dHop !== undefined;
-                        const isFaded = focusedNodeIds !== null && !focusedNodeIds.has(node.id);
-
-                        return (
-                          <div
-                            key={node.id}
-                            ref={(el) => {
-                              if (el) nodeRefs.current.set(node.id, el);
-                              else nodeRefs.current.delete(node.id);
-                            }}
-                            tabIndex={0}
-                            role="button"
-                            aria-selected={isSelected}
-                            onClick={() => handleNodeClick(node.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") handleNodeClick(node.id);
-                            }}
-                            className={cn(
-                              "p-3 rounded-card text-left transition-all duration-150 min-w-[195px] max-w-xs border border-l-4 cursor-pointer outline-none relative",
-                              "border-l-brand-blue",
-                              isSelected
-                                ? "bg-selected-bg border-primary ring-2 ring-primary/60 shadow-glass-hover"
-                                : isUpstream
-                                ? "bg-danger/10 border-danger ring-2 ring-danger/40 shadow-xs"
-                                : isDownstream
-                                ? "bg-primary/10 border-primary ring-2 ring-primary/40 shadow-xs"
-                                : "bg-surface border-border hover:border-border-strong hover:bg-sunken",
-                              isFaded && "opacity-25 hover:opacity-100 hover:filter-none transition-all cursor-pointer filter grayscale(75%)"
-                            )}
-                          >
-                            <div className="flex items-center justify-between gap-1 mb-1">
-                              <span className="font-mono text-[10px] text-text-muted flex items-center gap-1">
-                                {getClassIcon(node.ciClass)}
-                                {node.id}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                {isUpstream && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-danger text-white">
-                                    U{uHop}
-                                  </span>
-                                )}
-                                {isDownstream && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-primary text-white">
-                                    D{dHop}
-                                  </span>
-                                )}
-                                {isSelected && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-primary text-white">
-                                    SOURCE
-                                  </span>
-                                )}
-                                <span
-                                  className={cn(
-                                    "w-1.5 h-1.5 rounded-full",
-                                    node.operationalStatus === "Operational" ? "bg-success" : "bg-warning",
-                                    liveTraffic && "animate-ping"
-                                  )}
-                                />
-                              </div>
-                            </div>
-                            <p className="font-semibold text-xs text-text-default truncate">{node.name}</p>
-                            <div className="flex items-center justify-between mt-1 text-[10px] font-mono">
-                              <span className="text-warning font-bold">
-                                {node.revenuePerHour ? `$${node.revenuePerHour.toLocaleString()}/hr` : "Revenue: Not set"}
-                              </span>
-                              <TrustScoreBadge score={node.trustScore} showLabel={false} />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* ------------------------------------------------------------- */}
-                {/* TIER 1: APPLICATIONS & MICROSERVICES */}
-                {/* ------------------------------------------------------------- */}
-                <div className="space-y-2 relative z-20">
-                  <div className="flex items-center justify-between border-b border-purple-500/20 pb-1">
-                    <button
-                      type="button"
-                      onClick={() => toggleTierCollapse(1)}
-                      className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-purple-400 hover:underline"
-                    >
-                      {collapsedTiers.has(1) ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                      <span>Tier 1 &bull; Applications & Microservices</span>
-                    </button>
-                    <span className="text-[10px] text-text-muted">Application runtime logic</span>
-                  </div>
-
-                  {!collapsedTiers.has(1) && (
-                    <div className="flex flex-wrap gap-3">
-                      {safeTier1.map((node) => {
-                        const isSelected = node.id === selectedCiId;
-                        const showUpstream = graphMode === "all" || graphMode === "upstream";
-                        const showDownstream = graphMode === "all" || graphMode === "downstream";
-                        const uHop = showUpstream ? upstreamNodeHopMap.get(node.id) : undefined;
-                        const dHop = showDownstream ? downstreamNodeHopMap.get(node.id) : undefined;
-                        const isUpstream = uHop !== undefined;
-                        const isDownstream = dHop !== undefined;
-                        const isFaded = focusedNodeIds !== null && !focusedNodeIds.has(node.id);
-
-                        return (
-                          <div
-                            key={node.id}
-                            ref={(el) => {
-                              if (el) nodeRefs.current.set(node.id, el);
-                              else nodeRefs.current.delete(node.id);
-                            }}
-                            tabIndex={0}
-                            role="button"
-                            aria-selected={isSelected}
-                            onClick={() => handleNodeClick(node.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") handleNodeClick(node.id);
-                            }}
-                            className={cn(
-                              "p-3 rounded-card text-left transition-all duration-150 min-w-[195px] max-w-xs border border-l-4 cursor-pointer outline-none relative",
-                              "border-l-purple-500",
-                              isSelected
-                                ? "bg-selected-bg border-primary ring-2 ring-primary/60 shadow-glass-hover"
-                                : isUpstream
-                                ? "bg-danger/10 border-danger ring-2 ring-danger/40 shadow-xs"
-                                : isDownstream
-                                ? "bg-primary/10 border-primary ring-2 ring-primary/40 shadow-xs"
-                                : "bg-surface border-border hover:border-border-strong hover:bg-sunken",
-                              isFaded && "opacity-25 hover:opacity-100 hover:filter-none transition-all cursor-pointer filter grayscale(75%)"
-                            )}
-                          >
-                            <div className="flex items-center justify-between gap-1 mb-1">
-                              <span className="font-mono text-[10px] text-text-muted flex items-center gap-1">
-                                {getClassIcon(node.ciClass)}
-                                {node.id}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                {isUpstream && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-danger text-white">
-                                    U{uHop}
-                                  </span>
-                                )}
-                                {isDownstream && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-primary text-white">
-                                    D{dHop}
-                                  </span>
-                                )}
-                                {isSelected && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-primary text-white">
-                                    SOURCE
-                                  </span>
-                                )}
-                                <span
-                                  className={cn(
-                                    "w-1.5 h-1.5 rounded-full",
-                                    node.operationalStatus === "Operational" ? "bg-success" : "bg-warning",
-                                    liveTraffic && "animate-ping"
-                                  )}
-                                />
-                              </div>
-                            </div>
-                            <p className="font-semibold text-xs text-text-default truncate">{node.name}</p>
-                            <div className="flex items-center justify-between mt-1 text-[10px] text-text-muted font-mono">
-                              <span>Tier 1 infrastructure</span>
-                              <OperationalBadge status={node.operationalStatus} />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* ------------------------------------------------------------- */}
-                {/* TIER 2: COMPUTE & CONTAINERS */}
-                {/* ------------------------------------------------------------- */}
-                <div className="space-y-2 relative z-20">
-                  <div className="flex items-center justify-between border-b border-cyan-500/20 pb-1">
-                    <button
-                      type="button"
-                      onClick={() => toggleTierCollapse(2)}
-                      className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-cyan-400 hover:underline"
-                    >
-                      {collapsedTiers.has(2) ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                      <span>Tier 2 &bull; Compute & Containers</span>
-                    </button>
-                    <span className="text-[10px] text-text-muted">Workload virtualization</span>
-                  </div>
-
-                  {!collapsedTiers.has(2) && (
-                    <div className="flex flex-wrap gap-3">
-                      {safeTier2.map((node) => {
-                        const isSelected = node.id === selectedCiId;
-                        const showUpstream = graphMode === "all" || graphMode === "upstream";
-                        const showDownstream = graphMode === "all" || graphMode === "downstream";
-                        const uHop = showUpstream ? upstreamNodeHopMap.get(node.id) : undefined;
-                        const dHop = showDownstream ? downstreamNodeHopMap.get(node.id) : undefined;
-                        const isUpstream = uHop !== undefined;
-                        const isDownstream = dHop !== undefined;
-                        const isFaded = focusedNodeIds !== null && !focusedNodeIds.has(node.id);
-
-                        return (
-                          <div
-                            key={node.id}
-                            ref={(el) => {
-                              if (el) nodeRefs.current.set(node.id, el);
-                              else nodeRefs.current.delete(node.id);
-                            }}
-                            tabIndex={0}
-                            role="button"
-                            aria-selected={isSelected}
-                            onClick={() => handleNodeClick(node.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") handleNodeClick(node.id);
-                            }}
-                            className={cn(
-                              "p-3 rounded-card text-left transition-all duration-150 min-w-[195px] max-w-xs border border-l-4 cursor-pointer outline-none relative",
-                              "border-l-cyan-500",
-                              isSelected
-                                ? "bg-selected-bg border-primary ring-2 ring-primary/60 shadow-glass-hover"
-                                : isUpstream
-                                ? "bg-danger/10 border-danger ring-2 ring-danger/40 shadow-xs"
-                                : isDownstream
-                                ? "bg-primary/10 border-primary ring-2 ring-primary/40 shadow-xs"
-                                : "bg-surface border-border hover:border-border-strong hover:bg-sunken",
-                              isFaded && "opacity-25 hover:opacity-100 hover:filter-none transition-all cursor-pointer filter grayscale(75%)"
-                            )}
-                          >
-                            <div className="flex items-center justify-between gap-1 mb-1">
-                              <span className="font-mono text-[10px] text-text-muted flex items-center gap-1">
-                                {getClassIcon(node.ciClass)}
-                                {node.id}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                {isUpstream && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-danger text-white">
-                                    U{uHop}
-                                  </span>
-                                )}
-                                {isDownstream && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-primary text-white">
-                                    D{dHop}
-                                  </span>
-                                )}
-                                {isSelected && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-primary text-white">
-                                    SOURCE
-                                  </span>
-                                )}
-                                <span
-                                  className={cn(
-                                    "w-1.5 h-1.5 rounded-full",
-                                    node.operationalStatus === "Operational" ? "bg-success" : "bg-warning",
-                                    liveTraffic && "animate-ping"
-                                  )}
-                                />
-                              </div>
-                            </div>
-                            <p className="font-semibold text-xs text-text-default truncate">{node.name}</p>
-                            <div className="flex items-center justify-between mt-1 text-[10px] text-text-muted font-mono">
-                              <span>Tier 2 infrastructure</span>
-                              <OperationalBadge status={node.operationalStatus} />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* ------------------------------------------------------------- */}
-                {/* TIER 3: DATABASES & STORAGE */}
-                {/* ------------------------------------------------------------- */}
-                <div className="space-y-2 relative z-20">
-                  <div className="flex items-center justify-between border-b border-emerald-500/20 pb-1">
-                    <button
-                      type="button"
-                      onClick={() => toggleTierCollapse(3)}
-                      className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-400 hover:underline"
-                    >
-                      {collapsedTiers.has(3) ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                      <span>Tier 3 &bull; Databases & Storage</span>
-                    </button>
-                    <span className="text-[10px] text-text-muted">Persistence layer</span>
-                  </div>
-
-                  {!collapsedTiers.has(3) && (
-                    <div className="flex flex-wrap gap-3">
-                      {safeTier3.map((node) => {
-                        const isSelected = node.id === selectedCiId;
-                        const showUpstream = graphMode === "all" || graphMode === "upstream";
-                        const showDownstream = graphMode === "all" || graphMode === "downstream";
-                        const uHop = showUpstream ? upstreamNodeHopMap.get(node.id) : undefined;
-                        const dHop = showDownstream ? downstreamNodeHopMap.get(node.id) : undefined;
-                        const isUpstream = uHop !== undefined;
-                        const isDownstream = dHop !== undefined;
-                        const isFaded = focusedNodeIds !== null && !focusedNodeIds.has(node.id);
-
-                        return (
-                          <div
-                            key={node.id}
-                            ref={(el) => {
-                              if (el) nodeRefs.current.set(node.id, el);
-                              else nodeRefs.current.delete(node.id);
-                            }}
-                            tabIndex={0}
-                            role="button"
-                            aria-selected={isSelected}
-                            onClick={() => handleNodeClick(node.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") handleNodeClick(node.id);
-                            }}
-                            className={cn(
-                              "p-3 rounded-card text-left transition-all duration-150 min-w-[195px] max-w-xs border border-l-4 cursor-pointer outline-none relative",
-                              "border-l-emerald-500",
-                              isSelected
-                                ? "bg-selected-bg border-primary ring-2 ring-primary/60 shadow-glass-hover"
-                                : isUpstream
-                                ? "bg-danger/10 border-danger ring-2 ring-danger/40 shadow-xs"
-                                : isDownstream
-                                ? "bg-primary/10 border-primary ring-2 ring-primary/40 shadow-xs"
-                                : "bg-surface border-border hover:border-border-strong hover:bg-sunken",
-                              isFaded && "opacity-25 hover:opacity-100 hover:filter-none transition-all cursor-pointer filter grayscale(75%)"
-                            )}
-                          >
-                            <div className="flex items-center justify-between gap-1 mb-1">
-                              <span className="font-mono text-[10px] text-text-muted flex items-center gap-1">
-                                {getClassIcon(node.ciClass)}
-                                {node.id}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                {isUpstream && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-danger text-white">
-                                    U{uHop}
-                                  </span>
-                                )}
-                                {isDownstream && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-primary text-white">
-                                    D{dHop}
-                                  </span>
-                                )}
-                                {isSelected && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-primary text-white">
-                                    SOURCE
-                                  </span>
-                                )}
-                                <span
-                                  className={cn(
-                                    "w-1.5 h-1.5 rounded-full",
-                                    node.operationalStatus === "Operational" ? "bg-success" : "bg-warning",
-                                    liveTraffic && "animate-ping"
-                                  )}
-                                />
-                              </div>
-                            </div>
-                            <p className="font-semibold text-xs text-text-default truncate">{node.name}</p>
-                            <div className="flex items-center justify-between mt-1 text-[10px] text-text-muted font-mono">
-                              <span>Tier 3 infrastructure</span>
-                              <OperationalBadge status={node.operationalStatus} />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* ------------------------------------------------------------- */}
-                {/* TIER 4: NETWORK & SECURITY */}
-                {/* ------------------------------------------------------------- */}
-                <div className="space-y-2 relative z-20">
-                  <div className="flex items-center justify-between border-b border-amber-500/20 pb-1">
-                    <button
-                      type="button"
-                      onClick={() => toggleTierCollapse(4)}
-                      className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-400 hover:underline"
-                    >
-                      {collapsedTiers.has(4) ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                      <span>Tier 4 &bull; Network & Security</span>
-                    </button>
-                    <span className="text-[10px] text-text-muted">Edge routing & perimeter</span>
-                  </div>
-
-                  {!collapsedTiers.has(4) && (
-                    <div className="flex flex-wrap gap-3">
-                      {safeTier4.map((node) => {
-                        const isSelected = node.id === selectedCiId;
-                        const showUpstream = graphMode === "all" || graphMode === "upstream";
-                        const showDownstream = graphMode === "all" || graphMode === "downstream";
-                        const uHop = showUpstream ? upstreamNodeHopMap.get(node.id) : undefined;
-                        const dHop = showDownstream ? downstreamNodeHopMap.get(node.id) : undefined;
-                        const isUpstream = uHop !== undefined;
-                        const isDownstream = dHop !== undefined;
-                        const isFaded = focusedNodeIds !== null && !focusedNodeIds.has(node.id);
-
-                        return (
-                          <div
-                            key={node.id}
-                            ref={(el) => {
-                              if (el) nodeRefs.current.set(node.id, el);
-                              else nodeRefs.current.delete(node.id);
-                            }}
-                            tabIndex={0}
-                            role="button"
-                            aria-selected={isSelected}
-                            onClick={() => handleNodeClick(node.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") handleNodeClick(node.id);
-                            }}
-                            className={cn(
-                              "p-3 rounded-card text-left transition-all duration-150 min-w-[195px] max-w-xs border border-l-4 cursor-pointer outline-none relative",
-                              "border-l-amber-500",
-                              isSelected
-                                ? "bg-selected-bg border-primary ring-2 ring-primary/60 shadow-glass-hover"
-                                : isUpstream
-                                ? "bg-danger/10 border-danger ring-2 ring-danger/40 shadow-xs"
-                                : isDownstream
-                                ? "bg-primary/10 border-primary ring-2 ring-primary/40 shadow-xs"
-                                : "bg-surface border-border hover:border-border-strong hover:bg-sunken",
-                              isFaded && "opacity-25 hover:opacity-100 hover:filter-none transition-all cursor-pointer filter grayscale(75%)"
-                            )}
-                          >
-                            <div className="flex items-center justify-between gap-1 mb-1">
-                              <span className="font-mono text-[10px] text-text-muted flex items-center gap-1">
-                                {getClassIcon(node.ciClass)}
-                                {node.id}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                {isUpstream && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-danger text-white">
-                                    U{uHop}
-                                  </span>
-                                )}
-                                {isDownstream && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-primary text-white">
-                                    D{dHop}
-                                  </span>
-                                )}
-                                {isSelected && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-primary text-white">
-                                    SOURCE
-                                  </span>
-                                )}
-                                <span
-                                  className={cn(
-                                    "w-1.5 h-1.5 rounded-full",
-                                    node.operationalStatus === "Operational" ? "bg-success" : "bg-warning",
-                                    liveTraffic && "animate-ping"
-                                  )}
-                                />
-                              </div>
-                            </div>
-                            <p className="font-semibold text-xs text-text-default truncate">{node.name}</p>
-                            <div className="flex items-center justify-between mt-1 text-[10px] text-text-muted font-mono">
-                              <span>Tier 4 infrastructure</span>
-                              <OperationalBadge status={node.operationalStatus} />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
+            {/* n8n-Style Workflow Canvas */}
+            <div className="p-2 sm:p-3 bg-sunken/40">
+              <N8nGraphCanvas
+                selectedCiId={selectedCiId}
+                selectedEdgeId={selectedEdgeId}
+                cis={cis}
+                relationships={relationships}
+                graphMode={graphMode}
+                focusMode={focusMode}
+                focusDepth={focusDepth}
+                upstreamHopMap={upstreamNodeHopMap}
+                downstreamHopMap={downstreamNodeHopMap}
+                upstreamEdgeIds={upstreamEdgeIds}
+                downstreamEdgeIds={downstreamEdgeIds}
+                hasSevereRisk={upstreamImpact?.riskLevel === "Severe"}
+                filterPredicate={matchesFilter}
+                edgeFilterPredicate={(r) =>
+                  filterType === "" || filteredRelationships.some((fr) => fr.id === r.id)
+                }
+                onNodeClick={handleNodeClick}
+                onEdgeClick={handleEdgeClick}
+              />
             </div>
           </Card>
-
-          {/* ------------------------------------------------------------------- */}
-          {/* 4. LEGEND STRIP UNDER CANVAS FOR EDGE STYLES */}
-          {/* ------------------------------------------------------------------- */}
-          <div className="flex items-center justify-between p-2.5 rounded-card bg-surface border border-border text-[11px] text-text-muted flex-wrap gap-2">
-            <span className="font-semibold text-text-secondary">Edge Styles:</span>
-            <div className="flex items-center gap-4 flex-wrap">
-              <span className="flex items-center gap-1.5">
-                <span className="w-4 h-0.5 bg-slate-400" /> Manual (solid)
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-4 border-b-2 border-dashed border-teal-500" /> Discovered (AI)
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-4 border-b-2 border-dotted border-amber-500" /> Pending Review
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-4 border-b-2 border-dotted border-slate-500 opacity-40" /> Stale (&gt;30d)
-              </span>
-              <span className="flex items-center gap-1.5 text-danger font-semibold">
-                <span className="w-4 border-b-2 border-dashed border-danger animate-pulse" /> Upstream Failure (animated)
-              </span>
-              <span className="flex items-center gap-1.5 text-brand-blue font-semibold">
-                <span className="w-4 border-b-2 border-dashed border-blue-500 animate-pulse" /> Downstream Root Cause (animated)
-              </span>
-            </div>
-          </div>
         </div>
 
         {/* ===================================================================== */}

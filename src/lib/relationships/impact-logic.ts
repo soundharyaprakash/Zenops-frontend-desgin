@@ -114,6 +114,37 @@ export function detectDependencyCycle(
 }
 
 /**
+ * Formats and normalizes revenue per hour for business services.
+ * Handles undefined, null, numeric strings, zero, and positive numbers.
+ */
+export function formatRevenuePerHour(
+  revenuePerHour: number | string | undefined | null,
+  currency: string = "USD"
+): { display: string; value: number | null; isConfigured: boolean } {
+  if (revenuePerHour === undefined || revenuePerHour === null) {
+    return { display: "Revenue impact not configured", value: null, isConfigured: false };
+  }
+
+  const rawNum =
+    typeof revenuePerHour === "number"
+      ? revenuePerHour
+      : typeof revenuePerHour === "string" && revenuePerHour.trim() !== ""
+        ? Number(revenuePerHour)
+        : NaN;
+
+  if (isNaN(rawNum)) {
+    return { display: "Revenue impact not configured", value: null, isConfigured: false };
+  }
+
+  const currSymbol = currency === "USD" ? "$" : currency ? `${currency} ` : "$";
+  return {
+    display: `${currSymbol}${rawNum.toLocaleString()}/hr`,
+    value: rawNum,
+    isConfigured: true,
+  };
+}
+
+/**
  * Pure, cycle-safe BFS traversal and blast radius risk calculator.
  * Operates on the normalized dependency graph.
  */
@@ -243,9 +274,10 @@ export function computeImpactAnalysis(
   else if (blastRadiusScore > 0) riskLevel = "Moderate";
   else riskLevel = "Low";
 
-  // Revenue at risk: sum of revenue/hr of the Tier 0 services reached
+  // Revenue at risk: sum of revenue/hr of the business services reached
   const revenueAtRisk = affectedBusinessServices.reduce((sum, svc) => {
-    return sum + (typeof svc.revenuePerHour === "number" ? svc.revenuePerHour : 0);
+    const { value } = formatRevenuePerHour(svc.revenuePerHour, svc.currency);
+    return sum + (value ?? 0);
   }, 0);
   const revenueAtRiskFormatted = `$${revenueAtRisk.toLocaleString()}/hr`;
 
@@ -264,16 +296,16 @@ export function computeImpactAnalysis(
   let riskExplanation = "";
   if (riskLevel === "Severe") {
     if (tier0Count > 0) {
-      riskExplanation = `Severe risk: propagates to ${tier0Count} Tier 0 Business Service(s) ('${affectedBusinessServices
+      riskExplanation = `Severe risk: propagates to ${tier0Count} Business Service(s) ('${affectedBusinessServices
         .map((s) => s.name)
         .join("', '")}') within ${actualHops} hop${actualHops === 1 ? "" : "s"}.`;
     } else {
       riskExplanation = `Severe risk: high-density cascade across ${dependents.length} interconnected CIs.`;
     }
   } else if (riskLevel === "High") {
-    riskExplanation = `High risk: propagates to ${tier0Count} Tier 0 Business Service(s) within ${actualHops} hop${actualHops === 1 ? "" : "s"}.`;
+    riskExplanation = `High risk: propagates to ${tier0Count} Business Service(s) within ${actualHops} hop${actualHops === 1 ? "" : "s"}.`;
   } else if (riskLevel === "Moderate") {
-    riskExplanation = `Moderate risk: propagates to ${tier0Count} Tier 0 Business Service(s) within ${actualHops} hop${actualHops === 1 ? "" : "s"}.`;
+    riskExplanation = `Moderate risk: propagates to ${tier0Count} Business Service(s) within ${actualHops} hop${actualHops === 1 ? "" : "s"}.`;
   } else {
     riskExplanation = `Low risk: minimal propagation to business services.`;
   }

@@ -68,7 +68,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { useCMDB, detectDependencyCycle, getNormalizedDependencies } from "@/context/cmdb-context";
-import { getNodeRelationships, NodeNeighborRelationship } from "@/lib/relationships/impact-logic";
+import { getNodeRelationships, NodeNeighborRelationship, formatRevenuePerHour } from "@/lib/relationships/impact-logic";
 import { N8nGraphCanvas } from "./graph/N8nGraphCanvas";
 import { computeHighestImpactCi } from "./graph/graph-layout";
 import { cn } from "@/lib/utils";
@@ -81,7 +81,8 @@ interface ServiceImpactRank {
   ciCount: number;
   revenueDisplay: string;
   revenueValue: number;
-  tier: string;
+  isRevenueConfigured: boolean;
+  topologyLayer: string;
   criticality: string;
 }
 
@@ -522,7 +523,7 @@ export function RelationshipGraph() {
       (c) =>
         c.ciClass === "Business Service" ||
         c.ciClass === "Service Offering" ||
-        typeof c.revenuePerHour === "number"
+        c.revenuePerHour !== undefined
     );
 
     return allServices
@@ -531,25 +532,20 @@ export function RelationshipGraph() {
           (r) => r.parentCiId === svc.id || r.childCiId === svc.id
         ).length;
 
-        const revNum = typeof svc.revenuePerHour === "number" ? svc.revenuePerHour : null;
-        const currency = svc.currency === "USD" ? "$" : svc.currency ? `${svc.currency} ` : "$";
-        const revenueDisplay =
-          revNum !== null ? `${currency}${revNum.toLocaleString()}/hr` : "Not set";
-
-        let tierLabel = "Tier 0";
-        if (svc.businessCriticality?.includes("Tier 1")) tierLabel = "Tier 1";
-        else if (svc.businessCriticality?.includes("Tier 2")) tierLabel = "Tier 2";
-        else if (svc.businessCriticality?.includes("Tier 3")) tierLabel = "Tier 3";
-        else if (svc.businessCriticality?.includes("Tier 4")) tierLabel = "Tier 4";
+        const { display, value, isConfigured } = formatRevenuePerHour(
+          svc.revenuePerHour,
+          svc.currency
+        );
 
         return {
           id: svc.id,
           serviceName: svc.name,
           ciCount: linkedCount > 0 ? linkedCount : 1,
-          revenueDisplay,
-          revenueValue: revNum ?? -1,
-          tier: tierLabel,
-          criticality: svc.businessCriticality || "Mission Critical",
+          revenueDisplay: display,
+          revenueValue: value ?? -1,
+          isRevenueConfigured: isConfigured,
+          topologyLayer: "Layer 0 • Business Service",
+          criticality: svc.businessCriticality || "Tier 1 - Mission Critical",
         };
       })
       .sort((a, b) => b.revenueValue - a.revenueValue);
@@ -574,10 +570,11 @@ export function RelationshipGraph() {
       const upCount = upstreamImpact?.dependentCis.length || 0;
 
       if (tier0Count > 0) {
+        const revFormatted = revenue > 0 ? `$${revenue.toLocaleString()}/hr` : "unquantified revenue impact";
         return {
           headline: `All Relations: If ${selectedCi.name} fails, ${tier0Count} business service${
             tier0Count === 1 ? "" : "s"
-          } stop (${serviceNames}) risking $${revenue.toLocaleString()}/hr • Tracing ${downCount} downstream infrastructure root cause dependenc${
+          } stop (${serviceNames}) risking ${revFormatted} • Tracing ${downCount} downstream infrastructure root cause dependenc${
             downCount === 1 ? "y" : "ies"
           }.`,
           isWarning: true,
@@ -599,10 +596,14 @@ export function RelationshipGraph() {
       const serviceNames = tier0Services.map((s) => s.name).join(", ");
 
       if (tier0Count > 0) {
+        const revText =
+          revenue > 0
+            ? `the company loses $${revenue.toLocaleString()} every hour.`
+            : `financial downtime exposure is unconfigured.`;
         return {
           headline: `If ${selectedCi.name} goes down, ${tier0Count} business service${
             tier0Count === 1 ? "" : "s"
-          } stop (${serviceNames}) and the company loses $${revenue.toLocaleString()} every hour.`,
+          } stop (${serviceNames}) and ${revText}`,
           isWarning: true,
         };
       } else {
@@ -610,7 +611,7 @@ export function RelationshipGraph() {
         return {
           headline: `If ${selectedCi.name} goes down, ${count} component${
             count === 1 ? "" : "s"
-          } are affected with no direct Tier 0 business service revenue disruption ($0/hr).`,
+          } are affected with no direct business service revenue disruption ($0/hr).`,
           isWarning: false,
         };
       }
@@ -1235,13 +1236,28 @@ export function RelationshipGraph() {
                     : "bg-sunken/40 border-border hover:border-border-strong hover:bg-sunken"
                 )}
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-text-default truncate">{svc.serviceName}</span>
-                  <span className="font-mono font-bold text-warning text-xs">{svc.revenueDisplay}</span>
+                  {svc.isRevenueConfigured ? (
+                    <span className="font-mono font-bold text-warning text-xs shrink-0">{svc.revenueDisplay}</span>
+                  ) : (
+                    <span className="text-[11px] text-text-muted italic shrink-0">{svc.revenueDisplay}</span>
+                  )}
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-text-muted">
-                  <span>{svc.ciCount} Linked CIs</span>
-                  <Lozenge appearance="subtle" variant={svc.tier === "Tier 0" ? "danger" : "info"} size="xs">
+                <div className="flex items-center justify-between text-[11px] text-text-muted gap-2">
+                  <span className="truncate">{svc.ciCount} Linked CIs &bull; {svc.topologyLayer}</span>
+                  <Lozenge
+                    appearance="subtle"
+                    variant={
+                      svc.criticality.includes("Tier 1")
+                        ? "danger"
+                        : svc.criticality.includes("Tier 2")
+                        ? "warning"
+                        : "info"
+                    }
+                    size="xs"
+                    className="shrink-0"
+                  >
                     {svc.criticality}
                   </Lozenge>
                 </div>
@@ -1293,11 +1309,31 @@ export function RelationshipGraph() {
                       {upstreamImpact.riskExplanation}
                     </p>
                     {upstreamImpact.affectedBusinessServices.length > 0 && (
-                      <div className="pt-1.5 border-t border-border/40 text-[10px] text-text-muted flex items-center justify-between">
-                        <span>Affected Tier 0 Services:</span>
-                        <span className="font-bold text-text-default">
-                          {upstreamImpact.affectedBusinessServices.map((s) => s.name).join(", ")}
-                        </span>
+                      <div className="pt-2 border-t border-border/40 text-[11px] text-text-muted flex flex-col gap-1.5">
+                        <span className="font-semibold text-text-muted">Affected Business Services (Layer 0):</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {upstreamImpact.affectedBusinessServices.map((s) => (
+                            <div
+                              key={s.id}
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface border border-border text-xs"
+                            >
+                              <span className="font-medium text-text-default">{s.name}</span>
+                              <Lozenge
+                                appearance="subtle"
+                                variant={
+                                  s.businessCriticality?.includes("Tier 1")
+                                    ? "danger"
+                                    : s.businessCriticality?.includes("Tier 2")
+                                    ? "warning"
+                                    : "info"
+                                }
+                                size="xs"
+                              >
+                                {s.businessCriticality || "Tier 1 - Mission Critical"}
+                              </Lozenge>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>

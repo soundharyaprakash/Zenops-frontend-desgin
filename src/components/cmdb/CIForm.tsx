@@ -238,10 +238,14 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
       costCenter,
       cost: Number(cost) || 0,
       currency,
-      revenuePerHour:
-        (ciClass === "Business Service" || ciClass === "Service Offering") && revenuePerHour.trim() !== ""
-          ? Number(revenuePerHour)
-          : undefined,
+      revenuePerHour: (() => {
+        if (ciClass !== "Business Service" && ciClass !== "Service Offering") return undefined;
+        if (revenuePerHour === undefined || revenuePerHour === null) return undefined;
+        const str = String(revenuePerHour).trim();
+        if (str === "") return undefined;
+        const num = Number(str);
+        return !isNaN(num) ? num : undefined;
+      })(),
       po_number: poNumber,
       installDate,
       warrantyEnd,

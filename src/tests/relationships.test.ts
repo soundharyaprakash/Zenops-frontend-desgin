@@ -16,6 +16,7 @@ import {
   detectDependencyCycle,
   computeImpactAnalysis,
   DEFAULT_BLAST_RADIUS_WEIGHTS,
+  formatRevenuePerHour,
 } from "../lib/relationships/impact-logic";
 import { CIRelationship, CIItem } from "../types/cmdb";
 
@@ -339,14 +340,14 @@ assert(
 
 assert(
   routerImpact?.riskLevel === "Moderate" && routerImpact?.blastRadiusScore === 34,
-  "2.6: Assigns Moderate risk level (score 34) for 1 affected Tier 0 Business Service",
+  "2.6: Assigns Moderate risk level (score 34) for 1 affected Business Service",
   { score: routerImpact?.blastRadiusScore, riskLevel: routerImpact?.riskLevel }
 );
 
 assert(
-  routerImpact?.riskExplanation.includes("Tier 0 Business Service") === true &&
+  routerImpact?.riskExplanation.includes("Business Service") === true &&
     routerImpact?.riskExplanation.includes("within 4 hops") === true,
-  "2.7: Risk explanation explicitly explains Tier 0 service propagation with actual hop count (within 4 hops)",
+  "2.7: Risk explanation explicitly explains Business Service propagation with actual hop count (within 4 hops)",
   routerImpact?.riskExplanation
 );
 
@@ -583,6 +584,305 @@ const rejectedRels = INITIAL_RELATIONSHIPS.filter((r) => r.id !== "REL-010-PENDI
 assert(
   !rejectedRels.some((r) => r.id === "REL-010-PENDING"),
   "9.3: Rejecting REL-010-PENDING removes it from the relationships list"
+);
+
+// ---------------------------------------------------------------------------
+// TEST 10: Revenue Display & Financial Exposure Normalization
+// ---------------------------------------------------------------------------
+// 10.1: undefined revenuePerHour displays fallback message
+const resUndefined = formatRevenuePerHour(undefined);
+assert(
+  resUndefined.isConfigured === false &&
+    resUndefined.value === null &&
+    resUndefined.display === "Revenue impact not configured",
+  "10.1: undefined revenuePerHour produces 'Revenue impact not configured' and null value",
+  resUndefined
+);
+
+// 10.2: null revenuePerHour displays fallback message
+const resNull = formatRevenuePerHour(null);
+assert(
+  resNull.isConfigured === false &&
+    resNull.value === null &&
+    resNull.display === "Revenue impact not configured",
+  "10.2: null revenuePerHour produces 'Revenue impact not configured'",
+  resNull
+);
+
+// 10.3: numeric string parses and formats correctly
+const resString = formatRevenuePerHour("85000", "USD");
+assert(
+  resString.isConfigured === true &&
+    resString.value === 85000 &&
+    resString.display === "$85,000/hr",
+  "10.3: numeric string '85000' correctly normalizes to 85000 number and '$85,000/hr'",
+  resString
+);
+
+const resStringWhitespace = formatRevenuePerHour("  42000  ", "USD");
+assert(
+  resStringWhitespace.isConfigured === true &&
+    resStringWhitespace.value === 42000 &&
+    resStringWhitespace.display === "$42,000/hr",
+  "10.4: numeric string with whitespace '  42000  ' trims and formats correctly",
+  resStringWhitespace
+);
+
+// 10.5: 0 (Zero) displays as $0/hr and normalizes to 0
+const resZeroNum = formatRevenuePerHour(0, "USD");
+assert(
+  resZeroNum.isConfigured === true &&
+    resZeroNum.value === 0 &&
+    resZeroNum.display === "$0/hr",
+  "10.5: number 0 formats to '$0/hr' with value 0",
+  resZeroNum
+);
+
+const resZeroStr = formatRevenuePerHour("0", "USD");
+assert(
+  resZeroStr.isConfigured === true &&
+    resZeroStr.value === 0 &&
+    resZeroStr.display === "$0/hr",
+  "10.6: string '0' formats to '$0/hr' with value 0",
+  resZeroStr
+);
+
+// 10.7: valid positive number formats correctly
+const resValid = formatRevenuePerHour(85000, "USD");
+assert(
+  resValid.isConfigured === true &&
+    resValid.value === 85000 &&
+    resValid.display === "$85,000/hr",
+  "10.7: valid number 85000 formats to '$85,000/hr'",
+  resValid
+);
+
+const resEUR = formatRevenuePerHour(12500, "EUR");
+assert(
+  resEUR.isConfigured === true &&
+    resEUR.value === 12500 &&
+    resEUR.display === "EUR 12,500/hr",
+  "10.8: valid number with custom currency formats correctly",
+  resEUR
+);
+
+// 10.9: Invalid non-numeric string falls back to not configured
+const resInvalid = formatRevenuePerHour("invalid-rev");
+assert(
+  resInvalid.isConfigured === false &&
+    resInvalid.value === null &&
+    resInvalid.display === "Revenue impact not configured",
+  "10.9: invalid non-numeric string gracefully falls back to 'Revenue impact not configured'",
+  resInvalid
+);
+
+// 10.10: computeImpactAnalysis calculates revenueAtRisk across mixed types (number, string, 0, undefined)
+const testRevCIs: CIItem[] = [
+  {
+    id: "REV-APP",
+    name: "upstream-app",
+    ciClass: "Application",
+    description: "App",
+    lifecycleStatus: "In Use",
+    operationalStatus: "Operational",
+    environment: "Production",
+    businessCriticality: "Tier 1 - Mission Critical",
+    owner: "DevOps",
+    supportGroup: "Engineering",
+    discoverySource: "Manual",
+    firstDiscovered: "2024-01-01",
+    lastDiscovered: "2024-01-01",
+    lastVerified: "2024-01-01",
+    sourceRanking: 1,
+    trustScore: 90,
+    scoreComponents: { completeness: 90, freshness: 90, accuracy: 90, reconciliation: 90 },
+    scoreReasons: [],
+    qualityFlags: [],
+    attributes: {},
+    dataClassification: "Internal",
+    complianceFlags: [],
+    identificationKeys: {},
+    createdAt: "2024-01-01",
+    updatedAt: "2024-01-01",
+  },
+  {
+    id: "REV-SVC-1",
+    name: "Service 1 (Number)",
+    ciClass: "Business Service",
+    description: "Svc 1",
+    lifecycleStatus: "In Use",
+    operationalStatus: "Operational",
+    environment: "Production",
+    businessCriticality: "Tier 1 - Mission Critical",
+    owner: "Director",
+    supportGroup: "SRE",
+    discoverySource: "Manual",
+    firstDiscovered: "2024-01-01",
+    lastDiscovered: "2024-01-01",
+    lastVerified: "2024-01-01",
+    sourceRanking: 1,
+    trustScore: 90,
+    scoreComponents: { completeness: 90, freshness: 90, accuracy: 90, reconciliation: 90 },
+    scoreReasons: [],
+    qualityFlags: [],
+    attributes: {},
+    dataClassification: "Internal",
+    complianceFlags: [],
+    identificationKeys: {},
+    createdAt: "2024-01-01",
+    updatedAt: "2024-01-01",
+    revenuePerHour: 50000,
+    currency: "USD",
+  },
+  {
+    id: "REV-SVC-2",
+    name: "Service 2 (String)",
+    ciClass: "Business Service",
+    description: "Svc 2",
+    lifecycleStatus: "In Use",
+    operationalStatus: "Operational",
+    environment: "Production",
+    businessCriticality: "Tier 1 - Mission Critical",
+    owner: "Director",
+    supportGroup: "SRE",
+    discoverySource: "Manual",
+    firstDiscovered: "2024-01-01",
+    lastDiscovered: "2024-01-01",
+    lastVerified: "2024-01-01",
+    sourceRanking: 1,
+    trustScore: 90,
+    scoreComponents: { completeness: 90, freshness: 90, accuracy: 90, reconciliation: 90 },
+    scoreReasons: [],
+    qualityFlags: [],
+    attributes: {},
+    dataClassification: "Internal",
+    complianceFlags: [],
+    identificationKeys: {},
+    createdAt: "2024-01-01",
+    updatedAt: "2024-01-01",
+    // @ts-expect-error testing numeric string robustness
+    revenuePerHour: "30000",
+    currency: "USD",
+  },
+  {
+    id: "REV-SVC-3",
+    name: "Service 3 (Zero)",
+    ciClass: "Business Service",
+    description: "Svc 3",
+    lifecycleStatus: "In Use",
+    operationalStatus: "Operational",
+    environment: "Production",
+    businessCriticality: "Tier 2 - Business Critical",
+    owner: "Director",
+    supportGroup: "SRE",
+    discoverySource: "Manual",
+    firstDiscovered: "2024-01-01",
+    lastDiscovered: "2024-01-01",
+    lastVerified: "2024-01-01",
+    sourceRanking: 1,
+    trustScore: 90,
+    scoreComponents: { completeness: 90, freshness: 90, accuracy: 90, reconciliation: 90 },
+    scoreReasons: [],
+    qualityFlags: [],
+    attributes: {},
+    dataClassification: "Internal",
+    complianceFlags: [],
+    identificationKeys: {},
+    createdAt: "2024-01-01",
+    updatedAt: "2024-01-01",
+    revenuePerHour: 0,
+    currency: "USD",
+  },
+  {
+    id: "REV-SVC-4",
+    name: "Service 4 (Undefined)",
+    ciClass: "Business Service",
+    description: "Svc 4",
+    lifecycleStatus: "In Use",
+    operationalStatus: "Operational",
+    environment: "Production",
+    businessCriticality: "Tier 4 - Non-Critical",
+    owner: "Director",
+    supportGroup: "SRE",
+    discoverySource: "Manual",
+    firstDiscovered: "2024-01-01",
+    lastDiscovered: "2024-01-01",
+    lastVerified: "2024-01-01",
+    sourceRanking: 1,
+    trustScore: 90,
+    scoreComponents: { completeness: 90, freshness: 90, accuracy: 90, reconciliation: 90 },
+    scoreReasons: [],
+    qualityFlags: [],
+    attributes: {},
+    dataClassification: "Internal",
+    complianceFlags: [],
+    identificationKeys: {},
+    createdAt: "2024-01-01",
+    updatedAt: "2024-01-01",
+    revenuePerHour: undefined,
+  },
+];
+
+const testRevRels: CIRelationship[] = [
+  {
+    id: "RR-1",
+    parentCiId: "REV-SVC-1",
+    parentCiName: "Service 1",
+    parentCiClass: "Business Service",
+    childCiId: "REV-APP",
+    childCiName: "upstream-app",
+    childCiClass: "Application",
+    relationshipType: "Depends on",
+    direction: "Downstream",
+    criticalityWeight: "Critical",
+    createdAt: "2024-01-01",
+  },
+  {
+    id: "RR-2",
+    parentCiId: "REV-SVC-2",
+    parentCiName: "Service 2",
+    parentCiClass: "Business Service",
+    childCiId: "REV-APP",
+    childCiName: "upstream-app",
+    childCiClass: "Application",
+    relationshipType: "Depends on",
+    direction: "Downstream",
+    criticalityWeight: "Critical",
+    createdAt: "2024-01-01",
+  },
+  {
+    id: "RR-3",
+    parentCiId: "REV-SVC-3",
+    parentCiName: "Service 3",
+    parentCiClass: "Business Service",
+    childCiId: "REV-APP",
+    childCiName: "upstream-app",
+    childCiClass: "Application",
+    relationshipType: "Depends on",
+    direction: "Downstream",
+    criticalityWeight: "Medium",
+    createdAt: "2024-01-01",
+  },
+  {
+    id: "RR-4",
+    parentCiId: "REV-SVC-4",
+    parentCiName: "Service 4",
+    parentCiClass: "Business Service",
+    childCiId: "REV-APP",
+    childCiName: "upstream-app",
+    childCiClass: "Application",
+    relationshipType: "Depends on",
+    direction: "Downstream",
+    criticalityWeight: "Low",
+    createdAt: "2024-01-01",
+  },
+];
+
+const mixedImpact = computeImpactAnalysis("REV-APP", testRevCIs, testRevRels, "upstream", 3);
+assert(
+  mixedImpact !== null && mixedImpact.revenueAtRisk === 80000,
+  "10.10: computeImpactAnalysis sums 50000 (number) + 30000 (string) + 0 (zero) + 0 (undefined) = 80000 revenueAtRisk",
+  { revenueAtRisk: mixedImpact?.revenueAtRisk }
 );
 
 // ---------------------------------------------------------------------------

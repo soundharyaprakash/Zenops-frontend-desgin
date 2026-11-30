@@ -217,7 +217,36 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     try {
       const stored = localStorage.getItem(tenantKey);
       if (stored) {
-        setCis(JSON.parse(stored));
+        const parsed: CIItem[] = JSON.parse(stored);
+        // Generic hydration: for any stored CI whose revenuePerHour is undefined,
+        // fill it from INITIAL_CIS if the same ID exists there.
+        // Never overwrite a value the user has already set.
+        const initialMap = new Map<string, CIItem>(INITIAL_CIS.map((c) => [c.id, c]));
+        let hasChanges = false;
+        const hydrated = parsed.map((ci) => {
+          const init = initialMap.get(ci.id);
+          if (!init) return ci;
+          let updated = ci;
+          if (updated.revenuePerHour === undefined && init.revenuePerHour !== undefined) {
+            updated = { ...updated, revenuePerHour: init.revenuePerHour };
+            hasChanges = true;
+          }
+          if (updated.currency === undefined && init.currency !== undefined) {
+            updated = { ...updated, currency: init.currency };
+            hasChanges = true;
+          }
+          return updated;
+        });
+
+        if (hasChanges) {
+          try {
+            localStorage.setItem(tenantKey, JSON.stringify(hydrated));
+          } catch {
+            // ignore localStorage quota errors
+          }
+        }
+
+        setCis(hydrated);
         setIsLoaded(true);
         return;
       }

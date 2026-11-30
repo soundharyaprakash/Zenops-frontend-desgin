@@ -34,6 +34,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
 import { formatDateTime, cn } from "@/lib/utils";
 import {
@@ -700,7 +701,7 @@ export function AuditHistoryView() {
               Prod Without CR
             </span>
             <span className="font-mono text-xl font-bold text-danger">
-              {riskyMetrics.prodNoCR} Anomaly
+              {riskyMetrics.prodNoCR} Unapproved Prod Changes
             </span>
             <span className="text-[10px] text-text-muted block mt-0.5">
               Click to isolate unapproved prod changes
@@ -726,8 +727,7 @@ export function AuditHistoryView() {
               Bulk IRE Mutations
             </span>
             <span className="font-mono text-xl font-bold text-primary">
-              {riskyMetrics.bulkMutations} Changes
-            </span>
+              {riskyMetrics.bulkMutations} Changes Without Approval </span>
             <span className="text-[10px] text-text-muted block mt-0.5">
               Automated reconciliation rules
             </span>
@@ -752,7 +752,7 @@ export function AuditHistoryView() {
               Service Account Activity
             </span>
             <span className="font-mono text-xl font-bold text-warning">
-              {riskyMetrics.serviceAccountChanges} Events
+              {riskyMetrics.serviceAccountChanges} Unapproved Live Changes
             </span>
             <span className="text-[10px] text-text-muted block mt-0.5">
               Off-hours & connector workloads
@@ -767,7 +767,7 @@ export function AuditHistoryView() {
         >
           <div>
             <span className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider block">
-              Cryptographic Proof
+              Policy Violations
             </span>
             <span className="font-mono text-xl font-bold text-emerald-600">
               {riskyMetrics.chainStatus}
@@ -1142,164 +1142,136 @@ export function AuditHistoryView() {
       </div>
 
       {/* Export Configuration & Compliance Signature Modal (Screen 2 Improve) */}
-      {isExportModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2">
-                <Download className="w-5 h-5 text-primary" />
-                <h3 className="text-base font-bold text-default">
-                  Export Configuration Audit
-                </h3>
-              </div>
+      <Modal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        title="Export Configuration Audit"
+        size="md"
+        footer={
+          <ModalFooter>
+            <Button variant="secondary" size="sm" onClick={() => setIsExportModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" size="sm" onClick={handleExecuteExport}>
+              Generate &amp; Download
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <label className="font-semibold text-default block mb-1">Export Format</label>
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setIsExportModalOpen(false)}
-                className="text-muted hover:text-default"
+                onClick={() => setExportFormat("csv")}
+                className={cn(
+                  "p-2.5 rounded-lg border text-left font-medium transition-all",
+                  exportFormat === "csv"
+                    ? "bg-primary/10 border-primary text-primary font-bold"
+                    : "bg-surface border-border text-secondary hover:bg-sunken"
+                )}
               >
-                ✕
+                CSV Spreadsheet
+                <span className="block text-[10px] text-muted font-normal mt-0.5">
+                  Raw comma-separated table
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setExportFormat("pdf")}
+                className={cn(
+                  "p-2.5 rounded-lg border text-left font-medium transition-all",
+                  exportFormat === "pdf"
+                    ? "bg-primary/10 border-primary text-primary font-bold"
+                    : "bg-surface border-border text-secondary hover:bg-sunken"
+                )}
+              >
+                PDF Compliance Report
+                <span className="block text-[10px] text-muted font-normal mt-0.5">
+                  Formatted summary manifest
+                </span>
               </button>
             </div>
+          </div>
 
-            <div className="space-y-3 text-xs">
+          <div className="p-2.5 rounded bg-sunken border border-border space-y-2">
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeSignature}
+                onChange={(e) => setIncludeSignature(e.target.checked)}
+                className="mt-0.5 rounded text-primary focus:ring-primary"
+              />
               <div>
-                <label className="font-semibold text-default block mb-1">Export Format</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setExportFormat("csv")}
-                    className={cn(
-                      "p-2.5 rounded-lg border text-left font-medium transition-all",
-                      exportFormat === "csv"
-                        ? "bg-primary/10 border-primary text-primary font-bold"
-                        : "bg-surface border-border text-secondary hover:bg-sunken"
-                    )}
-                  >
-                    CSV Spreadsheet
-                    <span className="block text-[10px] text-muted font-normal mt-0.5">
-                      Raw comma-separated table
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setExportFormat("pdf")}
-                    className={cn(
-                      "p-2.5 rounded-lg border text-left font-medium transition-all",
-                      exportFormat === "pdf"
-                        ? "bg-primary/10 border-primary text-primary font-bold"
-                        : "bg-surface border-border text-secondary hover:bg-sunken"
-                    )}
-                  >
-                    PDF Compliance Report
-                    <span className="block text-[10px] text-muted font-normal mt-0.5">
-                      Formatted summary manifest
-                    </span>
-                  </button>
-                </div>
+                <span className="font-semibold text-default block">
+                  Include Cryptographic SHA-256 Signature
+                </span>
+                <span className="text-[11px] text-secondary block mt-0.5">
+                  Attaches Merkle block root hash for external SOC2 / ISO-27001 auditor verification.
+                </span>
               </div>
+            </label>
+          </div>
 
-              <div className="p-2.5 rounded bg-sunken border border-border space-y-2">
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeSignature}
-                    onChange={(e) => setIncludeSignature(e.target.checked)}
-                    className="mt-0.5 rounded text-primary focus:ring-primary"
-                  />
-                  <div>
-                    <span className="font-semibold text-default block">
-                      Include Cryptographic SHA-256 Signature
-                    </span>
-                    <span className="text-[11px] text-secondary block mt-0.5">
-                      Attaches Merkle block root hash for external SOC2 / ISO-27001 auditor verification.
-                    </span>
-                  </div>
-                </label>
-              </div>
-
-              <div className="p-2 rounded bg-primary/5 border border-primary/20 text-[11px] text-secondary">
-                <span className="font-semibold text-primary">Governance Rule:</span> This export action will be recorded in the immutable audit log with your authenticated identity and active role scope.
-              </div>
-            </div>
-
-            <div className="pt-3 border-t border-border flex justify-end gap-2">
-              <Button variant="secondary" size="sm" onClick={() => setIsExportModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button variant="primary" size="sm" onClick={handleExecuteExport}>
-                Generate &amp; Download
-              </Button>
-            </div>
+          <div className="p-2 rounded bg-primary/5 border border-primary/20 text-[11px] text-secondary">
+            <span className="font-semibold text-primary">Governance Rule:</span> This export action will be recorded in the immutable audit log with your authenticated identity and active role scope.
           </div>
         </div>
-      )}
+      </Modal>
 
       {/* Cryptographic Hash-Chain Verification Modal (Screen 2, Item 3) */}
-      {isIntegrityModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-xl w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-emerald-600" />
-                <h3 className="text-base font-bold text-default">
-                  Cryptographic Integrity Verification
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsIntegrityModalOpen(false)}
-                className="text-muted hover:text-default text-sm"
-              >
-                ✕
-              </button>
+      <Modal
+        isOpen={isIntegrityModalOpen}
+        onClose={() => setIsIntegrityModalOpen(false)}
+        title="Cryptographic Integrity Verification"
+        size="lg"
+        footer={
+          <ModalFooter>
+            <Button variant="primary" size="sm" onClick={() => setIsIntegrityModalOpen(false)}>
+              Close Evidence
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200 space-y-1">
+            <div className="flex items-center gap-2 font-bold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              Audit Hash Chain Validated (0 Breaches)
             </div>
+            <p className="text-[11px] leading-relaxed">
+              All 8 sequential blocks were recomputed and verified against their cryptographic parent
+              hashes. Every transaction is sealed with SHA-256 and stored on WORM (Write Once, Read
+              Many) object storage with strict immutability locks.
+            </p>
+          </div>
 
-            <div className="space-y-3 text-xs">
-              <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200 space-y-1">
-                <div className="flex items-center gap-2 font-bold">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  Audit Hash Chain Validated (0 Breaches)
-                </div>
-                <p className="text-[11px] leading-relaxed">
-                  All 8 sequential blocks were recomputed and verified against their cryptographic parent
-                  hashes. Every transaction is sealed with SHA-256 and stored on WORM (Write Once, Read
-                  Many) object storage with strict immutability locks.
-                </p>
+          <div className="space-y-1.5 font-mono text-[11px]">
+            <div className="p-2.5 rounded bg-sunken border border-border space-y-1">
+              <div className="text-muted flex justify-between">
+                <span>Block Height: 8 Blocks</span>
+                <span>Storage Engine: S3 Object Lock (Compliance Mode)</span>
               </div>
-
-              <div className="space-y-1.5 font-mono text-[11px]">
-                <div className="p-2.5 rounded bg-sunken border border-border space-y-1">
-                  <div className="text-muted flex justify-between">
-                    <span>Block Height: 8 Blocks</span>
-                    <span>Storage Engine: S3 Object Lock (Compliance Mode)</span>
-                  </div>
-                  <div className="text-muted flex justify-between">
-                    <span>Retention Policy: 7 Years (SOC2 & ISO27001)</span>
-                    <span>Verified: Just now</span>
-                  </div>
-                </div>
-
-                <div className="p-2.5 rounded bg-sunken border border-border space-y-1">
-                  <span className="text-muted block text-[10px] uppercase font-bold">Latest Block Hash (AUD-908)</span>
-                  <span className="text-primary break-all">
-                    9f22c553b0044eef7732d4436110e7a45362d1ef8843b9dd116244fa23470a08
-                  </span>
-                  <span className="text-muted block text-[10px] uppercase font-bold mt-1">Previous Link Hash (AUD-907)</span>
-                  <span className="text-secondary break-all">
-                    3e11b442a9933dde6621c3325009d6f34251c0de7732a8cc005133ef12360a07
-                  </span>
-                </div>
+              <div className="text-muted flex justify-between">
+                <span>Retention Policy: 7 Years (SOC2 & ISO27001)</span>
+                <span>Verified: Just now</span>
               </div>
             </div>
 
-            <div className="pt-3 border-t border-border flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => setIsIntegrityModalOpen(false)}>
-                Close Evidence
-              </Button>
+            <div className="p-2.5 rounded bg-sunken border border-border space-y-1">
+              <span className="text-muted block text-[10px] uppercase font-bold">Latest Block Hash (AUD-908)</span>
+              <span className="text-primary break-all">
+                9f22c553b0044eef7732d4436110e7a45362d1ef8843b9dd116244fa23470a08
+              </span>
+              <span className="text-muted block text-[10px] uppercase font-bold mt-1">Previous Link Hash (AUD-907)</span>
+              <span className="text-secondary break-all">
+                3e11b442a9933dde6621c3325009d6f34251c0de7732a8cc005133ef12360a07
+              </span>
             </div>
           </div>
         </div>
-      )}
+      </Modal>
 
       {/* Event Details Drawer (Screen 2 Improve) */}
       {selectedEvent && (

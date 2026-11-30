@@ -1479,25 +1479,21 @@ export function ReconciliationRulesView() {
       </Modal>
 
       {/* Dry-Run Match Simulation Modal (Screen 3, Item 6) */}
-      {simulatingRule && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-xl shadow-modal max-w-lg w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150 text-xs">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2">
-                <Play className="w-4 h-4 text-primary" />
-                <h3 className="text-base font-bold text-foreground">
-                  Dry-Run Simulation: {simulatingRule.id}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSimulatingRule(null)}
-                className="text-muted hover:text-foreground text-sm"
-              >
-                ✕
-              </button>
-            </div>
-
+      <Modal
+        isOpen={Boolean(simulatingRule)}
+        onClose={() => setSimulatingRule(null)}
+        title={simulatingRule ? `Dry-Run Simulation: ${simulatingRule.id}` : "Dry-Run Simulation"}
+        size="lg"
+        footer={
+          <ModalFooter>
+            <Button variant="primary" size="sm" onClick={() => setSimulatingRule(null)}>
+              Close Simulation
+            </Button>
+          </ModalFooter>
+        }
+      >
+        {simulatingRule && (
+          <div className="space-y-4 text-xs">
             <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-lg text-emerald-900 dark:text-emerald-200 space-y-1">
               <div className="flex items-center gap-2 font-bold text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="w-4 h-4" />
@@ -1536,15 +1532,9 @@ export function ReconciliationRulesView() {
                 <span className="text-amber-600 font-bold">{simResult?.conflictsDetected ?? 0} items</span>
               </div>
             </div>
-
-            <div className="pt-3 border-t border-border flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => setSimulatingRule(null)}>
-                Close Simulation
-              </Button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

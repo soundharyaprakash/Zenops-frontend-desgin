@@ -30,6 +30,7 @@ import {
 import { CIItem } from "@/types/cmdb";
 import { Lozenge, OperationalBadge, CriticalityBadge, TrustScoreBadge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { formatDate, formatDateTime } from "@/utils";
 import { useCMDB } from "@/context/cmdb-context";
 import { cn } from "@/lib/utils";
@@ -363,7 +364,7 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
                     className="py-2.5 px-3 cursor-pointer hover:text-text-default transition-colors"
                     onClick={() => handleSort("name")}
                   >
-                    CI Name & Anomalies {renderSortIcon("name")}
+                    CI Name  {renderSortIcon("name")}
                   </th>
                 )}
 
@@ -686,45 +687,39 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
       {/* ----------------------------------------------------------------------- */}
       {/* BULK ASSIGN OWNER MODAL */}
       {/* ----------------------------------------------------------------------- */}
-      {assignOwnerModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-surface border border-border rounded-lg shadow-dropdown max-w-md w-full p-5 space-y-4">
-            <div>
-              <h3 className="text-sm font-semibold text-text-default">
-                Assign Owner to {selectedIds.length} CIs
-              </h3>
-              <p className="text-xs text-text-secondary mt-1">
-                Select an engineering team or individual technical owner for the selected configuration items.
-              </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-text-default">Select Owner</label>
-              <select
-                value={newOwnerValue}
-                onChange={(e) => setNewOwnerValue(e.target.value)}
-                className="w-full bg-surface border border-border rounded px-3 py-1.5 text-xs text-text-default focus:outline-none focus:ring-2 focus:ring-primary"
-              >
-                <option value="Platform Reliability Engineering">Platform Reliability Engineering</option>
-                <option value="Core Infrastructure & Cloud Ops">Core Infrastructure & Cloud Ops</option>
-                <option value="Database Administration (DBA)">Database Administration (DBA)</option>
-                <option value="Network & Security Operations">Network & Security Operations</option>
-                <option value="Enterprise Architecture Team">Enterprise Architecture Team</option>
-                <option value="DevOps & CI/CD Guild">DevOps & CI/CD Guild</option>
-              </select>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-border">
-              <Button size="xs" variant="outline" onClick={() => setAssignOwnerModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button size="xs" variant="primary" onClick={handleBulkAssignOwner}>
-                Save Assignment
-              </Button>
-            </div>
-          </div>
+      <Modal
+        isOpen={assignOwnerModalOpen}
+        onClose={() => setAssignOwnerModalOpen(false)}
+        title={`Assign Owner to ${selectedIds.length} CIs`}
+        description="Select an engineering team or individual technical owner for the selected configuration items."
+        size="md"
+        footer={
+          <ModalFooter>
+            <Button size="sm" variant="secondary" onClick={() => setAssignOwnerModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="primary" onClick={handleBulkAssignOwner}>
+              Save Assignment
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <div className="space-y-1.5">
+          <label className="text-xs font-medium text-text-default">Select Owner</label>
+          <select
+            value={newOwnerValue}
+            onChange={(e) => setNewOwnerValue(e.target.value)}
+            className="w-full bg-surface border border-border rounded px-3 py-1.5 text-xs text-text-default focus:outline-none focus:ring-2 focus:ring-primary"
+          >
+            <option value="Platform Reliability Engineering">Platform Reliability Engineering</option>
+            <option value="Core Infrastructure & Cloud Ops">Core Infrastructure & Cloud Ops</option>
+            <option value="Database Administration (DBA)">Database Administration (DBA)</option>
+            <option value="Network & Security Operations">Network & Security Operations</option>
+            <option value="Enterprise Architecture Team">Enterprise Architecture Team</option>
+            <option value="DevOps & CI/CD Guild">DevOps & CI/CD Guild</option>
+          </select>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

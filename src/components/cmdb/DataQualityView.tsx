@@ -40,6 +40,7 @@ import {
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
 import { formatDateTime, cn } from "@/lib/utils";
 import { canApproveTask } from "@/lib/rbac-lite/canApproveTask";
@@ -1071,132 +1072,125 @@ export function DataQualityView() {
       {/* ----------------------------------------------------------------------- */}
       {/* BULK APPLY CONFIRMATION DIALOG (Follow-up Item 3) */}
       {/* ----------------------------------------------------------------------- */}
-      {showBulkConfirmModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-lg max-w-xl w-full p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-primary" />
-                <h3 className="font-bold text-base text-text-default">
-                  Confirm Bulk Remediation Execution
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowBulkConfirmModal(false)}
-                className="text-text-muted hover:text-text-default"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      <Modal
+        isOpen={showBulkConfirmModal}
+        onClose={() => setShowBulkConfirmModal(false)}
+        title="Confirm Bulk Remediation Execution"
+        size="lg"
+        footer={
+          <ModalFooter>
+            <Button size="sm" variant="secondary" onClick={() => setShowBulkConfirmModal(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!bulkEvaluation.canBulkApply || !globalApprovalCheck.canApprove}
+              onClick={handleExecuteBulkApply}
+              leftIcon={<Sparkles className="w-3.5 h-3.5" />}
+            >
+              Apply {bulkEvaluation.eligibleTasks.length} Safe Remediations
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <div className="space-y-4">
+          {/* Configurable Threshold Select */}
+          <div className="p-3 bg-sunken rounded border border-border flex items-center justify-between text-xs">
+            <div>
+              <span className="font-semibold text-text-default">Confidence Threshold:</span>
+              <p className="text-text-muted text-[11px]">
+                Only low-risk tasks meeting or exceeding this confidence are applied.
+              </p>
             </div>
+            <select
+              value={bulkThreshold}
+              onChange={(e) => setBulkThreshold(Number(e.target.value))}
+              className="px-2.5 py-1 bg-surface rounded border border-border font-mono font-bold text-primary focus:outline-none"
+            >
+              <option value={80}>&ge; 80%</option>
+              <option value={85}>&ge; 85% (Default)</option>
+              <option value={90}>&ge; 90%</option>
+              <option value={95}>&ge; 95%</option>
+            </select>
+          </div>
 
-            {/* Configurable Threshold Select */}
-            <div className="p-3 bg-sunken rounded border border-border flex items-center justify-between text-xs">
-              <div>
-                <span className="font-semibold text-text-default">Confidence Threshold:</span>
-                <p className="text-text-muted text-[11px]">
-                  Only low-risk tasks meeting or exceeding this confidence are applied.
-                </p>
-              </div>
-              <select
-                value={bulkThreshold}
-                onChange={(e) => setBulkThreshold(Number(e.target.value))}
-                className="px-2.5 py-1 bg-surface rounded border border-border font-mono font-bold text-primary focus:outline-none"
-              >
-                <option value={80}>&ge; 80%</option>
-                <option value={85}>&ge; 85% (Default)</option>
-                <option value={90}>&ge; 90%</option>
-                <option value={95}>&ge; 95%</option>
-              </select>
+          {/* List of Tasks to be Applied */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-success flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-success" />
+                Eligible for Bulk Remediation ({bulkEvaluation.eligibleTasks.length})
+              </span>
+              <span className="text-[11px] text-text-muted">Low-risk categories</span>
             </div>
-
-            {/* List of Tasks to be Applied */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-success flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-success" />
-                  Eligible for Bulk Remediation ({bulkEvaluation.eligibleTasks.length})
-                </span>
-                <span className="text-[11px] text-text-muted">Low-risk categories</span>
-              </div>
-              <div className="max-h-36 overflow-y-auto space-y-1.5 border border-border/60 rounded p-2 bg-sunken/40">
-                {bulkEvaluation.eligibleTasks.length > 0 ? (
-                  bulkEvaluation.eligibleTasks.map((t) => (
-                    <div key={t.id} className="flex items-center justify-between text-xs py-0.5">
-                      <span className="font-semibold text-text-default truncate max-w-[340px]">
-                        {t.id}: {t.ciName} ({t.issueType})
-                      </span>
-                      <span className="font-mono text-primary font-bold text-[11px]">{t.confidence}%</span>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-xs text-text-muted text-center py-2">
-                    No pending tasks meet the &ge;{bulkThreshold}% threshold in eligible categories.
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* List of EXCLUDED Tasks and Safety Reasons (Follow-up Item 3) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-amber-600 flex items-center gap-1.5">
-                  <AlertTriangle className="w-4 h-4 text-amber-500" />
-                  Safety Exclusions ({bulkEvaluation.excludedTasks.length})
-                </span>
-                <span className="text-[11px] text-text-muted">Requires manual review</span>
-              </div>
-              <div className="max-h-36 overflow-y-auto space-y-1.5 border border-border/60 rounded p-2 bg-sunken/40 text-xs">
-                {bulkEvaluation.excludedTasks.map(({ task, reason }) => (
-                  <div key={task.id} className="border-b border-border/40 pb-1 last:border-0">
-                    <div className="font-semibold text-text-default">
-                      {task.id}: {task.ciName} &bull; {task.issueType}
-                    </div>
-                    <p className="text-[11px] text-amber-600 mt-0.5">{reason}</p>
+            <div className="max-h-36 overflow-y-auto space-y-1.5 border border-border/60 rounded p-2 bg-sunken/40">
+              {bulkEvaluation.eligibleTasks.length > 0 ? (
+                bulkEvaluation.eligibleTasks.map((t) => (
+                  <div key={t.id} className="flex items-center justify-between text-xs py-0.5">
+                    <span className="font-semibold text-text-default truncate max-w-[340px]">
+                      {t.id}: {t.ciName} ({t.issueType})
+                    </span>
+                    <span className="font-mono text-primary font-bold text-[11px]">{t.confidence}%</span>
                   </div>
-                ))}
-              </div>
+                ))
+              ) : (
+                <p className="text-xs text-text-muted text-center py-2">
+                  No pending tasks meet the &ge;{bulkThreshold}% threshold in eligible categories.
+                </p>
+              )}
             </div>
+          </div>
 
-            {/* Modal Action Buttons */}
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
-              <Button size="sm" variant="outline" onClick={() => setShowBulkConfirmModal(false)}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={!bulkEvaluation.canBulkApply || !globalApprovalCheck.canApprove}
-                onClick={handleExecuteBulkApply}
-                leftIcon={<Sparkles className="w-3.5 h-3.5" />}
-              >
-                Apply {bulkEvaluation.eligibleTasks.length} Safe Remediations
-              </Button>
+          {/* List of EXCLUDED Tasks and Safety Reasons (Follow-up Item 3) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-amber-600 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-amber-500" />
+                Safety Exclusions ({bulkEvaluation.excludedTasks.length})
+              </span>
+              <span className="text-[11px] text-text-muted">Requires manual review</span>
+            </div>
+            <div className="max-h-36 overflow-y-auto space-y-1.5 border border-border/60 rounded p-2 bg-sunken/40 text-xs">
+              {bulkEvaluation.excludedTasks.map(({ task, reason }) => (
+                <div key={task.id} className="border-b border-border/40 pb-1 last:border-0">
+                  <div className="font-semibold text-text-default">
+                    {task.id}: {task.ciName} &bull; {task.issueType}
+                  </div>
+                  <p className="text-[11px] text-amber-600 mt-0.5">{reason}</p>
+                </div>
+              ))}
             </div>
           </div>
         </div>
-      )}
+      </Modal>
 
       {/* ----------------------------------------------------------------------- */}
       {/* DISMISS WITH MANDATORY REASON MODAL (Priority 2, Item 8) */}
       {/* ----------------------------------------------------------------------- */}
-      {dismissingTask && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-lg max-w-lg w-full p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div className="flex items-center gap-2">
-                <AlertOctagon className="w-5 h-5 text-amber-500" />
-                <h3 className="font-bold text-base text-text-default">
-                  Dismiss Governance Task ({dismissingTask.id})
-                </h3>
-              </div>
-              <button
-                onClick={() => setDismissingTask(null)}
-                className="text-text-muted hover:text-text-default"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
+      <Modal
+        isOpen={Boolean(dismissingTask)}
+        onClose={() => setDismissingTask(null)}
+        title={dismissingTask ? `Dismiss Governance Task (${dismissingTask.id})` : "Dismiss Governance Task"}
+        size="md"
+        footer={
+          <ModalFooter>
+            <Button size="sm" variant="secondary" onClick={() => setDismissingTask(null)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={handleConfirmDismiss}
+              className="bg-amber-600 hover:bg-amber-700 text-white"
+            >
+              Confirm Dismissal &amp; Log Audit
+            </Button>
+          </ModalFooter>
+        }
+      >
+        {dismissingTask && (
+          <div className="space-y-4">
             <div className="text-xs text-text-secondary space-y-1">
               <p>
                 Target CI: <strong className="text-text-default">{dismissingTask.ciName} ({dismissingTask.ciId})</strong>
@@ -1244,52 +1238,42 @@ export function DataQualityView() {
               />
               {dismissError && <p className="text-xs text-danger font-medium">{dismissError}</p>}
             </div>
-
-            {/* Action Buttons */}
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
-              <Button size="sm" variant="outline" onClick={() => setDismissingTask(null)}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={handleConfirmDismiss}
-                className="bg-amber-600 hover:bg-amber-700 text-white"
-              >
-                Confirm Dismissal & Log Audit
-              </Button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
       {/* ----------------------------------------------------------------------- */}
       {/* COMPLIANCE EVIDENCE & APPROVER MODAL (Priority 2, Item 5) */}
       {/* ----------------------------------------------------------------------- */}
-      {complianceTask && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-lg max-w-lg w-full p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-primary" />
-                <h3 className="font-bold text-base text-text-default">
-                  Regulatory Compliance Attestation ({complianceTask.id})
-                </h3>
-              </div>
-              <button
-                onClick={() => setComplianceTask(null)}
-                className="text-text-muted hover:text-text-default"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
+      <Modal
+        isOpen={Boolean(complianceTask)}
+        onClose={() => setComplianceTask(null)}
+        title={complianceTask ? `Regulatory Compliance Attestation (${complianceTask.id})` : "Regulatory Compliance Attestation"}
+        size="md"
+        footer={
+          <ModalFooter>
+            <Button size="sm" variant="secondary" onClick={() => setComplianceTask(null)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={handleSubmitComplianceFix}
+              leftIcon={<FileCheck className="w-3.5 h-3.5" />}
+            >
+              Attest &amp; Apply Compliance Flag
+            </Button>
+          </ModalFooter>
+        }
+      >
+        {complianceTask && (
+          <div className="space-y-4">
             <div className="text-xs text-text-secondary space-y-1">
               <p>
                 Configuration Item: <strong className="text-text-default">{complianceTask.ciName}</strong>
               </p>
               <p>
-                Compliance Standard: <strong className="text-text-default">NIST-800-53 (Security & Privacy Controls)</strong>
+                Compliance Standard: <strong className="text-text-default">NIST-800-53 (Security &amp; Privacy Controls)</strong>
               </p>
               <p className="text-[11px] text-text-muted">
                 Per Policy DQ-05, compliance flags cannot be auto-applied. A linked evidence artifact and named human approver must be certified.
@@ -1323,24 +1307,9 @@ export function DataQualityView() {
                 className="w-full px-3 py-2 bg-sunken rounded border border-border text-xs text-text-default focus:outline-none focus:border-primary"
               />
             </div>
-
-            {/* Action Buttons */}
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
-              <Button size="sm" variant="outline" onClick={() => setComplianceTask(null)}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={handleSubmitComplianceFix}
-                leftIcon={<FileCheck className="w-3.5 h-3.5" />}
-              >
-                Attest & Apply Compliance Flag
-              </Button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

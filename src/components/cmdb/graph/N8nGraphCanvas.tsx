@@ -256,7 +256,7 @@ function InnerGraphCanvas({
   }, [selectedCiId, layoutedNodes, setCenter, fitView]);
 
   return (
-    <div className="w-full h-[620px] rounded-card border border-border bg-[#0B0F19] relative overflow-hidden shadow-inner select-none">
+    <div className="w-full h-[650px] min-h-[550px] rounded-card border border-border bg-[#0B0F19] relative overflow-hidden shadow-inner select-none">
       {/* ----------------------------------------------------------------- */}
       {/* TIER COLUMN HEADER STRIP (LR Guide) */}
       {/* ----------------------------------------------------------------- */}

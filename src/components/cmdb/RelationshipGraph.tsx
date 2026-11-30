@@ -1151,123 +1151,131 @@ export function RelationshipGraph() {
       </div>
 
       {/* ----------------------------------------------------------------------- */}
-      {/* 3. CENTER GRAPH CANVAS (8 COLS) + RIGHT PANEL (4 COLS) */}
+      {/* 3. FULL-WIDTH WORKFLOW CANVAS (N8N ENGINE) */}
       {/* ----------------------------------------------------------------------- */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* ===================================================================== */}
-        {/* GRAPH CANVAS CONTAINER (8 COLS) */}
-        {/* ===================================================================== */}
-        <div className="lg:col-span-8 space-y-3">
-          <Card className="bg-surface border-border overflow-hidden shadow-card relative">
-            <CardHeader className="flex flex-row items-center justify-between pb-2 pt-3 px-4">
-              <div>
-                <CardTitle className="text-sm font-bold flex items-center gap-2">
-                  <span>Interactive Dependency Workflow Canvas</span>
-                  <Lozenge appearance="bold" variant="info" size="xs">
-                    n8n Engine
-                  </Lozenge>
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  {selectedCi
-                    ? `Displaying 3-hop relationship subgraph centered on ${selectedCi.name}`
-                    : "Select a CI to inspect blast radius, impacted business services and root-cause dependencies"}
-                </CardDescription>
-              </div>
-              <div className="flex items-center gap-2">
-                <Lozenge appearance="subtle" variant="info" size="xs">
-                  {filteredRelationships.length} Mapped Edges
-                </Lozenge>
-                <Lozenge appearance="subtle" variant="neutral" size="xs">
-                  {cis.length} Total CIs
-                </Lozenge>
-              </div>
-            </CardHeader>
+      <Card className="bg-surface border-border overflow-hidden shadow-card relative w-full">
+        <CardHeader className="flex flex-row items-center justify-between pb-2 pt-3 px-4 sm:px-6">
+          <div>
+            <CardTitle className="text-sm font-bold flex items-center gap-2">
+              <span>Interactive Dependency Workflow Canvas</span>
+              <Lozenge appearance="bold" variant="info" size="xs">
+                n8n Engine
+              </Lozenge>
+            </CardTitle>
+            <CardDescription className="text-xs">
+              {selectedCi
+                ? `Displaying 3-hop relationship subgraph centered on ${selectedCi.name}`
+                : "Select a CI to inspect blast radius, impacted business services and root-cause dependencies"}
+            </CardDescription>
+          </div>
+          <div className="flex items-center gap-2">
+            <Lozenge appearance="subtle" variant="info" size="xs">
+              {filteredRelationships.length} Mapped Edges
+            </Lozenge>
+            <Lozenge appearance="subtle" variant="neutral" size="xs">
+              {cis.length} Total CIs
+            </Lozenge>
+          </div>
+        </CardHeader>
 
-            {/* n8n-Style Workflow Canvas */}
-            <div className="p-2 sm:p-3 bg-sunken/40">
-              <N8nGraphCanvas
-                selectedCiId={selectedCiId}
-                selectedEdgeId={selectedEdgeId}
-                cis={cis}
-                relationships={relationships}
-                graphMode={graphMode}
-                focusMode={focusMode}
-                focusDepth={focusDepth}
-                upstreamHopMap={upstreamNodeHopMap}
-                downstreamHopMap={downstreamNodeHopMap}
-                upstreamEdgeIds={upstreamEdgeIds}
-                downstreamEdgeIds={downstreamEdgeIds}
-                hasSevereRisk={upstreamImpact?.riskLevel === "Severe"}
-                filterPredicate={matchesFilter}
-                edgeFilterPredicate={(r) =>
-                  filterType === "" || filteredRelationships.some((fr) => fr.id === r.id)
-                }
-                onNodeClick={handleNodeClick}
-                onEdgeClick={handleEdgeClick}
-              />
-            </div>
-          </Card>
+        {/* n8n-Style Workflow Canvas */}
+        <div className="p-2 sm:p-3 bg-sunken/40">
+          <N8nGraphCanvas
+            selectedCiId={selectedCiId}
+            selectedEdgeId={selectedEdgeId}
+            cis={cis}
+            relationships={relationships}
+            graphMode={graphMode}
+            focusMode={focusMode}
+            focusDepth={focusDepth}
+            upstreamHopMap={upstreamNodeHopMap}
+            downstreamHopMap={downstreamNodeHopMap}
+            upstreamEdgeIds={upstreamEdgeIds}
+            downstreamEdgeIds={downstreamEdgeIds}
+            hasSevereRisk={upstreamImpact?.riskLevel === "Severe"}
+            filterPredicate={matchesFilter}
+            edgeFilterPredicate={(r) =>
+              filterType === "" || filteredRelationships.some((fr) => fr.id === r.id)
+            }
+            onNodeClick={handleNodeClick}
+            onEdgeClick={handleEdgeClick}
+          />
         </div>
+      </Card>
 
-        {/* ===================================================================== */}
-        {/* RIGHT PANEL: RANKED BUSINESS SERVICES / QUICK INSPECTION (4 COLS) */}
-        {/* ===================================================================== */}
-        <div className="lg:col-span-4 space-y-4">
-          {/* Ranked Business Service Risk Card */}
-          <Card className="bg-surface border-border shadow-card">
-            <CardHeader className="pb-3">
-              <div className="flex items-center justify-between">
+      {/* ----------------------------------------------------------------------- */}
+      {/* 4. BOTTOM PANELS: RANKED RISK & SELECTED CI IMPACT (2 COLUMNS) */}
+      {/* ----------------------------------------------------------------------- */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+        {/* Card 1: Ranked Business Service Risk */}
+        <Card className="bg-surface border-border shadow-card flex flex-col justify-between">
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
                 <CardTitle className="text-sm font-bold">Ranked Business Service Risk</CardTitle>
                 <Lozenge appearance="subtle" variant="danger" size="xs">
                   Financial Exposure
                 </Lozenge>
               </div>
-              <CardDescription className="text-xs">
-                Dynamic downtime revenue exposure calculated from business services
+              <span className="text-xs text-text-muted font-mono">{rankedImpacts.length} Services</span>
+            </div>
+            <CardDescription className="text-xs">
+              Dynamic downtime revenue exposure calculated from business services
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs flex-1 max-h-[360px] overflow-y-auto pr-1">
+            {rankedImpacts.map((svc) => (
+              <div
+                key={svc.id}
+                onClick={() => handleNodeClick(svc.id)}
+                className={cn(
+                  "p-2.5 rounded-card border transition-all cursor-pointer flex flex-col gap-1.5",
+                  svc.id === selectedCiId
+                    ? "bg-selected-bg border-primary ring-1 ring-primary/40 shadow-xs"
+                    : "bg-sunken/40 border-border hover:border-border-strong hover:bg-sunken"
+                )}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-text-default truncate">{svc.serviceName}</span>
+                  <span className="font-mono font-bold text-warning text-xs">{svc.revenueDisplay}</span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-text-muted">
+                  <span>{svc.ciCount} Linked CIs</span>
+                  <Lozenge appearance="subtle" variant={svc.tier === "Tier 0" ? "danger" : "info"} size="xs">
+                    {svc.criticality}
+                  </Lozenge>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+
+        {/* Card 2: Selected Node Quick Info & Trigger for Drawer */}
+        {selectedCi ? (
+          <Card className="bg-surface border-border shadow-card flex flex-col justify-between">
+            <CardHeader className="pb-3 border-b border-border/50">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CardTitle className="text-sm font-bold truncate">Selected: {selectedCi.name}</CardTitle>
+                  <Lozenge appearance="subtle" variant="info" size="xs">
+                    {selectedCi.ciClass}
+                  </Lozenge>
+                </div>
+                <span className="font-mono text-xs text-text-muted px-2 py-0.5 rounded bg-sunken border border-border shrink-0">
+                  {selectedCi.id}
+                </span>
+              </div>
+              <CardDescription className="text-xs mt-0.5">
+                {selectedCi.environment} &bull; {selectedCi.businessCriticality}
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-2 text-xs">
-              {rankedImpacts.map((svc) => (
-                <div
-                  key={svc.id}
-                  onClick={() => handleNodeClick(svc.id)}
-                  className={cn(
-                    "p-2.5 rounded-card border transition-all cursor-pointer flex flex-col gap-1.5",
-                    svc.id === selectedCiId
-                      ? "bg-selected-bg border-primary ring-1 ring-primary/40 shadow-xs"
-                      : "bg-sunken/40 border-border hover:border-border-strong hover:bg-sunken"
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-text-default truncate">{svc.serviceName}</span>
-                    <span className="font-mono font-bold text-warning text-xs">{svc.revenueDisplay}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-text-muted">
-                    <span>{svc.ciCount} Linked CIs</span>
-                    <Lozenge appearance="subtle" variant={svc.tier === "Tier 0" ? "danger" : "info"} size="xs">
-                      {svc.criticality}
-                    </Lozenge>
-                  </div>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-
-          {/* Selected Node Quick Info & Trigger for Drawer */}
-          {selectedCi && (
-            <Card className="bg-surface border-border shadow-card">
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-sm font-bold truncate">Selected: {selectedCi.name}</CardTitle>
-                  <span className="font-mono text-xs text-text-muted">{selectedCi.id}</span>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-3 text-xs">
+            <CardContent className="space-y-3.5 text-xs pt-4 flex-1 flex flex-col justify-between">
+              <div className="space-y-3">
                 {/* Upstream or All relations: Blast Radius */}
                 {(graphMode === "all" || graphMode === "upstream") && upstreamImpact && (
                   <div
                     className={cn(
-                      "p-3 rounded-card border space-y-1.5",
+                      "p-3.5 rounded-card border space-y-2",
                       upstreamImpact.riskLevel === "Severe"
                         ? "bg-danger/10 border-danger/30 text-danger"
                         : upstreamImpact.riskLevel === "High"
@@ -1276,20 +1284,30 @@ export function RelationshipGraph() {
                     )}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-xs">Blast Radius: {upstreamImpact.riskLevel}</span>
+                      <span className="font-bold text-xs uppercase tracking-wider">
+                        Blast Radius: {upstreamImpact.riskLevel}
+                      </span>
                       <span className="font-mono font-bold text-xs">{upstreamImpact.blastRadiusScore}/100</span>
                     </div>
                     <p className="text-[11px] text-text-secondary leading-snug">
                       {upstreamImpact.riskExplanation}
                     </p>
+                    {upstreamImpact.affectedBusinessServices.length > 0 && (
+                      <div className="pt-1.5 border-t border-border/40 text-[10px] text-text-muted flex items-center justify-between">
+                        <span>Affected Tier 0 Services:</span>
+                        <span className="font-bold text-text-default">
+                          {upstreamImpact.affectedBusinessServices.map((s) => s.name).join(", ")}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 
                 {/* Downstream Root Cause Info (when in Downstream mode) */}
                 {graphMode === "downstream" && downstreamImpact && (
-                  <div className="p-3 rounded-card border border-primary/30 bg-primary/10 text-primary space-y-1.5">
+                  <div className="p-3.5 rounded-card border border-primary/30 bg-primary/10 text-primary space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-xs">Root Cause Dependencies</span>
+                      <span className="font-bold text-xs uppercase tracking-wider">Root Cause Dependencies</span>
                       <span className="font-mono font-bold text-xs">{downstreamImpact.dependentCis.length} CIs</span>
                     </div>
                     <p className="text-[11px] text-text-secondary leading-snug">
@@ -1299,19 +1317,27 @@ export function RelationshipGraph() {
                     </p>
                   </div>
                 )}
+              </div>
 
-                <div className="flex items-center justify-between pt-1 gap-2">
-                  <Button size="sm" variant="primary" onClick={handleAttachToChange}>
-                    Attach to Change
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setDrawerOpen(true)}>
-                    View Full Impact Popup &rarr;
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-        </div>
+              <div className="flex items-center justify-between pt-2 border-t border-border/50 gap-2">
+                <Button size="sm" variant="primary" onClick={handleAttachToChange}>
+                  Attach to Change
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setDrawerOpen(true)}>
+                  View Full Impact Popup &rarr;
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card className="bg-surface border-border shadow-card flex flex-col justify-center items-center p-8 text-center text-text-muted space-y-2.5">
+            <Crosshair className="w-8 h-8 text-primary/60 animate-pulse" />
+            <p className="text-sm font-semibold text-text-default">Select a Configuration Item</p>
+            <p className="text-xs max-w-sm">
+              Click any node on the workflow canvas or choose a CI from the top dropdown to inspect its blast radius, revenue at risk, and dependency chain.
+            </p>
+          </Card>
+        )}
       </div>
 
       {/* ----------------------------------------------------------------------- */}

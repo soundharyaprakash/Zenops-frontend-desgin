@@ -31,7 +31,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Avatar } from "@/components/ui/Avatar";
-import { Modal } from "@/components/ui/Modal";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/utils";
 
@@ -703,9 +703,24 @@ export function UserProfileView() {
           onClose={() => setIsEditModalOpen(false)}
           title="Edit Profile Information"
           description="Update your legal display name and platform job title"
-          maxWidth="md"
+          size="md"
+          footer={
+            <ModalFooter>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setIsEditModalOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" variant="primary" form="edit-profile-form">
+                Save Profile Changes
+              </Button>
+            </ModalFooter>
+          }
         >
-          <form onSubmit={handleEditSubmit} className="space-y-4 p-5 sm:p-6 text-xs">
+          <form id="edit-profile-form" onSubmit={handleEditSubmit} className="space-y-4 text-xs">
             <div>
               <label className="block font-semibold text-text-default mb-1.5">
                 Full Display Name
@@ -747,20 +762,6 @@ export function UserProfileView() {
               <span className="text-[10px] text-text-muted mt-1 block">
                 Official enterprise email managed by identity directory.
               </span>
-            </div>
-
-            <div className="pt-3 border-t border-border flex items-center justify-end gap-2.5">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setIsEditModalOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" variant="primary">
-                Save Profile Changes
-              </Button>
             </div>
           </form>
         </Modal>

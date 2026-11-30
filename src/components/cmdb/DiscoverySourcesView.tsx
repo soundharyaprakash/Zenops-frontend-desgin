@@ -50,7 +50,7 @@ import {
 } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
-import { Modal } from "@/components/ui/Modal";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { Drawer } from "@/components/ui/Drawer";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
@@ -1331,41 +1331,40 @@ export function DiscoverySourcesView() {
           onClose={() => setConfirmScanSource(null)}
           title="Trigger Immediate Discovery Sync"
           description={`Initiate automated out-of-band scan pipeline for ${confirmScanSource.name}`}
-          maxWidth="md"
-        >
-          <div className="space-y-3.5 pt-2 text-xs">
-            <div className="p-3 rounded-lg bg-sunken border border-border space-y-1.5">
-              <div className="flex justify-between">
-                <span className="text-text-muted">Connector ID:</span>
-                <span className="font-mono font-semibold text-text-default">{confirmScanSource.id}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-text-muted">Target Scope:</span>
-                <span className="font-medium text-text-default">{confirmScanSource.scope.summary}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-text-muted">Vault Secret Reference:</span>
-                <span className="font-mono text-text-muted">{confirmScanSource.credential.secretRef}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-text-muted">Precedence Rank:</span>
-                <span className="font-mono font-bold text-primary">Rank {confirmScanSource.priorityRank}</span>
-              </div>
-            </div>
-
-            <p className="text-text-secondary leading-relaxed">
-              This action will query authoritative APIs, reconcile new or updated configuration items against the IRE identity matrix, and write an immutable audit log entry.
-            </p>
-
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
+          size="md"
+          footer={
+            <ModalFooter>
               <Button size="sm" variant="secondary" onClick={() => setConfirmScanSource(null)}>
                 Cancel
               </Button>
               <Button size="sm" variant="primary" onClick={handleConfirmScan} leftIcon={<Play className="w-3.5 h-3.5" />}>
                 Confirm & Run Discovery
               </Button>
+            </ModalFooter>
+          }
+        >
+          <div className="p-3 rounded-lg bg-sunken border border-border space-y-1.5 text-xs">
+            <div className="flex justify-between">
+              <span className="text-text-muted">Connector ID:</span>
+              <span className="font-mono font-semibold text-text-default">{confirmScanSource.id}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-text-muted">Target Scope:</span>
+              <span className="font-medium text-text-default">{confirmScanSource.scope.summary}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-text-muted">Vault Secret Reference:</span>
+              <span className="font-mono text-text-muted">{confirmScanSource.credential.secretRef}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-text-muted">Precedence Rank:</span>
+              <span className="font-mono font-bold text-primary">Rank {confirmScanSource.priorityRank}</span>
             </div>
           </div>
+
+          <p className="text-xs text-text-secondary leading-relaxed">
+            This action will query authoritative APIs, reconcile new or updated configuration items against the IRE identity matrix, and write an immutable audit log entry.
+          </p>
         </Modal>
       )}
 
@@ -1378,71 +1377,9 @@ export function DiscoverySourcesView() {
           onClose={() => setPauseModalSource(null)}
           title={pauseActionType === "disable" ? `Disable ${pauseModalSource.name}` : `Pause ${pauseModalSource.name}`}
           description={`Temporarily suspend discovery ingestion for maintenance or troubleshooting`}
-          maxWidth="md"
-        >
-          <div className="space-y-3.5 pt-2 text-xs">
-            <div className="space-y-1.5">
-              <label className="font-semibold text-text-default block">Select Action</label>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPauseActionType("pause")}
-                  className={cn(
-                    "flex-1 p-2 rounded-md border text-center font-medium transition-all",
-                    pauseActionType === "pause"
-                      ? "bg-primary/10 border-primary text-primary font-bold"
-                      : "bg-sunken border-border text-text-muted"
-                  )}
-                >
-                  Pause Ingestion
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPauseActionType("disable")}
-                  className={cn(
-                    "flex-1 p-2 rounded-md border text-center font-medium transition-all",
-                    pauseActionType === "disable"
-                      ? "bg-danger/10 border-danger text-danger font-bold"
-                      : "bg-sunken border-border text-text-muted"
-                  )}
-                >
-                  Disable Connector
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="font-semibold text-text-default block">Reason Category *</label>
-              <select
-                value={pauseReasonSelect}
-                onChange={(e) => setPauseReasonSelect(e.target.value)}
-                className="w-full bg-sunken border border-border rounded-md px-3 py-1.5 text-xs text-text-default focus:ring-1 focus:ring-primary"
-              >
-                <option value="Scheduled Infrastructure Maintenance">Scheduled Infrastructure Maintenance</option>
-                <option value="API Rate Limiting Mitigation">API Rate Limiting Mitigation</option>
-                <option value="Credentials & Secret Lease Rotation">Credentials & Secret Lease Rotation</option>
-                <option value="Upstream Cloud Provider Outage">Upstream Cloud Provider Outage</option>
-                <option value="Reconciliation Rule Tuning">Reconciliation Rule Tuning</option>
-                <option value="Other Operational Reason">Other Operational Reason</option>
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="font-semibold text-text-default block">Additional Notes / Ticket Reference</label>
-              <input
-                type="text"
-                placeholder="e.g. CHG-9941 scheduled AWS VPC maintenance window"
-                value={pauseReasonText}
-                onChange={(e) => setPauseReasonText(e.target.value)}
-                className="w-full bg-sunken border border-border rounded-md px-3 py-1.5 text-xs text-text-default focus:ring-1 focus:ring-primary"
-              />
-            </div>
-
-            <p className="text-[11px] text-text-muted">
-              Note: Pausing will exclude this source from SLA Late/Failed alerts until resumed. An audit event will be recorded.
-            </p>
-
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
+          size="md"
+          footer={
+            <ModalFooter>
               <Button size="sm" variant="secondary" onClick={() => setPauseModalSource(null)}>
                 Cancel
               </Button>
@@ -1453,8 +1390,69 @@ export function DiscoverySourcesView() {
               >
                 Confirm {pauseActionType === "disable" ? "Disable" : "Pause"}
               </Button>
+            </ModalFooter>
+          }
+        >
+          <div className="space-y-1.5 text-xs">
+            <label className="font-semibold text-text-default block">Select Action</label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPauseActionType("pause")}
+                className={cn(
+                  "flex-1 p-2 rounded-md border text-center font-medium transition-all",
+                  pauseActionType === "pause"
+                    ? "bg-primary/10 border-primary text-primary font-bold"
+                    : "bg-sunken border-border text-text-muted"
+                )}
+              >
+                Pause Ingestion
+              </button>
+              <button
+                type="button"
+                onClick={() => setPauseActionType("disable")}
+                className={cn(
+                  "flex-1 p-2 rounded-md border text-center font-medium transition-all",
+                  pauseActionType === "disable"
+                    ? "bg-danger/10 border-danger text-danger font-bold"
+                    : "bg-sunken border-border text-text-muted"
+                )}
+              >
+                Disable Connector
+              </button>
             </div>
           </div>
+
+          <div className="space-y-1.5 text-xs">
+            <label className="font-semibold text-text-default block">Reason Category *</label>
+            <select
+              value={pauseReasonSelect}
+              onChange={(e) => setPauseReasonSelect(e.target.value)}
+              className="w-full bg-sunken border border-border rounded-md px-3 py-1.5 text-xs text-text-default focus:ring-1 focus:ring-primary"
+            >
+              <option value="Scheduled Infrastructure Maintenance">Scheduled Infrastructure Maintenance</option>
+              <option value="API Rate Limiting Mitigation">API Rate Limiting Mitigation</option>
+              <option value="Credentials & Secret Lease Rotation">Credentials & Secret Lease Rotation</option>
+              <option value="Upstream Cloud Provider Outage">Upstream Cloud Provider Outage</option>
+              <option value="Reconciliation Rule Tuning">Reconciliation Rule Tuning</option>
+              <option value="Other Operational Reason">Other Operational Reason</option>
+            </select>
+          </div>
+
+          <div className="space-y-1.5 text-xs">
+            <label className="font-semibold text-text-default block">Additional Notes / Ticket Reference</label>
+            <input
+              type="text"
+              placeholder="e.g. CHG-9941 scheduled AWS VPC maintenance window"
+              value={pauseReasonText}
+              onChange={(e) => setPauseReasonText(e.target.value)}
+              className="w-full bg-sunken border border-border rounded-md px-3 py-1.5 text-xs text-text-default focus:ring-1 focus:ring-primary"
+            />
+          </div>
+
+          <p className="text-[11px] text-text-muted">
+            Note: Pausing will exclude this source from SLA Late/Failed alerts until resumed. An audit event will be recorded.
+          </p>
         </Modal>
       )}
 
@@ -1467,41 +1465,40 @@ export function DiscoverySourcesView() {
           onClose={() => setSelectedScopeSource(null)}
           title={`Target Scope Breakdown: ${selectedScopeSource.name}`}
           description={`${selectedScopeSource.scope.count} ${selectedScopeSource.scope.itemType} currently included in discovery telemetry bounds.`}
-          maxWidth="lg"
-        >
-          <div className="space-y-3.5 pt-2 text-xs">
-            <div className="p-3 rounded-lg bg-sunken border border-border/70 space-y-1">
-              <span className="font-semibold text-text-muted text-[10px] uppercase tracking-wider block">
-                Scope Summary
-              </span>
-              <p className="font-semibold text-text-default text-sm">
-                {selectedScopeSource.scope.summary}
-              </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <span className="font-semibold text-text-muted text-[10px] uppercase tracking-wider block">
-                Target Accounts, Clusters, & Fleet Nodes
-              </span>
-              <div className="max-h-[280px] overflow-y-auto space-y-1.5 pr-1">
-                {selectedScopeSource.scope.items.map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="p-2 rounded bg-surface border border-border flex items-center justify-between text-xs"
-                  >
-                    <span className="font-mono text-text-default">{item}</span>
-                    <Lozenge appearance="subtle" variant="success" size="xs">
-                      Active Target
-                    </Lozenge>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end pt-3 border-t border-border">
+          size="lg"
+          footer={
+            <ModalFooter>
               <Button size="sm" variant="secondary" onClick={() => setSelectedScopeSource(null)}>
                 Close
               </Button>
+            </ModalFooter>
+          }
+        >
+          <div className="p-3 rounded-lg bg-sunken border border-border/70 space-y-1 text-xs">
+            <span className="font-semibold text-text-muted text-[10px] uppercase tracking-wider block">
+              Scope Summary
+            </span>
+            <p className="font-semibold text-text-default text-sm">
+              {selectedScopeSource.scope.summary}
+            </p>
+          </div>
+
+          <div className="space-y-1.5 text-xs">
+            <span className="font-semibold text-text-muted text-[10px] uppercase tracking-wider block">
+              Target Accounts, Clusters, & Fleet Nodes
+            </span>
+            <div className="max-h-[280px] overflow-y-auto space-y-1.5 pr-1">
+              {selectedScopeSource.scope.items.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="p-2 rounded bg-surface border border-border flex items-center justify-between text-xs"
+                >
+                  <span className="font-mono text-text-default">{item}</span>
+                  <Lozenge appearance="subtle" variant="success" size="xs">
+                    Active Target
+                  </Lozenge>
+                </div>
+              ))}
             </div>
           </div>
         </Modal>
@@ -1589,11 +1586,49 @@ export function DiscoverySourcesView() {
           onClose={() => setIsAddWizardOpen(false)}
           title="Register Discovery Connector Wizard"
           description={`Step ${wizardStep} of 7: Configure enterprise discovery pipeline`}
-          maxWidth="lg"
+          size="lg"
+          footer={
+            <ModalFooter
+              link={
+                wizardStep > 1 ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setWizardStep((prev) => (prev - 1) as any)}
+                  >
+                    Back
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="secondary" onClick={() => setIsAddWizardOpen(false)}>
+                    Cancel
+                  </Button>
+                )
+              }
+            >
+              {wizardStep < 7 ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={
+                    (wizardStep === 1 && !wizardData.name.trim()) ||
+                    (wizardStep === 2 && !wizardData.scopeSummary.trim()) ||
+                    (wizardStep === 3 && !wizardData.secretRef.trim()) ||
+                    (wizardStep === 5 && !wizardData.testPassed)
+                  }
+                  onClick={() => setWizardStep((prev) => (prev + 1) as any)}
+                >
+                  Next Step &rarr;
+                </Button>
+              ) : (
+                <Button size="sm" variant="primary" onClick={handleCompleteAddWizard}>
+                  Register Connector
+                </Button>
+              )}
+            </ModalFooter>
+          }
         >
-          <div className="space-y-4 pt-1 text-xs">
-            {/* Step Progress Bar */}
-            <div className="flex items-center justify-between gap-1 pb-2 border-b border-border">
+          {/* Step Progress Bar */}
+          <div className="flex items-center justify-between gap-1 pb-2 border-b border-border">
               {[
                 "1. Type",
                 "2. Scope",
@@ -1844,44 +1879,6 @@ export function DiscoverySourcesView() {
                 </div>
               </div>
             )}
-
-            {/* Wizard Navigation Footer */}
-            <div className="flex items-center justify-between pt-3 border-t border-border">
-              {wizardStep > 1 ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setWizardStep((prev) => (prev - 1) as any)}
-                >
-                  Back
-                </Button>
-              ) : (
-                <Button size="sm" variant="secondary" onClick={() => setIsAddWizardOpen(false)}>
-                  Cancel
-                </Button>
-              )}
-
-              {wizardStep < 7 ? (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={
-                    (wizardStep === 1 && !wizardData.name.trim()) ||
-                    (wizardStep === 2 && !wizardData.scopeSummary.trim()) ||
-                    (wizardStep === 3 && !wizardData.secretRef.trim()) ||
-                    (wizardStep === 5 && !wizardData.testPassed)
-                  }
-                  onClick={() => setWizardStep((prev) => (prev + 1) as any)}
-                >
-                  Next Step &rarr;
-                </Button>
-              ) : (
-                <Button size="sm" variant="primary" onClick={handleCompleteAddWizard}>
-                  Register Connector
-                </Button>
-              )}
-            </div>
-          </div>
         </Modal>
       )}
     </div>

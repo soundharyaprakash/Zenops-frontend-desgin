@@ -6,7 +6,7 @@ import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { ToastContainer } from "@/components/ui/Toast";
-import { Modal } from "@/components/ui/Modal";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { AuthService } from "@/services/auth-service";
 import { AlertCircle, LogIn } from "lucide-react";
@@ -110,20 +110,10 @@ export function AppLayout({ children }: AppLayoutProps) {
         onClose={() => {}}
         title="Session Expired"
         description="Your security session has ended"
-        maxWidth="sm"
-      >
-        <div className="p-5 space-y-4 text-foreground">
-          <div className="flex items-start gap-3 p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs">
-            <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <p className="font-bold text-foreground">Authentication Expired</p>
-              <p className="text-secondary leading-relaxed">
-                For security reasons, your active session has expired. Please sign in again to continue your work without losing state.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex justify-end pt-2">
+        size="sm"
+        dismissible={false}
+        footer={
+          <ModalFooter>
             <Button
               variant="primary"
               size="sm"
@@ -133,6 +123,16 @@ export function AppLayout({ children }: AppLayoutProps) {
             >
               Sign In Again
             </Button>
+          </ModalFooter>
+        }
+      >
+        <div className="flex items-start gap-3 p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs">
+          <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-bold text-foreground">Authentication Expired</p>
+            <p className="text-secondary leading-relaxed">
+              For security reasons, your active session has expired. Please sign in again to continue your work without losing state.
+            </p>
           </div>
         </div>
       </Modal>

@@ -64,7 +64,7 @@ import {
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Lozenge, OperationalBadge, CriticalityBadge, TrustScoreBadge } from "@/components/ui/Lozenge";
-import { Modal } from "@/components/ui/Modal";
+import { Modal, ModalHeader, ModalFooter } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { useCMDB, detectDependencyCycle, getNormalizedDependencies } from "@/context/cmdb-context";
@@ -1430,19 +1430,22 @@ export function RelationshipGraph() {
           </div>
         }
         footer={
-          <div className="px-6 py-3.5 border-t border-border bg-surface/95 backdrop-blur-md flex items-center justify-between shrink-0 rounded-b-2xl">
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="primary" onClick={handleAttachToChange}>
-                Attach to Change Record
-              </Button>
-              {selectedCi && (
-                <Link href={`/cis/${selectedCi.id}`}>
-                  <Button size="sm" variant="outline">
-                    Open CI Full Profile &rarr;
-                  </Button>
-                </Link>
-              )}
-            </div>
+          <ModalFooter
+            link={
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="primary" onClick={handleAttachToChange}>
+                  Attach to Change Record
+                </Button>
+                {selectedCi && (
+                  <Link href={`/cis/${selectedCi.id}`}>
+                    <Button size="sm" variant="outline">
+                      Open CI Full Profile &rarr;
+                    </Button>
+                  </Link>
+                )}
+              </div>
+            }
+          >
             <Button
               size="sm"
               variant="ghost"
@@ -1453,10 +1456,10 @@ export function RelationshipGraph() {
             >
               Close
             </Button>
-          </div>
+          </ModalFooter>
         }
       >
-        <div className="p-5 sm:p-6 text-xs text-text-default flex-1">
+        <div className="text-xs text-text-default flex-1">
           {/* =================================================================== */}
           {/* A. EDGE DETAILS DRAWER VIEW (WHEN AN EDGE IS CLICKED) */}
           {/* =================================================================== */}
@@ -1914,9 +1917,19 @@ export function RelationshipGraph() {
           isOpen={isAddModalOpen}
           onClose={() => setIsAddModalOpen(false)}
           title="Add Architectural Relationship"
-          maxWidth="md"
+          size="md"
+          footer={
+            <ModalFooter>
+              <Button type="button" size="sm" variant="outline" onClick={() => setIsAddModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" variant="primary" form="add-relationship-form">
+                Add Relationship
+              </Button>
+            </ModalFooter>
+          }
         >
-          <form onSubmit={handleAddSubmit} className="space-y-4 text-xs p-5 sm:p-6">
+          <form id="add-relationship-form" onSubmit={handleAddSubmit} className="space-y-4 text-xs">
             <div>
               <label className="block font-semibold text-text-default mb-1">Source / Parent CI</label>
               <select
@@ -1985,15 +1998,6 @@ export function RelationshipGraph() {
                 placeholder="Describe dependency context..."
                 className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs h-18 resize-none"
               />
-            </div>
-
-            <div className="pt-3 border-t border-border flex items-center justify-end gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={() => setIsAddModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" variant="primary">
-                Add Relationship
-              </Button>
             </div>
           </form>
         </Modal>

@@ -29,7 +29,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
-import { Modal } from "@/components/ui/Modal";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { StagingDiscoveryRecord } from "@/types/cmdb";
 import { CMDBService } from "@/services/cmdb-service";
 import { useCMDB } from "@/context/cmdb-context";
@@ -452,138 +452,137 @@ export function StagingView() {
         isOpen={consumersModalOpen}
         onClose={() => setConsumersModalOpen(false)}
         title="Pipeline Stage 5: Downstream Consumers & Outbound Integrations"
-        maxWidth="lg"
-      >
-        <div className="p-5 space-y-4 text-xs sm:text-sm text-text-default">
-          {/* Status banner */}
-          <div className="p-3.5 rounded-lg bg-warning/10 border border-warning/30 flex items-start gap-3">
-            <AlertTriangle className="w-5 h-5 text-warning flex-shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-sm text-text-default">Module Status: Planned / Architecture Roadmap</span>
-                <Lozenge appearance="bold" variant="warning" size="xs">
-                  Not Implemented
-                </Lozenge>
-              </div>
-              <p className="text-xs text-text-secondary leading-relaxed">
-                Direct automated push integrations to external third-party systems (ServiceNow ITSM, Jira Service Management, PagerDuty Triage, and Cloud FinOps Billing) are planned for Phase 2.
-              </p>
-            </div>
-          </div>
-
-          {/* Description of pipeline role */}
-          <div className="space-y-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-text-muted">
-              Role in Discovery & Reconciliation Pipeline
-            </h4>
-            <p className="text-xs text-text-secondary leading-relaxed">
-              Once raw discovery payloads are normalized in Staging and reconciled by the IRE Engine into the CMDB Master, downstream operational platforms consume authoritative configuration data:
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-              <div className="p-3 rounded-md bg-sunken border border-border/70 space-y-1">
-                <div className="flex items-center gap-1.5 font-bold text-text-default text-xs">
-                  <ShieldCheck className="w-4 h-4 text-primary" />
-                  <span>ITSM & Changes</span>
-                </div>
-                <p className="text-[11px] text-text-muted leading-snug">
-                  Binds Incident, Problem, and Change approval records directly to certified CIs.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-md bg-sunken border border-border/70 space-y-1">
-                <div className="flex items-center gap-1.5 font-bold text-text-default text-xs">
-                  <Activity className="w-4 h-4 text-warning" />
-                  <span>Incident Triage</span>
-                </div>
-                <p className="text-[11px] text-text-muted leading-snug">
-                  Provides upstream business impact and downstream blast-radius analysis during P1 outages.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-md bg-sunken border border-border/70 space-y-1">
-                <div className="flex items-center gap-1.5 font-bold text-text-default text-xs">
-                  <Receipt className="w-4 h-4 text-success" />
-                  <span>FinOps Billing</span>
-                </div>
-                <p className="text-[11px] text-text-muted leading-snug">
-                  Allocates compute and cloud infrastructure costs to business units and cost centers.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Existing consumer functionality in ZenOps */}
-          <div className="space-y-2 pt-1 border-t border-border">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-text-muted">
-              Available Related Capabilities in ZenOps
-            </h4>
-            <p className="text-xs text-text-secondary leading-relaxed">
-              While direct outbound push integrations are on the roadmap, you can immediately utilize the consumer data and triage views already active in ZenOps:
-            </p>
-            <div className="space-y-2">
-              <Link
-                href="/relationships"
-                onClick={() => setConsumersModalOpen(false)}
-                className="p-2.5 rounded-md border border-border/70 hover:border-primary/50 hover:bg-sunken flex items-center justify-between group transition-colors"
-              >
-                <div className="flex items-center gap-2.5">
-                  <Network className="w-4 h-4 text-primary" />
-                  <div>
-                    <span className="font-semibold text-xs text-text-default group-hover:text-primary transition-colors">
-                      Service Topology & Blast Radius Analysis
-                    </span>
-                    <p className="text-[11px] text-text-muted">
-                      Trace upstream service dependency and root-cause failure pathways for live incident triage.
-                    </p>
-                  </div>
-                </div>
-                <ArrowRight className="w-4 h-4 text-text-muted group-hover:text-primary transition-colors flex-shrink-0" />
-              </Link>
-
-              <Link
-                href="/services"
-                onClick={() => setConsumersModalOpen(false)}
-                className="p-2.5 rounded-md border border-border/70 hover:border-primary/50 hover:bg-sunken flex items-center justify-between group transition-colors"
-              >
-                <div className="flex items-center gap-2.5">
-                  <Briefcase className="w-4 h-4 text-brand-blue" />
-                  <div>
-                    <span className="font-semibold text-xs text-text-default group-hover:text-primary transition-colors">
-                      Business Services & SLA Governance
-                    </span>
-                    <p className="text-[11px] text-text-muted">
-                      Review business tier criticalities, RTO/RPO SLAs, and revenue risk exposure.
-                    </p>
-                  </div>
-                </div>
-                <ArrowRight className="w-4 h-4 text-text-muted group-hover:text-primary transition-colors flex-shrink-0" />
-              </Link>
-
-              <Link
-                href="/cis"
-                onClick={() => setConsumersModalOpen(false)}
-                className="p-2.5 rounded-md border border-border/70 hover:border-primary/50 hover:bg-sunken flex items-center justify-between group transition-colors"
-              >
-                <div className="flex items-center gap-2.5">
-                  <Boxes className="w-4 h-4 text-success" />
-                  <div>
-                    <span className="font-semibold text-xs text-text-default group-hover:text-primary transition-colors">
-                      CI 360 Profiles (Related ITSM Records)
-                    </span>
-                    <p className="text-[11px] text-text-muted">
-                      Inspect individual CIs to view associated Incident, Change, and Problem history.
-                    </p>
-                  </div>
-                </div>
-                <ArrowRight className="w-4 h-4 text-text-muted group-hover:text-primary transition-colors flex-shrink-0" />
-              </Link>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-border flex items-center justify-end">
+        size="lg"
+        footer={
+          <ModalFooter>
             <Button size="sm" variant="secondary" onClick={() => setConsumersModalOpen(false)}>
               Close
             </Button>
+          </ModalFooter>
+        }
+      >
+        {/* Status banner */}
+        <div className="p-3.5 rounded-lg bg-warning/10 border border-warning/30 flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-warning flex-shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-sm text-text-default">Module Status: Planned / Architecture Roadmap</span>
+              <Lozenge appearance="bold" variant="warning" size="xs">
+                Not Implemented
+              </Lozenge>
+            </div>
+            <p className="text-xs text-text-secondary leading-relaxed">
+              Direct automated push integrations to external third-party systems (ServiceNow ITSM, Jira Service Management, PagerDuty Triage, and Cloud FinOps Billing) are planned for Phase 2.
+            </p>
+          </div>
+        </div>
+
+        {/* Description of pipeline role */}
+        <div className="space-y-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-text-muted">
+            Role in Discovery & Reconciliation Pipeline
+          </h4>
+          <p className="text-xs text-text-secondary leading-relaxed">
+            Once raw discovery payloads are normalized in Staging and reconciled by the IRE Engine into the CMDB Master, downstream operational platforms consume authoritative configuration data:
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+            <div className="p-3 rounded-md bg-sunken border border-border/70 space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-text-default text-xs">
+                <ShieldCheck className="w-4 h-4 text-primary" />
+                <span>ITSM & Changes</span>
+              </div>
+              <p className="text-[11px] text-text-muted leading-snug">
+                Binds Incident, Problem, and Change approval records directly to certified CIs.
+              </p>
+            </div>
+
+            <div className="p-3 rounded-md bg-sunken border border-border/70 space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-text-default text-xs">
+                <Activity className="w-4 h-4 text-warning" />
+                <span>Incident Triage</span>
+              </div>
+              <p className="text-[11px] text-text-muted leading-snug">
+                Provides upstream business impact and downstream blast-radius analysis during P1 outages.
+              </p>
+            </div>
+
+            <div className="p-3 rounded-md bg-sunken border border-border/70 space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-text-default text-xs">
+                <Receipt className="w-4 h-4 text-success" />
+                <span>FinOps Billing</span>
+              </div>
+              <p className="text-[11px] text-text-muted leading-snug">
+                Allocates compute and cloud infrastructure costs to business units and cost centers.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Existing consumer functionality in ZenOps */}
+        <div className="space-y-2 pt-1 border-t border-border">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-text-muted">
+            Available Related Capabilities in ZenOps
+          </h4>
+          <p className="text-xs text-text-secondary leading-relaxed">
+            While direct outbound push integrations are on the roadmap, you can immediately utilize the consumer data and triage views already active in ZenOps:
+          </p>
+          <div className="space-y-2">
+            <Link
+              href="/relationships"
+              onClick={() => setConsumersModalOpen(false)}
+              className="p-2.5 rounded-md border border-border/70 hover:border-primary/50 hover:bg-sunken flex items-center justify-between group transition-colors"
+            >
+              <div className="flex items-center gap-2.5">
+                <Network className="w-4 h-4 text-primary" />
+                <div>
+                  <span className="font-semibold text-xs text-text-default group-hover:text-primary transition-colors">
+                    Service Topology & Blast Radius Analysis
+                  </span>
+                  <p className="text-[11px] text-text-muted">
+                    Trace upstream service dependency and root-cause failure pathways for live incident triage.
+                  </p>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-text-muted group-hover:text-primary transition-colors flex-shrink-0" />
+            </Link>
+
+            <Link
+              href="/services"
+              onClick={() => setConsumersModalOpen(false)}
+              className="p-2.5 rounded-md border border-border/70 hover:border-primary/50 hover:bg-sunken flex items-center justify-between group transition-colors"
+            >
+              <div className="flex items-center gap-2.5">
+                <Briefcase className="w-4 h-4 text-brand-blue" />
+                <div>
+                  <span className="font-semibold text-xs text-text-default group-hover:text-primary transition-colors">
+                    Business Services & SLA Governance
+                  </span>
+                  <p className="text-[11px] text-text-muted">
+                    Review business tier criticalities, RTO/RPO SLAs, and revenue risk exposure.
+                  </p>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-text-muted group-hover:text-primary transition-colors flex-shrink-0" />
+            </Link>
+
+            <Link
+              href="/cis"
+              onClick={() => setConsumersModalOpen(false)}
+              className="p-2.5 rounded-md border border-border/70 hover:border-primary/50 hover:bg-sunken flex items-center justify-between group transition-colors"
+            >
+              <div className="flex items-center gap-2.5">
+                <Boxes className="w-4 h-4 text-success" />
+                <div>
+                  <span className="font-semibold text-xs text-text-default group-hover:text-primary transition-colors">
+                    CI 360 Profiles (Related ITSM Records)
+                  </span>
+                  <p className="text-[11px] text-text-muted">
+                    Inspect individual CIs to view associated Incident, Change, and Problem history.
+                  </p>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-text-muted group-hover:text-primary transition-colors flex-shrink-0" />
+            </Link>
           </div>
         </div>
       </Modal>

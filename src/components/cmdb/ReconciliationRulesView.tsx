@@ -34,6 +34,7 @@ import {
   Button,
   Badge,
   Modal,
+  ModalFooter,
   Input,
   Select,
 } from "@/components/ui";
@@ -1399,9 +1400,23 @@ export function ReconciliationRulesView() {
         onClose={() => setIsAddOpen(false)}
         title="Create Reconciliation & Identification Rule"
         description="Establish identity attributes and source ranking for automated correlation."
-        maxWidth="lg"
+        size="lg"
+        footer={
+          <ModalFooter>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setIsAddOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" form="add-reconcile-rule-form">
+              Create Rule
+            </Button>
+          </ModalFooter>
+        }
       >
-        <form onSubmit={handleAddRule} className="space-y-4">
+        <form id="add-reconcile-rule-form" onSubmit={handleAddRule} className="space-y-4">
           <Input
             label="Rule Name"
             placeholder="e.g. AWS & CrowdStrike Server Deduplication Matrix"
@@ -1460,19 +1475,6 @@ export function ReconciliationRulesView() {
             onChange={(e) => setStaleThreshold(e.target.value)}
             required
           />
-
-          <div className="pt-4 flex justify-end gap-3 border-t border-border">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setIsAddOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary">
-              Create Rule
-            </Button>
-          </div>
         </form>
       </Modal>
 

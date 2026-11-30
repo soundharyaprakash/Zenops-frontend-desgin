@@ -18,7 +18,7 @@ import {
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
-import { Modal } from "@/components/ui/Modal";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useCMDB } from "@/context/cmdb-context";
 import { AttestationCampaign } from "@/types/cmdb";
@@ -210,71 +210,71 @@ export function AttestationCampaignsView() {
           onClose={() => setSelectedCampaign(null)}
           title={`Attestation Workspace: ${selectedCampaign.name}`}
           description={`Scope: ${selectedCampaign.scope} • Target Deadline: ${selectedCampaign.dueDate}`}
-        >
-          <div className="p-5 space-y-4 text-sm">
-            <div className="flex items-center justify-between p-3.5 rounded-lg bg-sunken border border-border">
-              <div>
-                <span className="font-bold text-text-default text-sm">Campaign Progress</span>
-                <p className="text-xs text-text-muted">
-                  {selectedCampaign.certifiedCIs} of {selectedCampaign.totalCIs} CIs verified by owners
-                </p>
-              </div>
-              <span className="font-mono font-bold text-base text-primary">
-                {selectedCampaign.completionPercentage}%
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              <span className="font-bold text-xs uppercase tracking-wider text-text-muted block">
-                CIs Assigned for Verification
-              </span>
-              <div className="divide-y divide-border/60 border border-border rounded-lg max-h-60 overflow-y-auto">
-                {cis.slice(0, 5).map((ci) => (
-                  <div key={ci.id} className="p-3 flex items-center justify-between hover:bg-sunken/40">
-                    <div>
-                      <span className="font-semibold text-text-default block text-sm">{ci.name}</span>
-                      <span className="text-xs font-mono text-text-muted">
-                        {ci.id} &bull; Owner: {ci.owner}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <Can
-                        permission={PERMISSIONS.CI_ATTEST}
-                        resource={{
-                          id: ci.id,
-                          ciClass: ci.ciClass,
-                          environment: ci.environment,
-                          ownerGroup: ci.supportGroup || ci.owner,
-                        }}
-                      >
-                        <Button
-                          size="xs"
-                          variant="primary"
-                          leftIcon={<Check className="w-3 h-3" />}
-                          onClick={() => handleCertify(selectedCampaign.id, ci.id, true)}
-                        >
-                          Certify Live
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          leftIcon={<X className="w-3 h-3" />}
-                          onClick={() => handleCertify(selectedCampaign.id, ci.id, false)}
-                        >
-                          Flag Stale
-                        </Button>
-                      </Can>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-3 border-t border-border">
+          size="lg"
+          footer={
+            <ModalFooter>
               <Button size="sm" variant="outline" onClick={() => setSelectedCampaign(null)}>
                 Close Workspace
               </Button>
+            </ModalFooter>
+          }
+        >
+          <div className="flex items-center justify-between p-3.5 rounded-lg bg-sunken border border-border">
+            <div>
+              <span className="font-bold text-text-default text-sm">Campaign Progress</span>
+              <p className="text-xs text-text-muted">
+                {selectedCampaign.certifiedCIs} of {selectedCampaign.totalCIs} CIs verified by owners
+              </p>
+            </div>
+            <span className="font-mono font-bold text-base text-primary">
+              {selectedCampaign.completionPercentage}%
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            <span className="font-bold text-xs uppercase tracking-wider text-text-muted block">
+              CIs Assigned for Verification
+            </span>
+            <div className="divide-y divide-border/60 border border-border rounded-lg max-h-60 overflow-y-auto">
+              {cis.slice(0, 5).map((ci) => (
+                <div key={ci.id} className="p-3 flex items-center justify-between hover:bg-sunken/40">
+                  <div>
+                    <span className="font-semibold text-text-default block text-sm">{ci.name}</span>
+                    <span className="text-xs font-mono text-text-muted">
+                      {ci.id} &bull; Owner: {ci.owner}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Can
+                      permission={PERMISSIONS.CI_ATTEST}
+                      resource={{
+                        id: ci.id,
+                        ciClass: ci.ciClass,
+                        environment: ci.environment,
+                        ownerGroup: ci.supportGroup || ci.owner,
+                      }}
+                    >
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        leftIcon={<Check className="w-3 h-3" />}
+                        onClick={() => handleCertify(selectedCampaign.id, ci.id, true)}
+                      >
+                        Certify Live
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        leftIcon={<X className="w-3 h-3" />}
+                        onClick={() => handleCertify(selectedCampaign.id, ci.id, false)}
+                      >
+                        Flag Stale
+                      </Button>
+                    </Can>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </Modal>
@@ -286,8 +286,19 @@ export function AttestationCampaignsView() {
         onClose={() => setIsAddOpen(false)}
         title="Launch Attestation Campaign"
         description="Schedule a recurring periodic attestation cycle for IT asset owners"
+        size="md"
+        footer={
+          <ModalFooter>
+            <Button size="xs" variant="outline" type="button" onClick={() => setIsAddOpen(false)}>
+              Cancel
+            </Button>
+            <Button size="xs" variant="primary" type="submit" form="create-campaign-form">
+              Launch Campaign
+            </Button>
+          </ModalFooter>
+        }
       >
-        <form onSubmit={handleCreateCampaign} className="p-5 space-y-4 text-xs">
+        <form id="create-campaign-form" onSubmit={handleCreateCampaign} className="space-y-4 text-xs">
           <div>
             <label className="text-xs font-semibold text-text-default block mb-1">Campaign Title</label>
             <input
@@ -320,15 +331,6 @@ export function AttestationCampaignsView() {
               onChange={(e) => setDueDate(e.target.value)}
               className="w-full bg-surface border border-border rounded p-2 text-xs text-text-default focus:ring-1 focus:ring-primary"
             />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-3 border-t border-border">
-            <Button size="xs" variant="outline" type="button" onClick={() => setIsAddOpen(false)}>
-              Cancel
-            </Button>
-            <Button size="xs" variant="primary" type="submit">
-              Launch Campaign
-            </Button>
           </div>
         </form>
       </Modal>

@@ -19,15 +19,13 @@ export function CIBulkUploadModal({ isOpen, onClose, onSuccess }: CIBulkUploadMo
       description="Upload or paste CSV spreadsheet data to batch create multiple CIs in the CMDB."
       maxWidth="4xl"
     >
-      <div className="p-6">
-        <CIBulkUpload
-          onSuccess={() => {
-            if (onSuccess) onSuccess();
-            onClose();
-          }}
-          onCancel={onClose}
-        />
-      </div>
+      <CIBulkUpload
+        onSuccess={() => {
+          if (onSuccess) onSuccess();
+          onClose();
+        }}
+        onCancel={onClose}
+      />
     </Modal>
   );
 }

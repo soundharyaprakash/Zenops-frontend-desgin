@@ -6,6 +6,7 @@ import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { ToastContainer } from "@/components/ui/Toast";
+import { CopilotLauncher } from "@/components/copilot/CopilotLauncher";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { AuthService } from "@/services/auth-service";
@@ -103,6 +104,9 @@ export function AppLayout({ children }: AppLayoutProps) {
 
       {/* Mobile Bottom Navigation Bar (Hidden on lg+ desktops & auth routes) */}
       <MobileBottomNav onOpenMore={() => setMobileOpen(true)} />
+
+      {/* Global Floating ZenOps Copilot (Authenticated routes only) */}
+      <CopilotLauncher />
 
       {/* Session Expired Safeguard Modal */}
       <Modal

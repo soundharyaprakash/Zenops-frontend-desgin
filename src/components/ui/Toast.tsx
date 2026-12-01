@@ -34,6 +34,7 @@ function ToastItem({
     warning: <AlertTriangle className="w-4 h-4 text-warning flex-shrink-0" />,
     error: <AlertCircle className="w-4 h-4 text-danger flex-shrink-0" />,
     info: <Info className="w-4 h-4 text-primary flex-shrink-0" />,
+    neutral: <Info className="w-4 h-4 text-muted flex-shrink-0" />,
   };
 
   const borderStyles = {
@@ -41,6 +42,7 @@ function ToastItem({
     warning: "border-l-4 border-l-warning",
     error: "border-l-4 border-l-danger",
     info: "border-l-4 border-l-primary",
+    neutral: "border-l-4 border-l-neutral",
   };
 
   return (

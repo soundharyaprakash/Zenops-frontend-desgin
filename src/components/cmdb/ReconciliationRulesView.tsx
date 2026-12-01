@@ -681,10 +681,16 @@ export function ReconciliationRulesView() {
   };
 
   const handleSaveRuleOrder = (ruleId: string) => {
-    if (!canEdit) return;
+    if (!canEdit) {
+      showToast("error", "Save failed", "Missing 'rules.edit' permission to update rule order.");
+      return;
+    }
     const saved = reconciliationRules.find((r) => r.id === ruleId);
     const draft = draftEdits[ruleId];
-    if (!saved || !draft) return;
+    if (!saved || !draft) {
+      showToast("error", `Failed to save rule ${ruleId} order`, "No valid draft rule changes found.");
+      return;
+    }
 
     const keysChanged =
       formatRuleOrderSummary(saved.identifierAttributes, "key") !==
@@ -710,32 +716,49 @@ export function ReconciliationRulesView() {
 
     const actorName = session?.name || (userRole ? `${userRole}` : "CMDB Administrator");
 
-    updateReconciliationRule(
-      ruleId,
-      {
-        identifierAttributes: draft.identifierAttributes,
-        sourcePriority: draft.sourcePriority,
-      },
-      actorName,
-      {
-        fieldChanged: changedFields.join(" & ") || "rulePriorityOrder",
-        beforeValue: beforeParts.join(" | "),
-        afterValue: afterParts.join(" | "),
-        changeRecord: `IRE Order Update (${ruleId})`,
+    try {
+      const result = updateReconciliationRule(
+        ruleId,
+        {
+          identifierAttributes: draft.identifierAttributes,
+          sourcePriority: draft.sourcePriority,
+        },
+        actorName,
+        {
+          fieldChanged: changedFields.join(" & ") || "rulePriorityOrder",
+          beforeValue: beforeParts.join(" | "),
+          afterValue: afterParts.join(" | "),
+          changeRecord: `IRE Order Update (${ruleId})`,
+        }
+      );
+
+      if (!result.success) {
+        showToast(
+          "error",
+          `Failed to save rule ${ruleId} order`,
+          result.error || "Unable to save rule priority order."
+        );
+        return;
       }
-    );
 
-    setDraftEdits((prev) => {
-      const next = { ...prev };
-      delete next[ruleId];
-      return next;
-    });
+      setDraftEdits((prev) => {
+        const next = { ...prev };
+        delete next[ruleId];
+        return next;
+      });
 
-    showToast(
-      "success",
-      "Rule Order Saved",
-      `Saved priority order for ${ruleId} and recorded immutable audit trail entry.`
-    );
+      showToast(
+        "success",
+        `Rule ${ruleId} order saved`,
+        "Priority order updated and logged to immutable audit history."
+      );
+    } catch (err) {
+      showToast(
+        "error",
+        `Failed to save rule ${ruleId} order`,
+        err instanceof Error ? err.message : "An unexpected error occurred while saving."
+      );
+    }
   };
 
   const handleDiscardRuleOrder = (ruleId: string) => {
@@ -744,7 +767,7 @@ export function ReconciliationRulesView() {
       delete next[ruleId];
       return next;
     });
-    showToast("info", "Changes Discarded", `Restored saved priority order for ${ruleId}.`);
+    showToast("neutral", "Changes discarded", `Restored saved priority order for ${ruleId}.`);
   };
 
   // Review Queue actions

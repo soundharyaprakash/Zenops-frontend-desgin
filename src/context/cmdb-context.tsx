@@ -29,7 +29,7 @@ import {
 
 export interface ToastMessage {
   id: string;
-  type: "success" | "error" | "info" | "warning";
+  type: "success" | "error" | "info" | "warning" | "neutral";
   title: string;
   message?: string;
 }
@@ -118,7 +118,7 @@ interface CMDBContextType {
       afterValue: string;
       changeRecord?: string;
     }
-  ) => void;
+  ) => { success: boolean; error?: string };
 
   // Attestations
   certifyCampaignCI: (campaignId: string, ciId: string, status: "Certified" | "Rejected") => void;
@@ -1348,28 +1348,34 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       afterValue: string;
       changeRecord?: string;
     }
-  ) => {
-    let targetRuleName = ruleId;
-    setReconciliationRules((prev) =>
-      prev.map((r) => {
-        if (r.id === ruleId) {
-          targetRuleName = r.name;
-          return { ...r, ...updates };
-        }
-        return r;
-      })
-    );
-    if (auditDetails) {
-      logAudit(
-        ruleId,
-        targetRuleName,
-        auditDetails.fieldChanged,
-        auditDetails.beforeValue,
-        auditDetails.afterValue,
-        actor,
-        "Reconcile",
-        auditDetails.changeRecord || `IRE Rule ${ruleId}`
+  ): { success: boolean; error?: string } => {
+    const existing = reconciliationRules.find((r) => r.id === ruleId);
+    if (!existing) {
+      return { success: false, error: `Reconciliation rule ${ruleId} was not found.` };
+    }
+
+    try {
+      setReconciliationRules((prev) =>
+        prev.map((r) => (r.id === ruleId ? { ...r, ...updates } : r))
       );
+      if (auditDetails) {
+        logAudit(
+          ruleId,
+          existing.name,
+          auditDetails.fieldChanged,
+          auditDetails.beforeValue,
+          auditDetails.afterValue,
+          actor,
+          "Reconcile",
+          auditDetails.changeRecord || `IRE Rule ${ruleId}`
+        );
+      }
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : "Failed to persist rule order.",
+      };
     }
   };
 

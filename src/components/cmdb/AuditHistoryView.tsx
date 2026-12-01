@@ -290,7 +290,7 @@ const CANONICAL_AUDIT_LOGS: EnrichedAuditEvent[] = [
 ];
 
 export function AuditHistoryView() {
-  const { activeTenant, showToast, session } = useCMDB();
+  const { activeTenant, showToast, session, auditHistory } = useCMDB();
   const { allowed: canViewAudit } = usePermission(PERMISSIONS.AUDIT_VIEW);
 
   // Search & Filters
@@ -368,8 +368,44 @@ export function AuditHistoryView() {
     };
   }, []);
 
+  const combinedAuditLogs = useMemo(() => {
+    const runtimeEntries: EnrichedAuditEvent[] = (auditHistory || [])
+      .filter((entry) => !/^AUD-90\d$/.test(entry.id))
+      .map((entry, idx) => {
+        const isRuleChange = entry.ciId.startsWith("REC-") || entry.changeType === "Reconcile";
+        return {
+          id: entry.id,
+          sequence: 909 + ((auditHistory || []).length - idx),
+          timestamp: entry.timestamp,
+          ciId: entry.ciId,
+          ciName: entry.ciName,
+          ciClass: isRuleChange ? "Reconciliation Rule" : "Server/VM",
+          environment: "Production",
+          fieldChanged: entry.fieldChanged,
+          beforeValue: entry.beforeValue,
+          afterValue: entry.afterValue,
+          actorName: entry.changedBy,
+          actorRole: session?.role || "CMDB Administrator",
+          actorType: "person",
+          sourceType: isRuleChange ? "Reconciliation Rule" : "UI",
+          sourceId: isRuleChange ? entry.ciId : undefined,
+          sourceHref: isRuleChange ? "/reconciliation-rules" : undefined,
+          changeRecord: entry.changeRecord,
+          changeType: entry.changeType,
+          eventClass: "configuration",
+          previousHash: CANONICAL_AUDIT_LOGS[CANONICAL_AUDIT_LOGS.length - 1].hash,
+          hash: `live-${entry.id.toLowerCase()}`,
+          correlationId: `CORR-${entry.ciId}`,
+          clientIp: "10.0.14.90",
+          sessionId: "SESS-ACTIVE-UI",
+        };
+      });
+
+    return [...runtimeEntries, ...CANONICAL_AUDIT_LOGS];
+  }, [auditHistory, session?.role]);
+
   const filteredAudits = useMemo(() => {
-    let list = [...CANONICAL_AUDIT_LOGS];
+    let list = [...combinedAuditLogs];
 
     // Event class filter (defaults to configuration mutations to hide computed noise)
     if (eventClassFilter !== "all") {
@@ -431,6 +467,7 @@ export function AuditHistoryView() {
 
     return list;
   }, [
+    combinedAuditLogs,
     search,
     typeFilter,
     eventClassFilter,

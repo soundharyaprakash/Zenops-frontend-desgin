@@ -7,9 +7,13 @@
     "build": "node --max-old-space-size=4096 ./node_modules/next/dist/bin/next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "node ./node_modules/typescript/bin/tsc src/tests/rbac.test.ts src/tests/cmdb-reconciliation.test.ts src/tests/relationships.test.ts src/tests/modal.test.ts src/tests/copilot.test.ts --outDir .dist-test --module commonjs --target es2020 --moduleResolution node --resolveJsonModule --skipLibCheck --esModuleInterop --jsx react-jsx --baseUrl . && node .dist-test/tests/rbac.test.js && node .dist-test/tests/cmdb-reconciliation.test.js && node .dist-test/tests/relationships.test.js && node .dist-test/tests/modal.test.js && node .dist-test/tests/copilot.test.js && powershell -Command \"Remove-Item -Recurse -Force .dist-test -ErrorAction SilentlyContinue\""
+    "test": "node ./node_modules/typescript/bin/tsc src/tests/rbac.test.ts src/tests/cmdb-reconciliation.test.ts src/tests/relationships.test.ts src/tests/modal.test.ts src/tests/copilot.test.ts src/tests/reconciliation-reorder.test.ts --outDir .dist-test --module commonjs --target es2020 --moduleResolution node --resolveJsonModule --skipLibCheck --esModuleInterop --jsx react-jsx --baseUrl . && node .dist-test/tests/rbac.test.js && node .dist-test/tests/cmdb-reconciliation.test.js && node .dist-test/tests/relationships.test.js && node .dist-test/tests/modal.test.js && node .dist-test/tests/copilot.test.js && node .dist-test/tests/reconciliation-reorder.test.js && powershell -Command \"Remove-Item -Recurse -Force .dist-test -ErrorAction SilentlyContinue\""
   },
   "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@radix-ui/react-popover": "^1.3.1",
     "@types/dagre": "^0.7.54",
     "@xyflow/react": "^13.0.3",
     "clsx": "^2.1.1",

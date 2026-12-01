@@ -105,8 +105,20 @@ interface CMDBContextType {
   applyComplianceWithEvidence: (taskId: string, evidenceDoc: string, humanApprover: string, actor?: string) => void;
   bulkApplyEligibleTasks: (threshold?: number, actor?: string) => { count: number; appliedIds: string[] };
 
-  // Discovery Sources
+  // Discovery Sources & Reconciliation Rules
   triggerDiscoveryRun: (sourceId: string) => void;
+  addReconciliationRule: (rule: ReconciliationRule) => void;
+  updateReconciliationRule: (
+    ruleId: string,
+    updates: Partial<ReconciliationRule>,
+    actor?: string,
+    auditDetails?: {
+      fieldChanged: string;
+      beforeValue: string;
+      afterValue: string;
+      changeRecord?: string;
+    }
+  ) => void;
 
   // Attestations
   certifyCampaignCI: (campaignId: string, ciId: string, status: "Certified" | "Rejected") => void;
@@ -288,12 +300,29 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Load reconciliation rules per tenant
+  useEffect(() => {
+    try {
+      const rulesKey = `${STORAGE_KEY_PREFIX}rules_${activeTenant.replace(/\s+/g, "_")}`;
+      const storedRules = localStorage.getItem(rulesKey);
+      if (storedRules) {
+        setReconciliationRules(JSON.parse(storedRules));
+      } else {
+        setReconciliationRules(INITIAL_RECONCILIATION_RULES);
+      }
+    } catch {
+      setReconciliationRules(INITIAL_RECONCILIATION_RULES);
+    }
+  }, [activeTenant]);
+
   // Save changes to localStorage per tenant
   useEffect(() => {
     if (!isLoaded || cis.length === 0) return;
     try {
-      const tenantKey = `${STORAGE_KEY_PREFIX}cis_${activeTenant.replace(/\s+/g, "_")}`;
+      const tenantSlug = activeTenant.replace(/\s+/g, "_");
+      const tenantKey = `${STORAGE_KEY_PREFIX}cis_${tenantSlug}`;
       localStorage.setItem(tenantKey, JSON.stringify(cis));
+      localStorage.setItem(`${STORAGE_KEY_PREFIX}rules_${tenantSlug}`, JSON.stringify(reconciliationRules));
       localStorage.setItem(`${STORAGE_KEY_PREFIX}rels`, JSON.stringify(relationships));
       localStorage.setItem(`${STORAGE_KEY_PREFIX}dq`, JSON.stringify(dataQualityTasks));
       localStorage.setItem(`${STORAGE_KEY_PREFIX}aud`, JSON.stringify(auditHistory));
@@ -301,7 +330,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Handle storage quota or private mode
     }
-  }, [cis, activeTenant, relationships, dataQualityTasks, auditHistory, attestationCampaigns, isLoaded]);
+  }, [cis, activeTenant, reconciliationRules, relationships, dataQualityTasks, auditHistory, attestationCampaigns, isLoaded]);
 
   // Reconcile Data Quality tasks whenever CIs change
   useEffect(() => {
@@ -1304,6 +1333,46 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     showToast("success", "Attestation Recorded", `CI ${ciId} marked as ${status}.`);
   };
 
+  // Reconciliation Rules mutations
+  const addReconciliationRule = (rule: ReconciliationRule) => {
+    setReconciliationRules((prev) => [rule, ...prev]);
+  };
+
+  const updateReconciliationRule = (
+    ruleId: string,
+    updates: Partial<ReconciliationRule>,
+    actor = "Enterprise Admin",
+    auditDetails?: {
+      fieldChanged: string;
+      beforeValue: string;
+      afterValue: string;
+      changeRecord?: string;
+    }
+  ) => {
+    let targetRuleName = ruleId;
+    setReconciliationRules((prev) =>
+      prev.map((r) => {
+        if (r.id === ruleId) {
+          targetRuleName = r.name;
+          return { ...r, ...updates };
+        }
+        return r;
+      })
+    );
+    if (auditDetails) {
+      logAudit(
+        ruleId,
+        targetRuleName,
+        auditDetails.fieldChanged,
+        auditDetails.beforeValue,
+        auditDetails.afterValue,
+        actor,
+        "Reconcile",
+        auditDetails.changeRecord || `IRE Rule ${ruleId}`
+      );
+    }
+  };
+
   return (
     <CMDBContext.Provider
       value={{
@@ -1337,6 +1406,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         applyComplianceWithEvidence,
         bulkApplyEligibleTasks,
         triggerDiscoveryRun,
+        addReconciliationRule,
+        updateReconciliationRule,
         certifyCampaignCI,
         showToast,
         removeToast,

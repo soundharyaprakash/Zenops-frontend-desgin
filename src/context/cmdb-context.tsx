@@ -122,6 +122,13 @@ interface CMDBContextType {
 
   // Attestations
   certifyCampaignCI: (campaignId: string, ciId: string, status: "Certified" | "Rejected") => void;
+  addAttestationCampaign: (campaign: AttestationCampaign) => void;
+  sendAttestationReminder: (
+    campaignId: string,
+    ownerName: string,
+    pendingCount: number,
+    actor?: string
+  ) => void;
 
   // Toasts
   showToast: (type: ToastMessage["type"], title: string, message?: string) => void;
@@ -1333,6 +1340,38 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     showToast("success", "Attestation Recorded", `CI ${ciId} marked as ${status}.`);
   };
 
+  const addAttestationCampaign = (campaign: AttestationCampaign) => {
+    setAttestationCampaigns((prev) => [campaign, ...prev]);
+  };
+
+  const sendAttestationReminder = (
+    campaignId: string,
+    ownerName: string,
+    pendingCount: number,
+    actor?: string
+  ) => {
+    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    const campaignName = campaign?.name || campaignId;
+    const sender = actor || session?.name || "CMDB Administrator";
+
+    logAudit(
+      campaignId,
+      campaignName,
+      "attestationReminder",
+      `${pendingCount} pending CI(s)`,
+      `Reminder sent to ${ownerName}`,
+      sender,
+      "Attestation",
+      `ATT-REMIND-${campaignId}`
+    );
+
+    showToast(
+      "success",
+      `Reminder sent to ${ownerName}`,
+      `Notified ${ownerName} regarding ${pendingCount} pending CI(s) in ${campaignId} and logged audit entry.`
+    );
+  };
+
   // Reconciliation Rules mutations
   const addReconciliationRule = (rule: ReconciliationRule) => {
     setReconciliationRules((prev) => [rule, ...prev]);
@@ -1415,6 +1454,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         addReconciliationRule,
         updateReconciliationRule,
         certifyCampaignCI,
+        addAttestationCampaign,
+        sendAttestationReminder,
         showToast,
         removeToast,
         userRole,

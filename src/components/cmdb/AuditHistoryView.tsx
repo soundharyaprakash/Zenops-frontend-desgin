@@ -373,13 +373,18 @@ export function AuditHistoryView() {
       .filter((entry) => !/^AUD-90\d$/.test(entry.id))
       .map((entry, idx) => {
         const isRuleChange = entry.ciId.startsWith("REC-") || entry.changeType === "Reconcile";
+        const isAttestation = entry.ciId.startsWith("ATT-") || entry.changeType === "Attestation";
         return {
           id: entry.id,
           sequence: 909 + ((auditHistory || []).length - idx),
           timestamp: entry.timestamp,
           ciId: entry.ciId,
           ciName: entry.ciName,
-          ciClass: isRuleChange ? "Reconciliation Rule" : "Server/VM",
+          ciClass: isRuleChange
+            ? "Reconciliation Rule"
+            : isAttestation
+            ? "Attestation Campaign"
+            : "Server/VM",
           environment: "Production",
           fieldChanged: entry.fieldChanged,
           beforeValue: entry.beforeValue,
@@ -388,8 +393,12 @@ export function AuditHistoryView() {
           actorRole: session?.role || "CMDB Administrator",
           actorType: "person",
           sourceType: isRuleChange ? "Reconciliation Rule" : "UI",
-          sourceId: isRuleChange ? entry.ciId : undefined,
-          sourceHref: isRuleChange ? "/reconciliation-rules" : undefined,
+          sourceId: isRuleChange || isAttestation ? entry.ciId : undefined,
+          sourceHref: isRuleChange
+            ? "/reconciliation-rules"
+            : isAttestation
+            ? "/attestation-campaigns"
+            : undefined,
           changeRecord: entry.changeRecord,
           changeType: entry.changeType,
           eventClass: "configuration",

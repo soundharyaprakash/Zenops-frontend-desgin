@@ -496,7 +496,7 @@ export function DiscoverySourcesView() {
   };
 
   return (
-    <div className="space-y-6 pb-12 text-text-default animate-fade-in-up">
+    <div className="space-y-6 pb-24 text-text-default animate-fade-in-up">
       {/* ------------------------------------------------------------------- */}
       {/* PAGE HEADER (Priority 3, Item 16: Cleaned wording & no fake network) */}
       {/* ------------------------------------------------------------------- */}
@@ -810,256 +810,265 @@ export function DiscoverySourcesView() {
       {/* CONNECTORS CONTENT: CARDS VIEW */}
       {/* ------------------------------------------------------------------- */}
       {viewMode === "cards" ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-stretch">
           {filteredSources.map((source) => {
             const isScanning = activeScanSourceId === source.id;
             const isPausedOrDisabled = source.state === "paused" || source.state === "disabled";
             const isExpiringSoon =
               source.credential.daysUntilExpiry < 14 || source.credential.authFailures > 0;
+            const visibleWins = source.winsFor.slice(0, 4);
+            const extraWinsCount = Math.max(0, source.winsFor.length - 4);
 
             return (
               <Card
                 key={source.id}
                 className={cn(
-                  "bg-surface border-border flex flex-col justify-between shadow-card hover:shadow-raised transition-all duration-200",
+                  "bg-surface border-border dark:border-transparent flex flex-col h-full p-6 gap-5 shadow-card hover:shadow-raised transition-all duration-200",
                   source.health === "Failed" && "border-danger/60",
                   source.health === "Late" && "border-warning/60",
                   isPausedOrDisabled && "opacity-85 border-border/80"
                 )}
               >
-                <div className="space-y-3.5">
-                  {/* Card Header */}
-                  <CardHeader className="pb-3 border-b border-border/50 bg-sunken/20">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="space-y-1 min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono text-xs text-text-muted">{source.id}</span>
-                          <Lozenge appearance="subtle" variant="info" size="xs">
-                            {source.type}
-                          </Lozenge>
-
-                          {/* Role tag: Import (Item 19) */}
-                          {source.role === "import" && (
-                            <Lozenge appearance="bold" variant="neutral" size="xs">
-                              Import (not discovery)
-                            </Lozenge>
-                          )}
-
-                          {/* Source Priority Rank (Item 17) */}
-                          <span className="text-[10px] font-mono font-semibold text-text-muted bg-sunken px-1.5 py-0.5 rounded border border-border/60">
-                            Rank {source.priorityRank}
-                          </span>
-                        </div>
-
-                        {/* Source Name */}
-                        <CardTitle className="text-base font-bold text-text-default truncate pt-0.5 flex items-center gap-1.5">
-                          {source.name}
-                        </CardTitle>
-
-                        {/* Cadence description (Item 13) */}
-                        <CardDescription className="text-xs line-clamp-1 text-text-secondary">
-                          {source.cadence.description}
-                        </CardDescription>
-                      </div>
-
-                      {/* Health Badge backed by label + icon (Item 3) */}
-                      <div className="flex flex-col items-end flex-shrink-0 space-y-1">
-                        <Lozenge appearance="bold" variant={source.badgeVariant} size="sm">
-                          {source.health === "Healthy" && <CheckCircle2 className="w-3 h-3 mr-1 inline" />}
-                          {source.health === "Late" && <Clock className="w-3 h-3 mr-1 inline" />}
-                          {source.health === "Failed" && <AlertTriangle className="w-3 h-3 mr-1 inline" />}
-                          {source.health === "Paused" && <PauseCircle className="w-3 h-3 mr-1 inline" />}
-                          {source.health}
-                        </Lozenge>
-
-                        {isScanning && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-primary animate-pulse">
-                            <RotateCw className="w-3 h-3 animate-spin" />
-                            {scanState === "queued" ? "Queued..." : "Running Scan..."}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Planned Retirement Note for ServiceNow Bridge (Item 19) */}
-                    {source.isPlannedRetirement && (
-                      <div className="mt-2 p-1.5 rounded bg-warning/10 border border-warning/30 flex items-center justify-between text-[11px] text-warning font-medium">
-                        <span>Planned retirement: {source.plannedRetirementDate}</span>
-                        <span className="font-mono text-[10px]">Legacy &rarr; ZenOps</span>
-                      </div>
-                    )}
-                  </CardHeader>
-
-                  <CardContent className="space-y-3.5 text-xs px-4 sm:px-5">
-                    {/* Error Banner if Failed */}
-                    {source.health === "Failed" && source.lastRun.errorMessage && (
-                      <div className="p-2.5 rounded-md bg-danger/10 border border-danger/30 text-danger text-[11px] space-y-1">
-                        <div className="flex items-center gap-1.5 font-bold">
-                          <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
-                          <span>Last Synchronization Failed</span>
-                        </div>
-                        <p className="font-mono text-[10px] leading-relaxed break-words">
-                          {source.lastRun.errorMessage}
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Operational Metrics: Ingested & Refreshed */}
-                    <div className="grid grid-cols-2 gap-2.5 p-3 rounded-md bg-sunken border border-border/60 text-xs">
-                      <div>
-                        <span className="text-text-muted text-[11px] uppercase tracking-wider block font-semibold">
-                          Ingested Records
-                        </span>
-                        <span className="text-base sm:text-lg font-bold font-mono text-text-default">
-                          {source.cisDiscovered.toLocaleString()}
-                        </span>
-                        <span className="text-[10px] text-text-muted block">raw telemetry items</span>
-                      </div>
-                      <div>
-                        <span className="text-text-muted text-[11px] uppercase tracking-wider block font-semibold">
-                          Refreshed (24h)
-                        </span>
-                        <span className="text-base sm:text-lg font-bold font-mono text-text-default">
-                          {source.cisUpdated.toLocaleString()}
-                        </span>
-                        <span className="text-[10px] text-text-muted block">attributes updated</span>
-                      </div>
-                    </div>
-
-                    {/* Target Scope & Modal Trigger (Priority 3, Item 12) */}
-                    <div className="p-2.5 rounded-md bg-surface border border-border/70 space-y-1 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] text-text-muted font-semibold uppercase tracking-wider">
-                          Target Scope ({source.scope.count} {source.scope.itemType})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedScopeSource(source)}
-                          className="text-[11px] font-semibold text-primary hover:underline flex items-center gap-0.5"
-                        >
-                          View full scope &rarr;
-                        </button>
-                      </div>
-                      <p className="text-xs text-text-default truncate font-medium">
-                        {source.scope.summary}
-                      </p>
-                    </div>
-
-                    {/* Last Run & Next Run Timestamps (Priority 1, Item 4 & Priority 3, Item 14) */}
-                    <div className="space-y-1.5 text-xs text-text-secondary border-t border-border/50 pt-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-text-muted">Last Ingestion:</span>
-                        <span className="font-medium text-text-default">
-                          {source.syncAgeText} ({formatSourceTimestamp(source.lastRun.startedAt, tzMode)})
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-text-muted">Next Scheduled:</span>
-                        <span className="font-mono font-medium text-text-default">
-                          {source.nextRunText}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-text-muted">Last Run Delta:</span>
-                        <span className="font-mono text-text-secondary">
-                          +{source.lastRun.created} created, {source.lastRun.updated} updated, {source.lastRun.errors} errors
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Source Precedence: Wins For (Priority 4, Item 17) */}
-                    <div className="p-2 rounded bg-sunken/60 border border-border/50 text-[11px] space-y-1">
-                      <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider block">
-                        Authoritative Precedence (IRE Wins For)
+                {/* 1. Card Header: Single-row metadata/status + fixed min-height title/description */}
+                <div className="pb-4 border-b border-border/50 space-y-3 shrink-0">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 whitespace-nowrap min-w-0 overflow-hidden">
+                      <span className="font-mono text-xs font-medium text-text-muted shrink-0">
+                        {source.id}
                       </span>
-                      <div className="flex flex-wrap gap-1">
-                        {source.winsFor.map((attr) => (
-                          <span
-                            key={attr}
-                            className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-surface border border-border text-text-default"
-                          >
-                            {attr}
-                          </span>
-                        ))}
-                      </div>
+                      <Lozenge appearance="subtle" variant="info" size="xs" className="shrink-0 whitespace-nowrap">
+                        {source.type}
+                      </Lozenge>
+                      <span className="text-[11px] font-mono font-semibold text-text-muted bg-sunken px-2 py-0.5 rounded border border-border/50 shrink-0 whitespace-nowrap">
+                        Rank {source.priorityRank}
+                      </span>
                     </div>
 
-                    {/* Overlap & Data Quality Contribution (Priority 4, Item 18 & 20) */}
-                    <div className="grid grid-cols-2 gap-2 text-[11px] pt-1 border-t border-border/40">
-                      <div>
-                        <span className="text-text-muted block text-[10px]">Overlap Breakdown:</span>
-                        <span className="text-text-default font-medium">
-                          Only: <strong>{source.overlap.onlyThisSource}</strong> &bull; Shared:{" "}
-                          <strong>{source.overlap.sharedWithOthers}</strong>
+                    <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+                      {isScanning && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-primary animate-pulse">
+                          <RotateCw className="w-3 h-3 animate-spin" />
+                          {scanState === "queued" ? "Queued..." : "Scanning..."}
                         </span>
-                      </div>
-                      <div>
-                        <span className="text-text-muted block text-[10px]">DQ Contribution:</span>
-                        <Link
-                          href="/data-quality"
-                          className="text-primary hover:underline font-medium inline-block"
-                        >
-                          {source.dataQuality.staleCount} stale &bull; {source.dataQuality.conflictsCount} conflict &rarr;
-                        </Link>
-                      </div>
+                      )}
+                      <Lozenge appearance="bold" variant={source.badgeVariant} size="sm" className="shrink-0">
+                        {source.health === "Healthy" && <CheckCircle2 className="w-3 h-3 mr-1 inline" />}
+                        {source.health === "Late" && <Clock className="w-3 h-3 mr-1 inline" />}
+                        {source.health === "Failed" && <AlertTriangle className="w-3 h-3 mr-1 inline" />}
+                        {source.health === "Paused" && <PauseCircle className="w-3 h-3 mr-1 inline" />}
+                        {source.health}
+                      </Lozenge>
                     </div>
+                  </div>
 
-                    {/* Vault Credential Details (Priority 3, Item 15) */}
-                    <div className="p-2 rounded bg-sunken border border-border/70 text-[11px] space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">
-                          Vault Credential
-                        </span>
-                        {isExpiringSoon ? (
-                          <Lozenge appearance="bold" variant="danger" size="xs">
-                            Expires in {source.credential.daysUntilExpiry}d
-                          </Lozenge>
-                        ) : (
-                          <span className="text-[10px] text-text-muted">
-                            Expires in {source.credential.daysUntilExpiry}d
-                          </span>
-                        )}
-                      </div>
-                      <div className="font-mono text-[10px] text-text-muted truncate">
-                        {source.credential.secretRef}
-                      </div>
-                      <div className="flex items-center justify-between text-[10px] text-text-secondary pt-0.5">
-                        <span>Rotated {formatRelativeSyncTime(Date.now() - new Date(source.credential.lastRotatedAt).getTime())}</span>
-                        {source.credential.authFailures > 0 && (
-                          <span className="text-danger font-bold">
-                            {source.credential.authFailures} auth failures
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Recent 10 Ingestion Runs Strip (Priority 4, Item 21) */}
-                    <div className="space-y-1 pt-1">
-                      <div className="flex items-center justify-between text-[10px] text-text-muted">
-                        <span className="font-bold uppercase tracking-wider">Recent Ingestion Strip</span>
-                        <span>Last 10 runs</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 bg-sunken p-1.5 rounded border border-border/60">
-                        {source.runHistory.map((run, idx) => (
-                          <div
-                            key={run.jobId || idx}
-                            title={`${run.jobId} (${run.result}): ${run.durationSec}s • +${run.created} created, ${run.updated} updated, ${run.errors} errors`}
-                            className={cn(
-                              "flex-1 h-3 rounded-xs transition-transform hover:scale-110 cursor-help",
-                              run.result === "Success" && "bg-emerald-500",
-                              run.result === "Partial" && "bg-amber-500",
-                              run.result === "Failed" && "bg-rose-500"
-                            )}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  </CardContent>
+                  <div className="min-h-[52px] space-y-1">
+                    <CardTitle className="text-base font-bold text-text-default truncate">
+                      {source.name}
+                    </CardTitle>
+                    <CardDescription className="text-xs sm:text-sm text-text-secondary line-clamp-2 leading-relaxed mt-0">
+                      {source.cadence.description}
+                    </CardDescription>
+                  </div>
                 </div>
 
-                {/* Card Footer Actions (RBAC readiness: Grouped together) */}
-                <div className="p-3.5 border-t border-border bg-sunken/20 flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5">
+                {/* 2. Fixed-order Card Body */}
+                <div className="flex-1 flex flex-col gap-5 text-sm">
+                  {/* b. Stats box (Ingested Records | Refreshed 24H) */}
+                  <div className="grid grid-cols-2 gap-4 p-4 rounded-lg bg-sunken/70 border border-border/50">
+                    <div className="space-y-1">
+                      <span className="text-[11px] uppercase tracking-wide text-text-muted block font-semibold">
+                        Ingested Records
+                      </span>
+                      <span className="text-lg font-bold font-mono text-text-default block">
+                        {source.cisDiscovered.toLocaleString()}
+                      </span>
+                      <span className="text-xs text-text-muted leading-relaxed block">
+                        raw telemetry items
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[11px] uppercase tracking-wide text-text-muted block font-semibold">
+                        Refreshed (24h)
+                      </span>
+                      <span className="text-lg font-bold font-mono text-text-default block">
+                        {source.cisUpdated.toLocaleString()}
+                      </span>
+                      <span className="text-xs text-text-muted leading-relaxed block">
+                        attributes updated
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* c. Target Scope box */}
+                  <div className="p-4 rounded-lg bg-sunken/40 border border-border/50 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-text-muted font-semibold uppercase tracking-wide">
+                        Target Scope ({source.scope.count} {source.scope.itemType})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedScopeSource(source)}
+                        className="text-xs font-semibold text-primary hover:underline flex items-center gap-0.5 shrink-0"
+                      >
+                        View full scope &rarr;
+                      </button>
+                    </div>
+                    <p className="text-sm text-text-default truncate font-medium leading-relaxed">
+                      {source.scope.summary}
+                    </p>
+                  </div>
+
+                  {/* d. Last Ingestion / Next Scheduled / Last Run Delta (3-row fixed-height key-value list) */}
+                  <div className="divide-y divide-border/40 border-y border-border/40">
+                    <div className="min-h-[38px] py-2 flex items-center justify-between gap-3">
+                      <span className="text-xs text-text-muted shrink-0">Last Ingestion</span>
+                      <span className="font-mono text-sm font-medium text-text-default text-right truncate">
+                        {source.syncAgeText} ({formatSourceTimestamp(source.lastRun.startedAt, tzMode)})
+                      </span>
+                    </div>
+                    <div className="min-h-[38px] py-2 flex items-center justify-between gap-3">
+                      <span className="text-xs text-text-muted shrink-0">Next Scheduled</span>
+                      <span className="font-mono text-sm font-medium text-text-default text-right truncate">
+                        {source.nextRunText}
+                      </span>
+                    </div>
+                    <div className="min-h-[38px] py-2 flex items-center justify-between gap-3">
+                      <span className="text-xs text-text-muted shrink-0">Last Run Delta</span>
+                      <span className="font-mono text-sm text-text-secondary text-right truncate">
+                        +{source.lastRun.created} created, {source.lastRun.updated} updated, {source.lastRun.errors} errors
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* e. Authoritative Precedence chips (max 4 + "+N more") */}
+                  <div className="p-4 rounded-lg bg-sunken/40 border border-border/50 space-y-2.5">
+                    <span className="text-[11px] font-semibold text-text-muted uppercase tracking-wide block">
+                      Authoritative Precedence (IRE Wins For)
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {visibleWins.map((attr) => (
+                        <span
+                          key={attr}
+                          className="font-mono text-xs px-2.5 py-1 rounded bg-surface border border-border/60 text-text-default"
+                        >
+                          {attr}
+                        </span>
+                      ))}
+                      {extraWinsCount > 0 && (
+                        <span className="font-mono text-xs px-2.5 py-1 rounded bg-sunken text-text-muted">
+                          +{extraWinsCount} more
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* f. Overlap Breakdown + DQ Contribution (2-column row) */}
+                  <div className="grid grid-cols-2 gap-4 p-4 rounded-lg bg-sunken/40 border border-border/50">
+                    <div className="space-y-1">
+                      <span className="text-[11px] uppercase tracking-wide text-text-muted font-semibold block">
+                        Overlap Breakdown
+                      </span>
+                      <span className="text-sm text-text-default leading-relaxed block">
+                        Only: <strong className="font-mono">{source.overlap.onlyThisSource}</strong> &bull; Shared:{" "}
+                        <strong className="font-mono">{source.overlap.sharedWithOthers}</strong>
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[11px] uppercase tracking-wide text-text-muted font-semibold block">
+                        DQ Contribution
+                      </span>
+                      <Link
+                        href="/data-quality"
+                        className="text-sm text-primary hover:underline font-medium inline-block leading-relaxed"
+                      >
+                        <span className="font-mono">{source.dataQuality.staleCount}</span> stale &bull;{" "}
+                        <span className="font-mono">{source.dataQuality.conflictsCount}</span> conflict &rarr;
+                      </Link>
+                    </div>
+                  </div>
+
+                  {/* g. Vault Credential box */}
+                  <div className="p-4 rounded-lg bg-sunken/70 border border-border/50 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-text-muted uppercase tracking-wide">
+                        Vault Credential
+                      </span>
+                      {isExpiringSoon ? (
+                        <Lozenge appearance="bold" variant="danger" size="xs">
+                          Expires in {source.credential.daysUntilExpiry}d
+                        </Lozenge>
+                      ) : (
+                        <span className="text-xs font-mono text-text-muted">
+                          Expires in {source.credential.daysUntilExpiry}d
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-mono text-sm text-text-default truncate">
+                      {source.credential.secretRef}
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-text-secondary leading-relaxed">
+                      <span>
+                        Rotated{" "}
+                        <span className="font-mono">
+                          {formatRelativeSyncTime(Date.now() - new Date(source.credential.lastRotatedAt).getTime())}
+                        </span>
+                      </span>
+                      {source.credential.authFailures > 0 && (
+                        <span className="text-danger font-semibold">
+                          {source.credential.authFailures} auth failures
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* a. Alert slot (placed cleanly above Recent Ingestion Strip so upper blocks align across cards) */}
+                  {source.health === "Failed" && source.lastRun.errorMessage && (
+                    <div className="p-4 rounded-lg bg-danger/10 border border-danger/30 text-danger space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-xs font-bold">
+                        <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span>Last Synchronization Failed</span>
+                      </div>
+                      <p className="font-mono text-xs leading-relaxed break-words text-danger">
+                        {source.lastRun.errorMessage}
+                      </p>
+                    </div>
+                  )}
+
+                  {source.isPlannedRetirement && (
+                    <div className="p-4 rounded-lg bg-warning/10 border border-warning/30 flex items-center justify-between gap-2 text-xs text-warning font-medium leading-relaxed">
+                      <span>Planned retirement: {source.plannedRetirementDate}</span>
+                      <span className="font-mono shrink-0">Legacy &rarr; ZenOps</span>
+                    </div>
+                  )}
+
+                  {/* h. Recent Ingestion Strip pinned to bottom of body */}
+                  <div className="mt-auto space-y-2 pt-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                        Recent Ingestion Strip
+                      </span>
+                      <span className="text-xs text-text-muted">Last 10 runs</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 bg-sunken/70 p-2.5 rounded-lg border border-border/50">
+                      {source.runHistory.map((run, idx) => (
+                        <div
+                          key={run.jobId || idx}
+                          title={`${run.jobId} (${run.result}): ${run.durationSec}s • +${run.created} created, ${run.updated} updated, ${run.errors} errors`}
+                          className={cn(
+                            "flex-1 h-3 rounded-xs transition-transform hover:scale-110 cursor-help",
+                            run.result === "Success" && "bg-emerald-500",
+                            run.result === "Partial" && "bg-amber-500",
+                            run.result === "Failed" && "bg-rose-500"
+                          )}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Card Footer Actions */}
+                <div className="pt-4 border-t border-border/50 flex items-center justify-between gap-2 flex-wrap shrink-0">
+                  <div className="flex items-center gap-2">
                     {/* Run History Button */}
                     <Button
                       variant="secondary"
@@ -1071,14 +1080,14 @@ export function DiscoverySourcesView() {
                       Run History
                     </Button>
 
-                    {/* Pause / Resume Button (Priority 2, Item 10) */}
+                    {/* Pause / Resume Button */}
                     {isPausedOrDisabled ? (
                       <Button
                         variant="subtle"
                         size="xs"
                         onClick={() => handleResumeSource(source)}
                         leftIcon={<PlayCircle className="w-3.5 h-3.5 text-success" />}
-                        className="text-[11px] font-semibold"
+                        className="text-xs font-semibold"
                       >
                         Resume
                       </Button>
@@ -1091,14 +1100,14 @@ export function DiscoverySourcesView() {
                           setPauseActionType("pause");
                         }}
                         leftIcon={<Pause className="w-3 h-3 text-text-muted" />}
-                        className="text-[11px]"
+                        className="text-xs"
                       >
                         Pause
                       </Button>
                     )}
                   </div>
 
-                  {/* Trigger Scan Button (Priority 2, Item 8 & 9: Real primary button) */}
+                  {/* Trigger Scan Button */}
                   {canConfigure ? (
                     <Button
                       variant="primary"

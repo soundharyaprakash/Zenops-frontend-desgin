@@ -22,7 +22,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
-import { usePermission } from "@/components/rbac/usePermission";
+import { useCMDB } from "@/context/cmdb-context";
+import { can } from "@/lib/rbac/policy";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import {
   COMMON_OWNERS,
@@ -31,6 +32,8 @@ import {
   SUPPORT_GROUPS,
 } from "@/lib/constants";
 import {
+  buildAttestationItemResource,
+  buildSessionUserContext,
   canUserAttestItem,
   computeEffectiveCampaignStatus,
   detectDiscoveredMismatches,
@@ -119,8 +122,24 @@ export function OwnerTasksWorkspace({
   onAmendItem,
   onDelegate,
 }: OwnerTasksWorkspaceProps) {
-  const { allowed: hasCiAttest } = usePermission(PERMISSIONS.CI_ATTEST);
-  const { allowed: hasAttestView } = usePermission(PERMISSIONS.ATTESTATION_VIEW);
+  const { session } = useCMDB();
+  const sessionUserCtx = useMemo(
+    () => buildSessionUserContext(session, activeTenant),
+    [session, activeTenant]
+  );
+
+  const hasCiAttest = useMemo(
+    () => Boolean(sessionUserCtx) && can(sessionUserCtx!, PERMISSIONS.CI_ATTEST).allowed,
+    [sessionUserCtx]
+  );
+  const hasAttestView = useMemo(
+    () => Boolean(sessionUserCtx) && can(sessionUserCtx!, PERMISSIONS.ATTESTATION_VIEW).allowed,
+    [sessionUserCtx]
+  );
+  const hasAttestManage = useMemo(
+    () => Boolean(sessionUserCtx) && can(sessionUserCtx!, PERMISSIONS.ATTESTATION_MANAGE).allowed,
+    [sessionUserCtx]
+  );
 
   const [inspectReadOnlyAll, setInspectReadOnlyAll] = useState(false);
   const [selectedIdsByCampaign, setSelectedIdsByCampaign] = useState<Record<string, string[]>>({});
@@ -213,6 +232,7 @@ export function OwnerTasksWorkspace({
         item: AttestationItem;
         ci?: CIItem;
         access: { isOwner: boolean; isDelegate: boolean; delegatedBy?: string };
+        canAttestItem: boolean;
       }>;
     }> = [];
 
@@ -224,12 +244,30 @@ export function OwnerTasksWorkspace({
         item: AttestationItem;
         ci?: CIItem;
         access: { isOwner: boolean; isDelegate: boolean; delegatedBy?: string };
+        canAttestItem: boolean;
       }> = [];
 
       for (const item of camp.items || []) {
         const access = canUserAttestItem(item, currentUserName, delegations);
         if (access.isOwner || access.isDelegate || inspectReadOnlyAll) {
-          matchedItems.push({ item, ci: ciMap.get(item.ciId), access });
+          const ci = ciMap.get(item.ciId);
+          const itemResource = buildAttestationItemResource(
+            item,
+            ci,
+            camp,
+            currentUserName,
+            delegations
+          );
+          const itemDecision = sessionUserCtx
+            ? can(sessionUserCtx, PERMISSIONS.CI_ATTEST, itemResource)
+            : { allowed: false };
+          matchedItems.push({
+            item,
+            ci,
+            access,
+            canAttestItem:
+              itemDecision.allowed && (access.isOwner || access.isDelegate),
+          });
         }
       }
 
@@ -238,7 +276,7 @@ export function OwnerTasksWorkspace({
       }
     }
     return groups;
-  }, [campaigns, currentUserName, delegations, inspectReadOnlyAll, ciMap]);
+  }, [campaigns, currentUserName, delegations, inspectReadOnlyAll, ciMap, sessionUserCtx]);
 
   const handleToggleBulkSelect = (campaignId: string, itemId: string) => {
     setSelectedIdsByCampaign((prev) => {
@@ -306,14 +344,16 @@ export function OwnerTasksWorkspace({
               {inspectReadOnlyAll ? "Showing All Tasks (Read-Only)" : "Inspect All Active Tasks"}
             </Button>
           )}
-          <Button
-            size="xs"
-            variant="secondary"
-            leftIcon={<Users className="w-3.5 h-3.5" />}
-            onClick={() => setIsDelegateOpen(true)}
-          >
-            Delegate Pending Items
-          </Button>
+          {(hasCiAttest || hasAttestManage) && (
+            <Button
+              size="xs"
+              variant="secondary"
+              leftIcon={<Users className="w-3.5 h-3.5" />}
+              onClick={() => setIsDelegateOpen(true)}
+            >
+              Delegate Pending Items
+            </Button>
+          )}
         </div>
       </div>
 
@@ -359,10 +399,9 @@ export function OwnerTasksWorkspace({
           );
 
           const eligibleForBulk = items.filter(
-            ({ item, ci, access }) =>
+            ({ item, ci, canAttestItem }) =>
               item.status === "Pending" &&
-              hasCiAttest &&
-              (access.isOwner || access.isDelegate) &&
+              canAttestItem &&
               detectDiscoveredMismatches(ci).length === 0
           );
 
@@ -448,7 +487,7 @@ export function OwnerTasksWorkspace({
               </CardHeader>
 
               <CardContent className="pt-4 space-y-4">
-                {paged.map(({ item, ci, access }) => (
+                {paged.map(({ item, ci, access, canAttestItem }) => (
                   <OwnerTaskCard
                     key={item.id}
                     campaign={campaign}
@@ -457,7 +496,7 @@ export function OwnerTasksWorkspace({
                     dependents={getDependentCIs(item.ciId, relationships, cis)}
                     mismatches={detectDiscoveredMismatches(ci)}
                     ownerOptions={ownerOptions}
-                    canAttest={hasCiAttest && (access.isOwner || access.isDelegate)}
+                    canAttest={canAttestItem}
                     delegatedBy={access.delegatedBy}
                     currentUserName={currentUserName}
                     localDraft={drafts[item.id]}

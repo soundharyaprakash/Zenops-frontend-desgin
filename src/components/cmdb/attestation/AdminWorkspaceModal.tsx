@@ -22,7 +22,6 @@ import { PERMISSIONS } from "@/lib/rbac/permissions";
 import {
   campaignStats,
   computeEffectiveCampaignStatus,
-  formatAttestationCsv,
   formatShortDate,
   isItemOverdue,
   normalizePersonName,
@@ -38,6 +37,7 @@ interface AdminWorkspaceModalProps {
   onClose: () => void;
   availableOwners: string[];
   currentActor: string;
+  onExportCsv: (campaign: AttestationCampaign) => void;
   onReassignItem: (
     campaignId: string,
     itemId: string,
@@ -61,6 +61,7 @@ export function AdminWorkspaceModal({
   onClose,
   availableOwners,
   currentActor,
+  onExportCsv,
   onReassignItem,
   onOverrideItem,
   onOpenCloseDialog,
@@ -140,16 +141,7 @@ export function AdminWorkspaceModal({
   const isEditableCampaign = effStatus === "Active" || effStatus === "Closing";
 
   const handleExportCsv = () => {
-    const csv = formatAttestationCsv(campaign);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.setAttribute("download", `${campaign.id.toLowerCase()}-attestation-evidence.csv`);
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    onExportCsv(campaign);
   };
 
   const submitReassign = () => {

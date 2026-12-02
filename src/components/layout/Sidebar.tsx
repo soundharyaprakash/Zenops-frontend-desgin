@@ -29,6 +29,8 @@ import {
 import { Logo } from "@/components/ui/Logo";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { useCMDB } from "@/context/cmdb-context";
+import { usePermission } from "@/components/rbac/usePermission";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { cn } from "@/lib/utils";
 
 interface SidebarProps {
@@ -61,8 +63,13 @@ export function Sidebar({
 }: SidebarProps) {
   const rawPathname = usePathname();
   const pathname = rawPathname || "";
-  const { dataQualityTasks, discoverySources, activeTenant } = useCMDB();
+  const { dataQualityTasks, discoverySources, activeTenant, session } = useCMDB();
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
+
+  const { allowed: hasAttestView } = usePermission(PERMISSIONS.ATTESTATION_VIEW);
+  const { allowed: hasAttestManage } = usePermission(PERMISSIONS.ATTESTATION_MANAGE);
+  const { allowed: hasAttestApprove } = usePermission(PERMISSIONS.ATTESTATION_APPROVE);
+  const canSeeAttestationNav = Boolean(session) && (hasAttestView || hasAttestManage || hasAttestApprove);
 
   const pendingDQCount = dataQualityTasks.filter((t) => t.status === "Pending").length;
   const activeSourcesCount = discoverySources.filter((s) => s.status === "Active").length;
@@ -146,12 +153,16 @@ export function Sidebar({
           badge: pendingDQCount > 0 ? pendingDQCount : undefined,
           badgeVariant: "warning" as const,
         },
-        {
-          name: "Attestation Campaigns",
-          href: "/attestation-campaigns",
-          icon: CheckCircle2,
-          active: pathname.startsWith("/attestation-campaigns"),
-        },
+        ...(canSeeAttestationNav
+          ? [
+              {
+                name: "Attestation Campaigns",
+                href: "/attestation-campaigns",
+                icon: CheckCircle2,
+                active: pathname.startsWith("/attestation-campaigns"),
+              },
+            ]
+          : []),
         {
           name: "Audit History",
           href: "/audit-history",

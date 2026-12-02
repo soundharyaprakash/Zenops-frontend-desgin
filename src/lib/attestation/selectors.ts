@@ -1,5 +1,6 @@
 import businessServicesData from "../../data/business-services.json";
 import { isAttestationValid } from "../cmdb-metrics/trust-score";
+import type { ResourceContext, UserContext } from "../rbac/scope";
 import type { CIItem, CIRelationship } from "../../types/cmdb";
 import type {
   AttestationCampaign,
@@ -949,4 +950,106 @@ export function formatAttestationCsv(campaign: AttestationCampaign): string {
   ]);
 
   return "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n");
+}
+
+export type AttestationTabKey = "campaigns" | "my-tasks" | "review" | "history";
+
+/**
+ * Returns the tabs a user can see on /attestation-campaigns based on RBAC permissions:
+ * - Campaigns & History: attestation.view OR attestation.manage OR attestation.approve
+ * - My attestation tasks: ci.attest OR attestation.view
+ * - Review responses: attestation.approve
+ */
+export function getVisibleAttestationTabs(perms: {
+  canView: boolean;
+  canManage: boolean;
+  canApprove: boolean;
+  canAttest: boolean;
+}): AttestationTabKey[] {
+  const canSeeCampaignsOrHistory = perms.canView || perms.canManage || perms.canApprove;
+  const tabs: AttestationTabKey[] = [];
+  if (canSeeCampaignsOrHistory) tabs.push("campaigns");
+  if (perms.canAttest || perms.canView) tabs.push("my-tasks");
+  if (perms.canApprove) tabs.push("review");
+  if (canSeeCampaignsOrHistory) tabs.push("history");
+  return tabs;
+}
+
+export interface SessionLike {
+  userId?: string;
+  id?: string;
+  name?: string;
+  email?: string;
+  role?: string;
+  tenantId?: string;
+  tenantName?: string;
+  groups?: string[];
+  services?: string[];
+  isServiceAccount?: boolean;
+  connectorId?: string;
+}
+
+/**
+ * Builds a canonical RBAC UserContext from the active session.
+ * Returns null when there is no active session (never fabricates a fallback admin actor).
+ */
+export function buildSessionUserContext(
+  session: SessionLike | null | undefined,
+  activeTenant?: string
+): UserContext | null {
+  if (!session || !session.name || !session.role) return null;
+  const effectiveTenantId = activeTenant
+    ? resolveTenantId(activeTenant)
+    : session.tenantId
+    ? resolveTenantId(session.tenantId)
+    : "CMP_1001_ZENDEV";
+  return {
+    id: session.userId || session.id || session.email || session.name,
+    name: session.name,
+    email: session.email || "",
+    role: session.role,
+    tenantId: effectiveTenantId,
+    tenantName: activeTenant || session.tenantName || TENANT_ID_ALIASES[effectiveTenantId.toLowerCase()]?.name || "ZenDev Software Technologies",
+    groups: session.groups || [],
+    services: session.services || [],
+    isServiceAccount: session.isServiceAccount,
+    connectorId: session.connectorId,
+  };
+}
+
+/**
+ * Builds the RBAC ResourceContext for an attestation item so policy/scope checks
+ * genuinely evaluate tenantId, owner, ownerGroup, service, and active delegation.
+ */
+export function buildAttestationItemResource(
+  item: AttestationItem,
+  ci: CIItem | undefined,
+  campaign: AttestationCampaign,
+  currentUserName?: string,
+  delegations: OwnerDelegation[] = []
+): ResourceContext {
+  const access = currentUserName
+    ? canUserAttestItem(item, currentUserName, delegations)
+    : { isOwner: false, isDelegate: false };
+
+  const ciExtra = ci as Record<string, any> | undefined;
+  const service =
+    ciExtra?.service ||
+    ciExtra?.businessService ||
+    ciExtra?.application ||
+    (ci?.ciClass === "Business Service" || ci?.ciClass === "Service Offering" ? ci.name : undefined) ||
+    item.ciName;
+
+  return {
+    id: item.ciId,
+    name: item.ciName,
+    tenantId: campaign.tenantId,
+    ciClass: ci?.ciClass || item.ciClass,
+    environment: ci?.environment || item.environment,
+    owner: item.assignedOwner || normalizePersonName(ci?.owner),
+    ownerGroup: ci?.supportGroup || ci?.support_group || ciExtra?.ownerGroup,
+    service,
+    delegatedTo:
+      access.isDelegate && currentUserName ? normalizePersonName(currentUserName) : undefined,
+  };
 }

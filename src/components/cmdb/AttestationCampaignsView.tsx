@@ -14,11 +14,13 @@ import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { OwnerAttestationProgress } from "@/lib/cmdb/attestationOwners";
 import {
+  AttestationTabKey,
   campaignStats,
   canUserAttestItem,
   computeEffectiveCampaignStatus,
   dashboardAttestationMetrics,
   formatAttestationCsv,
+  getVisibleAttestationTabs,
   normalizePersonName,
 } from "@/lib/attestation/selectors";
 import { LaunchCampaignModal } from "./attestation/LaunchCampaignModal";
@@ -29,7 +31,7 @@ import { AttestationKpiStrip } from "./attestation/AttestationKpiStrip";
 import { CampaignCard } from "./attestation/CampaignCard";
 import { CampaignHistoryTable } from "./attestation/CampaignHistoryTable";
 
-type ActiveTab = "campaigns" | "my-tasks" | "review" | "history";
+type ActiveTab = AttestationTabKey;
 
 export function AttestationCampaignsView() {
   const {
@@ -51,17 +53,41 @@ export function AttestationCampaignsView() {
     delegateAttestationItems,
     activeTenant,
     session,
-    userRole,
+    showToast,
   } = useCMDB();
 
-  const { allowed: hasAttestApprove } = usePermission(PERMISSIONS.ATTESTATION_APPROVE);
+  const { allowed: rawAttestView } = usePermission(PERMISSIONS.ATTESTATION_VIEW);
+  const { allowed: rawAttestManage } = usePermission(PERMISSIONS.ATTESTATION_MANAGE);
+  const { allowed: rawAttestApprove } = usePermission(PERMISSIONS.ATTESTATION_APPROVE);
+  const { allowed: rawCiAttest } = usePermission(PERMISSIONS.CI_ATTEST);
 
-  const currentUserName = useMemo(
-    () => normalizePersonName(session?.name) || (userRole ? String(userRole) : "CMDB Administrator"),
-    [session?.name, userRole]
+  const hasSession = Boolean(session);
+  const hasAttestView = hasSession && rawAttestView;
+  const hasAttestManage = hasSession && rawAttestManage;
+  const hasAttestApprove = hasSession && rawAttestApprove;
+  const hasCiAttest = hasSession && rawCiAttest;
+
+  const visibleTabs = useMemo(
+    () =>
+      hasSession
+        ? getVisibleAttestationTabs({
+            canView: hasAttestView,
+            canManage: hasAttestManage,
+            canApprove: hasAttestApprove,
+            canAttest: hasCiAttest,
+          })
+        : [],
+    [hasSession, hasAttestView, hasAttestManage, hasAttestApprove, hasCiAttest]
   );
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>("campaigns");
+  const currentUserName = useMemo(
+    () => normalizePersonName(session?.name) || "",
+    [session?.name]
+  );
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>(
+    () => visibleTabs[0] || "campaigns"
+  );
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [isLaunchOpen, setIsLaunchOpen] = useState(false);
   const [editingDraft, setEditingDraft] = useState<AttestationCampaign | null>(null);
@@ -72,12 +98,12 @@ export function AttestationCampaignsView() {
   const [cancellingCampaign, setCancellingCampaign] = useState<AttestationCampaign | null>(null);
   const [cancelReason, setCancelReason] = useState("");
 
-  // Guard if persona switches to one without ATTESTATION_APPROVE while on Review tab
+  // Keep activeTab aligned with the first tab the current persona is permitted to see
   useEffect(() => {
-    if (activeTab === "review" && !hasAttestApprove) {
-      setActiveTab("campaigns");
+    if (visibleTabs.length > 0 && !visibleTabs.includes(activeTab)) {
+      setActiveTab(visibleTabs[0]);
     }
-  }, [activeTab, hasAttestApprove]);
+  }, [activeTab, visibleTabs]);
 
   const selectedCampaign = useMemo(
     () => attestationCampaigns.find((c) => c.id === selectedCampaignId) || null,
@@ -140,6 +166,14 @@ export function AttestationCampaignsView() {
   };
 
   const handleExportCampaign = (camp: AttestationCampaign) => {
+    if (!hasSession) {
+      showToast("error", "Authentication Required", "Sign in to export attestation evidence.");
+      return;
+    }
+    if (!hasAttestView) {
+      showToast("error", "Permission Denied", "Missing attestation.view permission for CSV export.");
+      return;
+    }
     const csv = formatAttestationCsv(camp);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -179,6 +213,28 @@ export function AttestationCampaignsView() {
   const hasDraftCard = activeAndDraftCampaigns.some(
     (c) => computeEffectiveCampaignStatus(c) === "Draft"
   );
+
+  if (!hasSession || visibleTabs.length === 0) {
+    return (
+      <div className="space-y-6 pb-24 text-text-default">
+        <Card className="bg-surface border-border p-10 text-center space-y-3">
+          <div className="w-11 h-11 rounded-full bg-sunken border border-border flex items-center justify-center mx-auto">
+            <Lock className="w-5 h-5 text-text-muted" />
+          </div>
+          <div className="space-y-1">
+            <h1 className="text-base font-semibold text-text-default">
+              You don&apos;t have access to attestation
+            </h1>
+            <p className="text-xs text-text-secondary max-w-md mx-auto">
+              {!hasSession
+                ? "Sign in with an active user session to view or perform attestation tasks."
+                : "Your current role does not grant attestation view, owner certification, approval, or management permissions."}
+            </p>
+          </div>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 pb-24 text-text-default">
@@ -223,42 +279,46 @@ export function AttestationCampaignsView() {
         aria-label="Attestation campaign views"
         className="flex items-center gap-6 border-b border-border overflow-x-auto"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "campaigns"}
-          onClick={() => setActiveTab("campaigns")}
-          className={cn(
-            "relative pb-3 text-sm font-medium whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-t",
-            activeTab === "campaigns"
-              ? "text-primary font-semibold border-b-2 border-primary -mb-px"
-              : "text-text-secondary hover:text-text-default"
-          )}
-        >
-          Campaigns
-        </button>
+        {visibleTabs.includes("campaigns") && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "campaigns"}
+            onClick={() => setActiveTab("campaigns")}
+            className={cn(
+              "relative pb-3 text-sm font-medium whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-t",
+              activeTab === "campaigns"
+                ? "text-primary font-semibold border-b-2 border-primary -mb-px"
+                : "text-text-secondary hover:text-text-default"
+            )}
+          >
+            Campaigns
+          </button>
+        )}
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "my-tasks"}
-          onClick={() => setActiveTab("my-tasks")}
-          className={cn(
-            "relative pb-3 text-sm font-medium whitespace-nowrap inline-flex items-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-t",
-            activeTab === "my-tasks"
-              ? "text-primary font-semibold border-b-2 border-primary -mb-px"
-              : "text-text-secondary hover:text-text-default"
-          )}
-        >
-          <span>My attestation tasks</span>
-          {myPendingCount > 0 && (
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-info-bg text-primary border border-primary/20">
-              {myPendingCount}
-            </span>
-          )}
-        </button>
+        {visibleTabs.includes("my-tasks") && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "my-tasks"}
+            onClick={() => setActiveTab("my-tasks")}
+            className={cn(
+              "relative pb-3 text-sm font-medium whitespace-nowrap inline-flex items-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-t",
+              activeTab === "my-tasks"
+                ? "text-primary font-semibold border-b-2 border-primary -mb-px"
+                : "text-text-secondary hover:text-text-default"
+            )}
+          >
+            <span>My attestation tasks</span>
+            {myPendingCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-info-bg text-primary border border-primary/20">
+                {myPendingCount}
+              </span>
+            )}
+          </button>
+        )}
 
-        {hasAttestApprove && (
+        {visibleTabs.includes("review") && (
           <button
             type="button"
             role="tab"
@@ -280,29 +340,31 @@ export function AttestationCampaignsView() {
           </button>
         )}
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "history"}
-          onClick={() => setActiveTab("history")}
-          className={cn(
-            "relative pb-3 text-sm font-medium whitespace-nowrap inline-flex items-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-t",
-            activeTab === "history"
-              ? "text-primary font-semibold border-b-2 border-primary -mb-px"
-              : "text-text-secondary hover:text-text-default"
-          )}
-        >
-          <span>History</span>
-          {archivedCampaigns.length > 0 && (
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-medium bg-sunken text-text-muted border border-border">
-              {archivedCampaigns.length}
-            </span>
-          )}
-        </button>
+        {visibleTabs.includes("history") && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "history"}
+            onClick={() => setActiveTab("history")}
+            className={cn(
+              "relative pb-3 text-sm font-medium whitespace-nowrap inline-flex items-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-t",
+              activeTab === "history"
+                ? "text-primary font-semibold border-b-2 border-primary -mb-px"
+                : "text-text-secondary hover:text-text-default"
+            )}
+          >
+            <span>History</span>
+            {archivedCampaigns.length > 0 && (
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-medium bg-sunken text-text-muted border border-border">
+                {archivedCampaigns.length}
+              </span>
+            )}
+          </button>
+        )}
       </div>
 
       {/* TAB 1: CAMPAIGNS (KPI STRIP + CARDS) */}
-      {activeTab === "campaigns" && (
+      {activeTab === "campaigns" && visibleTabs.includes("campaigns") && (
         <div className="space-y-5">
           {/* C) KPI Strip */}
           <AttestationKpiStrip
@@ -406,7 +468,7 @@ export function AttestationCampaignsView() {
       )}
 
       {/* TAB 2: MY ATTESTATION TASKS */}
-      {activeTab === "my-tasks" && (
+      {activeTab === "my-tasks" && visibleTabs.includes("my-tasks") && (
         <OwnerTasksWorkspace
           campaigns={attestationCampaigns}
           cis={cis}
@@ -424,7 +486,7 @@ export function AttestationCampaignsView() {
       )}
 
       {/* TAB 3: REVIEW RESPONSES (ATTESTATION_APPROVE ONLY) */}
-      {activeTab === "review" && hasAttestApprove && (
+      {activeTab === "review" && visibleTabs.includes("review") && (
         <ReviewResponsesPanel
           campaigns={attestationCampaigns}
           cis={cis}
@@ -435,7 +497,7 @@ export function AttestationCampaignsView() {
       )}
 
       {/* TAB 4: HISTORY (CLOSED & CANCELLED) */}
-      {activeTab === "history" && (
+      {activeTab === "history" && visibleTabs.includes("history") && (
         <CampaignHistoryTable
           campaigns={archivedCampaigns}
           onOpenWorkspace={(id) => setSelectedCampaignId(id)}
@@ -449,6 +511,7 @@ export function AttestationCampaignsView() {
         onClose={() => setSelectedCampaignId(null)}
         availableOwners={availableOwners}
         currentActor={currentUserName}
+        onExportCsv={handleExportCampaign}
         onReassignItem={(cid, iid, newOwner, note) =>
           reassignAttestationItem(cid, iid, newOwner, currentUserName, note)
         }

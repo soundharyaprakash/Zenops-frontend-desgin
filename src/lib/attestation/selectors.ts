@@ -323,7 +323,7 @@ export function campaignStats(
   let overlapCount = 0;
 
   for (const item of items) {
-    if (item.status !== "Pending") completedCount++;
+    if (item.status !== "Pending" && item.status !== "Unattested") completedCount++;
     if (item.status === "Approved" && item.outcome === "Confirmed") certifiedCount++;
 
     if (item.outcome === "Confirmed") confirmedCount++;
@@ -543,7 +543,7 @@ export function ownerProgress(
     let latestIso: string | undefined;
 
     for (const item of ownerItems) {
-      if (item.status !== "Pending") completed++;
+      if (item.status !== "Pending" && item.status !== "Unattested") completed++;
       if (item.status === "Approved" && item.outcome === "Confirmed") certified++;
       if (item.outcome === "Retire") retireCount++;
       if (item.status === "Pending") {
@@ -790,11 +790,23 @@ export interface DashboardAttestationMetrics {
   confirmedCount: number;
   changedCount: number;
   retireRequestCount: number;
+  reassignCount: number;
   pendingCount: number;
   overdueCount: number;
   quarterlyCoveragePct: number;
   confirmedThisQuarterCount: number;
   inScopeCIsCount: number;
+}
+
+export function getCalendarQuarterBounds(now: Date = new Date()): {
+  startMs: number;
+  endMs: number;
+} {
+  const year = now.getUTCFullYear();
+  const quarterStartMonth = Math.floor(now.getUTCMonth() / 3) * 3;
+  const startMs = Date.UTC(year, quarterStartMonth, 1, 0, 0, 0, 0);
+  const endMs = Date.UTC(year, quarterStartMonth + 3, 1, 0, 0, 0, 0) - 1;
+  return { startMs, endMs };
 }
 
 export function dashboardAttestationMetrics(
@@ -822,23 +834,30 @@ export function dashboardAttestationMetrics(
   let confirmedCount = 0;
   let changedCount = 0;
   let retireRequestCount = 0;
+  let reassignCount = 0;
   let pendingCount = 0;
   let overdueCount = 0;
 
-  const confirmedCiIdsThisQuarter = new Set<string>();
-  const quarterStartMs = now.getTime() - 90 * 24 * 60 * 60 * 1000;
+  const inScopeCampaigns: AttestationCampaign[] = [];
 
+  // Aggregate strictly over Active and Closing campaigns (Closed, Cancelled, Draft excluded)
   for (const camp of tenantCampaigns) {
     const effStatus = computeEffectiveCampaignStatus(camp, now);
-    if (effStatus === "Active") activeCampaignsCount++;
-    else if (effStatus === "Closing") {
+    if (effStatus === "Active") {
+      activeCampaignsCount++;
+      inScopeCampaigns.push(camp);
+    } else if (effStatus === "Closing") {
       activeCampaignsCount++;
       closingCampaignsCount++;
-    } else if (effStatus === "Draft") draftCampaignsCount++;
-    else if (effStatus === "Closed") closedCampaignsCount++;
+      inScopeCampaigns.push(camp);
+    } else if (effStatus === "Draft") {
+      draftCampaignsCount++;
+    } else if (effStatus === "Closed") {
+      closedCampaignsCount++;
+    }
+  }
 
-    if (effStatus === "Cancelled" || effStatus === "Draft") continue;
-
+  for (const camp of inScopeCampaigns) {
     const stats = campaignStats(camp, now);
     totalReviewItems += stats.total;
     completedReviewItems += stats.completedCount;
@@ -846,30 +865,70 @@ export function dashboardAttestationMetrics(
     confirmedCount += stats.confirmedCount;
     changedCount += stats.changedCount;
     retireRequestCount += stats.retireCount;
+    reassignCount += stats.notMineCount;
     pendingCount += stats.pendingCount;
     overdueCount += stats.overdueCount;
+  }
 
-    for (const item of camp.items || []) {
-      if (item.status === "Approved" && item.outcome === "Confirmed") {
-        const ts = item.decidedAt || item.submittedAt;
-        if (!ts || new Date(ts).getTime() >= quarterStartMs) {
-          confirmedCiIdsThisQuarter.add(item.ciId);
+  // Quarterly coverage: distinct Approved+Confirmed CIs decided in current calendar quarter
+  // divided by distinct CIs in Active/Closing campaign scope (or all active tenant CIs if none active)
+  const { startMs, endMs } = getCalendarQuarterBounds(now);
+  const inScopeCiIds = new Set<string>();
+
+  if (inScopeCampaigns.length > 0) {
+    for (const camp of inScopeCampaigns) {
+      if (tenantCIs.length > 0) {
+        const matched = matchScopeCIs(camp.scope, tenantCIs);
+        for (const ci of matched) {
+          inScopeCiIds.add(ci.id);
+        }
+      } else {
+        for (const item of camp.items || []) {
+          inScopeCiIds.add(item.ciId);
+        }
+      }
+    }
+  } else {
+    const activeTenantCIs = tenantCIs.filter(
+      (c) =>
+        c.lifecycleStatus !== "Retired" &&
+        c.lifecycleStatus !== "Disposed" &&
+        c.lifecycleStatus !== "Decommissioning"
+    );
+    for (const ci of activeTenantCIs) {
+      inScopeCiIds.add(ci.id);
+    }
+  }
+
+  const confirmedCiIdsThisQuarter = new Set<string>();
+  if (inScopeCampaigns.length > 0) {
+    for (const camp of inScopeCampaigns) {
+      for (const item of camp.items || []) {
+        if (!inScopeCiIds.has(item.ciId)) continue;
+        if (item.status === "Approved" && item.outcome === "Confirmed") {
+          const ts = item.decidedAt || item.submittedAt;
+          if (!ts) continue;
+          const ms = new Date(ts).getTime();
+          if (!isNaN(ms) && ms >= startMs && ms <= endMs) {
+            confirmedCiIdsThisQuarter.add(item.ciId);
+          }
+        }
+      }
+    }
+  } else {
+    for (const ci of tenantCIs) {
+      if (!inScopeCiIds.has(ci.id)) continue;
+      if (ci.attestationStatus === "Confirmed" && ci.lastVerified) {
+        const ms = new Date(ci.lastVerified).getTime();
+        if (!isNaN(ms) && ms >= startMs && ms <= endMs) {
+          confirmedCiIdsThisQuarter.add(ci.id);
         }
       }
     }
   }
 
-  const inScopeCIs = tenantCIs.filter(
-    (c) => c.lifecycleStatus !== "Retired" && c.lifecycleStatus !== "Disposed" && c.lifecycleStatus !== "Decommissioning"
-  );
-  for (const ci of inScopeCIs) {
-    if (ci.attestationStatus === "Confirmed" && isAttestationValid(ci.lastVerified, now)) {
-      confirmedCiIdsThisQuarter.add(ci.id);
-    }
-  }
-
-  const inScopeCIsCount = inScopeCIs.length;
-  const confirmedThisQuarterCount = Math.min(inScopeCIsCount, confirmedCiIdsThisQuarter.size);
+  const inScopeCIsCount = inScopeCiIds.size;
+  const confirmedThisQuarterCount = confirmedCiIdsThisQuarter.size;
   const quarterlyCoveragePct =
     inScopeCIsCount > 0
       ? Math.round((confirmedThisQuarterCount / inScopeCIsCount) * 100)
@@ -887,6 +946,7 @@ export function dashboardAttestationMetrics(
     confirmedCount,
     changedCount,
     retireRequestCount,
+    reassignCount,
     pendingCount,
     overdueCount,
     quarterlyCoveragePct,

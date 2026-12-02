@@ -479,10 +479,10 @@ export function getDashboardMetrics(
     }));
   }
 
-  // 9. Attestation metrics derived from real per-CI items
+  // 9. Attestation metrics derived from real per-CI items (tenant-wide Active/Closing scope)
   const attestationMetrics = dashboardAttestationMetrics(
     attestationCampaigns,
-    filteredCIs,
+    cis,
     tenantName || undefined
   );
   const attestationCompletionPct = attestationMetrics.completionPct;

@@ -8,6 +8,10 @@ import {
   ReconciliationRule,
   DataQualityTask,
   AttestationCampaign,
+  AttestationItem,
+  CampaignScope,
+  Outcome,
+  OwnerDelegation,
   CIAuditHistory,
   DashboardMetrics,
 } from "@/types/cmdb";
@@ -26,6 +30,22 @@ import {
   logAuditEvent,
   evaluateBulkApply,
 } from "@/lib/governance/dataQuality";
+import {
+  campaignStats,
+  canUserAttestItem,
+  dashboardAttestationMetrics,
+  detectDiscoveredMismatches,
+  formatScopeSummary,
+  generateCampaignItems,
+  isReminderRateLimited,
+  matchScopeCIs,
+  normalizePersonName,
+  personNamesEqual,
+  resolveTenantId,
+  validateChangedSubmission,
+  validateRetireSubmission,
+} from "@/lib/attestation/selectors";
+import { recalculateCITrustScore } from "@/lib/cmdb-metrics/trust-score";
 
 export interface ToastMessage {
   id: string;
@@ -70,6 +90,7 @@ interface CMDBContextType {
   reconciliationRules: ReconciliationRule[];
   dataQualityTasks: DataQualityTask[];
   attestationCampaigns: AttestationCampaign[];
+  attestationDelegations: OwnerDelegation[];
   auditHistory: CIAuditHistory[];
   metrics: DashboardMetrics;
   toasts: ToastMessage[];
@@ -121,14 +142,93 @@ interface CMDBContextType {
   ) => { success: boolean; error?: string };
 
   // Attestations
-  certifyCampaignCI: (campaignId: string, ciId: string, status: "Certified" | "Rejected") => void;
-  addAttestationCampaign: (campaign: AttestationCampaign) => void;
+  createAttestationCampaign: (input: {
+    name: string;
+    scope: CampaignScope;
+    dueDate: string;
+    graceDays?: number;
+    recurrence?: "None" | "Quarterly";
+    mode: "Draft" | "Launch";
+    actor?: string;
+  }) => { success: boolean; campaign?: AttestationCampaign; error?: string };
+  updateDraftCampaign: (
+    campaignId: string,
+    updates: {
+      name: string;
+      scope: CampaignScope;
+      dueDate: string;
+      graceDays?: number;
+      recurrence?: "None" | "Quarterly";
+    },
+    mode: "Draft" | "Launch",
+    actor?: string
+  ) => { success: boolean; campaign?: AttestationCampaign; error?: string };
+  closeAttestationCampaign: (
+    campaignId: string,
+    options?: { forceCloseWithSubmitted?: boolean; actor?: string }
+  ) => { success: boolean; error?: string };
+  cancelAttestationCampaign: (
+    campaignId: string,
+    reason: string,
+    actor?: string
+  ) => { success: boolean; error?: string };
   sendAttestationReminder: (
     campaignId: string,
     ownerName: string,
     pendingCount: number,
     actor?: string
-  ) => void;
+  ) => { success: boolean; rateLimited?: boolean; error?: string };
+  submitAttestationItem: (params: {
+    campaignId: string;
+    itemId: string;
+    outcome: Outcome;
+    comments?: string;
+    proposedChanges?: Record<string, { oldValue: string; newValue: string }>;
+    reassignTo?: string;
+    retireChangeRecordId?: string;
+    dependents?: string[];
+    actor: string;
+    isOverride?: boolean;
+    overrideReason?: string;
+  }) => { success: boolean; error?: string };
+  bulkConfirmAttestationItems: (
+    campaignId: string,
+    itemIds: string[],
+    comment: string,
+    actor: string
+  ) => { success: boolean; count: number; error?: string };
+  amendAttestationItem: (params: {
+    campaignId: string;
+    itemId: string;
+    outcome: Outcome;
+    comments: string;
+    proposedChanges?: Record<string, { oldValue: string; newValue: string }>;
+    reassignTo?: string;
+    retireChangeRecordId?: string;
+    dependents?: string[];
+    actor: string;
+  }) => { success: boolean; error?: string };
+  decideAttestationItem: (
+    campaignId: string,
+    itemId: string,
+    decision: "Approved" | "Rejected",
+    approver: string,
+    reason?: string
+  ) => { success: boolean; error?: string };
+  reassignAttestationItem: (
+    campaignId: string,
+    itemId: string,
+    newOwner: string,
+    actor: string,
+    note?: string
+  ) => { success: boolean; error?: string };
+  delegateAttestationItems: (
+    fromOwner: string,
+    toOwner: string,
+    expiresAt: string,
+    reason: string,
+    actor?: string
+  ) => { success: boolean; error?: string };
 
   // Toasts
   showToast: (type: ToastMessage["type"], title: string, message?: string) => void;
@@ -166,6 +266,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     enrichAndReconcileTasks(INITIAL_DATA_QUALITY_TASKS, INITIAL_CIS)
   );
   const [attestationCampaigns, setAttestationCampaigns] = useState<AttestationCampaign[]>(INITIAL_ATTESTATION_CAMPAIGNS);
+  const [attestationDelegations, setAttestationDelegations] = useState<OwnerDelegation[]>([]);
+  const [loadedAttTenant, setLoadedAttTenant] = useState<string | null>(null);
   const [auditHistory, setAuditHistory] = useState<CIAuditHistory[]>(INITIAL_AUDIT_HISTORY);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -300,12 +402,52 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       const storedAud = localStorage.getItem(`${STORAGE_KEY_PREFIX}aud`);
       if (storedAud) setAuditHistory(JSON.parse(storedAud));
 
-      const storedAtt = localStorage.getItem(`${STORAGE_KEY_PREFIX}att`);
-      if (storedAtt) setAttestationCampaigns(JSON.parse(storedAtt));
+      // Discard legacy counter-only attestation storage (v1 -> v2 migration)
+      localStorage.removeItem(`${STORAGE_KEY_PREFIX}att`);
     } catch {
       // Fallback to initial
     }
   }, []);
+
+  // Load attestation campaigns & delegations strictly per activeTenant (v2)
+  useEffect(() => {
+    let isCurrent = true;
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    const attKey = `${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`;
+    const delKey = `${STORAGE_KEY_PREFIX}att_delegations_v2_${tenantSlug}`;
+
+    try {
+      const storedDel = localStorage.getItem(delKey);
+      if (storedDel) {
+        setAttestationDelegations(JSON.parse(storedDel));
+      } else {
+        setAttestationDelegations([]);
+      }
+
+      const storedAtt = localStorage.getItem(attKey);
+      if (storedAtt) {
+        const parsed = JSON.parse(storedAtt) as AttestationCampaign[];
+        if (Array.isArray(parsed) && parsed.every((c) => Array.isArray(c.items))) {
+          setAttestationCampaigns(parsed);
+          setLoadedAttTenant(activeTenant);
+          return;
+        }
+      }
+    } catch {
+      // Fallback to seeded tenant campaigns
+    }
+
+    CMDBService.fetchAttestationCampaigns(activeTenant).then((tenantCampaigns) => {
+      if (isCurrent) {
+        setAttestationCampaigns(tenantCampaigns);
+        setLoadedAttTenant(activeTenant);
+      }
+    });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [activeTenant]);
 
   // Load reconciliation rules per tenant
   useEffect(() => {
@@ -333,11 +475,31 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       localStorage.setItem(`${STORAGE_KEY_PREFIX}rels`, JSON.stringify(relationships));
       localStorage.setItem(`${STORAGE_KEY_PREFIX}dq`, JSON.stringify(dataQualityTasks));
       localStorage.setItem(`${STORAGE_KEY_PREFIX}aud`, JSON.stringify(auditHistory));
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}att`, JSON.stringify(attestationCampaigns));
+      if (loadedAttTenant === activeTenant) {
+        localStorage.setItem(
+          `${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`,
+          JSON.stringify(attestationCampaigns)
+        );
+        localStorage.setItem(
+          `${STORAGE_KEY_PREFIX}att_delegations_v2_${tenantSlug}`,
+          JSON.stringify(attestationDelegations)
+        );
+      }
     } catch {
       // Handle storage quota or private mode
     }
-  }, [cis, activeTenant, reconciliationRules, relationships, dataQualityTasks, auditHistory, attestationCampaigns, isLoaded]);
+  }, [
+    cis,
+    activeTenant,
+    reconciliationRules,
+    relationships,
+    dataQualityTasks,
+    auditHistory,
+    attestationCampaigns,
+    attestationDelegations,
+    loadedAttTenant,
+    isLoaded,
+  ]);
 
   // Reconcile Data Quality tasks whenever CIs change
   useEffect(() => {
@@ -418,13 +580,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     ).length;
     const completenessScore = Math.round((completeCount / total) * 100);
 
-    const totalCampaigns = attestationCampaigns.length;
-    const avgAttestation = totalCampaigns
-      ? Math.round(
-          attestationCampaigns.reduce((acc, c) => acc + c.completionPercentage, 0) /
-            totalCampaigns
-        )
-      : 80;
+    const attStats = dashboardAttestationMetrics(attestationCampaigns, cis, activeTenant);
 
     return {
       totalCIs: total,
@@ -437,12 +593,12 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       duplicateSuspects: duplicateTasks,
       missingOwnerCount,
       missingOwnerPercent,
-      attestationCompletion: avgAttestation,
+      attestationCompletion: attStats.completionPct,
       completenessScore,
       discoveryCoverage: 92,
       impactAccuracy: 9,
     };
-  }, [cis, dataQualityTasks, attestationCampaigns]);
+  }, [cis, dataQualityTasks, attestationCampaigns, activeTenant]);
 
   const getCIById = (id: string) => cis.find((c) => c.id === id);
 
@@ -1309,54 +1465,295 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     }, 1800);
   };
 
-  // Attestations
-  const certifyCampaignCI = (
-    campaignId: string,
+  // Attestations (per-CI item model, lifecycle, owner review, approvals, delegation)
+  const applyConfirmedToCI = (
     ciId: string,
-    status: "Certified" | "Rejected"
+    campaignId: string,
+    actor: string,
+    attestStatus: "Confirmed" | "Changed"
   ) => {
-    setAttestationCampaigns((prev) =>
+    const nowIso = new Date().toISOString();
+    setCis((prev) =>
       prev.map((c) => {
-        if (c.id === campaignId) {
-          const newCertified = status === "Certified" ? c.certifiedCIs + 1 : c.certifiedCIs;
-          const newRejected = status === "Rejected" ? c.rejectedCIs + 1 : c.rejectedCIs;
-          const completed = newCertified + newRejected;
-          const completionPercentage = Math.min(
-            100,
-            Math.round((completed / Math.max(1, c.totalCIs)) * 100)
-          );
-          return {
-            ...c,
-            certifiedCIs: newCertified,
-            rejectedCIs: newRejected,
-            completionPercentage,
-            outcome: completionPercentage === 100 ? "Completed" : "In Progress",
-          };
-        }
-        return c;
+        if (c.id !== ciId) return c;
+        const nextCi: CIItem = {
+          ...c,
+          lastVerified: nowIso,
+          attestationStatus: attestStatus,
+          attestedBy: actor,
+          attestationCampaignId: campaignId,
+          updatedAt: nowIso,
+        };
+        const recalc = recalculateCITrustScore(nextCi);
+        return {
+          ...nextCi,
+          trustScore: recalc.trustScore,
+          scoreComponents: recalc.scoreComponents,
+        };
       })
     );
-    logAudit(ciId, ciId, "attestationStatus", "Pending", status, "Campaign Auditor", "Attestation");
-    showToast("success", "Attestation Recorded", `CI ${ciId} marked as ${status}.`);
   };
 
-  const addAttestationCampaign = (campaign: AttestationCampaign) => {
+  const createAttestationCampaign: CMDBContextType["createAttestationCampaign"] = (input) => {
+    const matched = matchScopeCIs(input.scope, cis);
+    if (matched.length === 0) {
+      showToast("error", "Cannot Create Campaign", "0 CIs matched the selected scope filters.");
+      return { success: false, error: "0 CIs matched the selected scope." };
+    }
+
+    const nowIso = new Date().toISOString();
+    const year = new Date().getFullYear();
+    const nextNum = attestationCampaigns.length + 1;
+    const id = `ATC-${year}-${String(nextNum).padStart(3, "0")}`;
+    const actor = input.actor || session?.name || "CMDB Administrator";
+    const scopeSummary = formatScopeSummary(input.scope);
+
+    const items =
+      input.mode === "Launch"
+        ? generateCampaignItems(id, matched, attestationCampaigns, actor, nowIso)
+        : [];
+
+    const campaign: AttestationCampaign = {
+      id,
+      name: input.name.trim(),
+      scope: input.scope,
+      scopeSummary,
+      status: input.mode === "Launch" ? "Active" : "Draft",
+      dueDate: input.dueDate,
+      graceDays: input.graceDays ?? 7,
+      createdBy: actor,
+      createdAt: nowIso,
+      launchedAt: input.mode === "Launch" ? nowIso : undefined,
+      recurrence: input.recurrence || "None",
+      lastRemindedAt: {},
+      items,
+    };
+
     setAttestationCampaigns((prev) => [campaign, ...prev]);
+
+    if (input.mode === "Launch") {
+      logAudit(
+        id,
+        campaign.name,
+        "attestationLaunched",
+        "Draft",
+        `Active (${items.length} CIs)`,
+        actor,
+        "Attestation",
+        id
+      );
+      showToast(
+        "success",
+        "Campaign Launched",
+        `${campaign.name} (${id}) launched with ${items.length} CI items.`
+      );
+    } else {
+      logAudit(id, campaign.name, "campaignCreated", "None", "Draft", actor, "Attestation", id);
+      showToast("success", "Draft Saved", `${campaign.name} saved as Draft.`);
+    }
+
+    return { success: true, campaign };
   };
 
-  const sendAttestationReminder = (
-    campaignId: string,
-    ownerName: string,
-    pendingCount: number,
-    actor?: string
+  const updateDraftCampaign: CMDBContextType["updateDraftCampaign"] = (
+    campaignId,
+    updates,
+    mode,
+    actorInput
   ) => {
-    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
-    const campaignName = campaign?.name || campaignId;
-    const sender = actor || session?.name || "CMDB Administrator";
+    const existing = attestationCampaigns.find((c) => c.id === campaignId);
+    if (!existing || existing.status !== "Draft") {
+      return { success: false, error: "Only Draft campaigns can be edited." };
+    }
+
+    const matched = matchScopeCIs(updates.scope, cis);
+    if (matched.length === 0) {
+      showToast("error", "Scope Empty", "0 CIs matched the selected scope filters.");
+      return { success: false, error: "0 CIs matched the selected scope." };
+    }
+
+    const nowIso = new Date().toISOString();
+    const actor = actorInput || session?.name || "CMDB Administrator";
+    const items =
+      mode === "Launch"
+        ? generateCampaignItems(campaignId, matched, attestationCampaigns, actor, nowIso)
+        : [];
+
+    const updated: AttestationCampaign = {
+      ...existing,
+      name: updates.name.trim(),
+      scope: updates.scope,
+      scopeSummary: formatScopeSummary(updates.scope),
+      dueDate: updates.dueDate,
+      graceDays: updates.graceDays ?? existing.graceDays,
+      recurrence: updates.recurrence || existing.recurrence,
+      status: mode === "Launch" ? "Active" : "Draft",
+      launchedAt: mode === "Launch" ? nowIso : undefined,
+      items,
+    };
+
+    setAttestationCampaigns((prev) => prev.map((c) => (c.id === campaignId ? updated : c)));
+
+    if (mode === "Launch") {
+      logAudit(
+        campaignId,
+        updated.name,
+        "attestationLaunched",
+        "Draft",
+        `Active (${items.length} CIs)`,
+        actor,
+        "Attestation",
+        campaignId
+      );
+      showToast("success", "Campaign Launched", `${updated.name} is now Active (${items.length} CIs).`);
+    } else {
+      showToast("success", "Draft Updated", `${updated.name} changes saved.`);
+    }
+
+    return { success: true, campaign: updated };
+  };
+
+  const closeAttestationCampaign: CMDBContextType["closeAttestationCampaign"] = (
+    campaignId,
+    options
+  ) => {
+    const existing = attestationCampaigns.find((c) => c.id === campaignId);
+    if (!existing) return { success: false, error: "Campaign not found." };
+    if (existing.status !== "Active" && existing.status !== "Closing") {
+      return { success: false, error: "Only Active or Closing campaigns can be closed." };
+    }
+
+    const stats = campaignStats(existing);
+    if (stats.submittedCount > 0 && !options?.forceCloseWithSubmitted) {
+      const msg = `${stats.submittedCount} submitted item(s) still await steward approval.`;
+      showToast("warning", "Approvals Pending", msg);
+      return { success: false, error: msg };
+    }
+
+    const nowIso = new Date().toISOString();
+    const actor = options?.actor || session?.name || "CMDB Administrator";
+
+    const closedItems: AttestationItem[] = existing.items.map((item) => {
+      if (item.status !== "Pending") return item;
+      return {
+        ...item,
+        status: "Unattested",
+        history: [
+          ...item.history,
+          {
+            at: nowIso,
+            actor,
+            action: "closed_as_unattested",
+            note: "Marked Unattested at campaign close",
+          },
+        ],
+      };
+    });
+
+    setAttestationCampaigns((prev) =>
+      prev.map((c) =>
+        c.id === campaignId
+          ? { ...c, status: "Closed", closedAt: nowIso, items: closedItems }
+          : c
+      )
+    );
 
     logAudit(
       campaignId,
-      campaignName,
+      existing.name,
+      "attestationClosed",
+      existing.status,
+      `Closed (${stats.pendingCount} marked Unattested)`,
+      actor,
+      "Attestation",
+      campaignId
+    );
+    showToast(
+      "success",
+      "Campaign Closed",
+      `${existing.name} closed; ${stats.pendingCount} pending item(s) marked Unattested.`
+    );
+    return { success: true };
+  };
+
+  const cancelAttestationCampaign: CMDBContextType["cancelAttestationCampaign"] = (
+    campaignId,
+    reason,
+    actorInput
+  ) => {
+    if (!reason || !reason.trim()) {
+      return { success: false, error: "Cancellation reason is required." };
+    }
+    const existing = attestationCampaigns.find((c) => c.id === campaignId);
+    if (!existing) return { success: false, error: "Campaign not found." };
+    if (existing.status !== "Draft" && existing.status !== "Active") {
+      return { success: false, error: "Only Draft or Active campaigns can be cancelled." };
+    }
+
+    const nowIso = new Date().toISOString();
+    const actor = actorInput || session?.name || "CMDB Administrator";
+
+    setAttestationCampaigns((prev) =>
+      prev.map((c) =>
+        c.id === campaignId
+          ? { ...c, status: "Cancelled", cancelledAt: nowIso, cancelReason: reason.trim() }
+          : c
+      )
+    );
+
+    logAudit(
+      campaignId,
+      existing.name,
+      "attestationCancelled",
+      existing.status,
+      `Cancelled (${reason.trim()})`,
+      actor,
+      "Attestation",
+      campaignId
+    );
+    showToast("neutral", "Campaign Cancelled", `${existing.name} cancelled.`);
+    return { success: true };
+  };
+
+  const sendAttestationReminder: CMDBContextType["sendAttestationReminder"] = (
+    campaignId,
+    ownerName,
+    pendingCount,
+    actorInput
+  ) => {
+    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    if (!campaign) return { success: false, error: "Campaign not found." };
+    if (campaign.status !== "Active" && campaign.status !== "Closing") {
+      return { success: false, error: "Reminders only apply to Active or Closing campaigns." };
+    }
+    if (pendingCount <= 0) {
+      return { success: false, error: "Owner has no pending items." };
+    }
+    if (isReminderRateLimited(campaign, ownerName)) {
+      showToast("warning", "Reminder already sent today", `${ownerName} was already reminded within the last 24 hours.`);
+      return { success: false, rateLimited: true };
+    }
+
+    const nowIso = new Date().toISOString();
+    const sender = actorInput || session?.name || "CMDB Administrator";
+
+    setAttestationCampaigns((prev) =>
+      prev.map((c) =>
+        c.id === campaignId
+          ? {
+              ...c,
+              lastRemindedAt: {
+                ...(c.lastRemindedAt || {}),
+                [ownerName]: nowIso,
+              },
+            }
+          : c
+      )
+    );
+
+    logAudit(
+      campaignId,
+      campaign.name,
       "attestationReminder",
       `${pendingCount} pending CI(s)`,
       `Reminder sent to ${ownerName}`,
@@ -1368,8 +1765,625 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     showToast(
       "success",
       `Reminder sent to ${ownerName}`,
-      `Notified ${ownerName} regarding ${pendingCount} pending CI(s) in ${campaignId} and logged audit entry.`
+      `Notified ${ownerName} regarding ${pendingCount} pending CI(s) in ${campaignId}.`
     );
+    return { success: true };
+  };
+
+  const submitAttestationItem: CMDBContextType["submitAttestationItem"] = (params) => {
+    const {
+      campaignId,
+      itemId,
+      outcome,
+      comments,
+      proposedChanges,
+      reassignTo,
+      retireChangeRecordId,
+      dependents,
+      actor,
+      isOverride,
+      overrideReason,
+    } = params;
+
+    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    if (!campaign) return { success: false, error: "Campaign not found." };
+    if (campaign.status !== "Active" && campaign.status !== "Closing") {
+      return { success: false, error: "Campaign is not open for attestation submissions." };
+    }
+
+    const item = campaign.items.find((i) => i.id === itemId);
+    if (!item) return { success: false, error: "Attestation item not found." };
+    if (item.status !== "Pending") {
+      return {
+        success: false,
+        error: "Submitted responses are immutable. Use Amend to log a correction.",
+      };
+    }
+
+    if (isOverride) {
+      if (!overrideReason || !overrideReason.trim()) {
+        return { success: false, error: "Override reason is mandatory." };
+      }
+    } else {
+      const access = canUserAttestItem(item, actor, attestationDelegations);
+      if (!access.isOwner && !access.isDelegate) {
+        return {
+          success: false,
+          error: `Permission denied: ${actor} is not the assigned owner (${item.assignedOwner}) or an active delegate.`,
+        };
+      }
+    }
+
+    const ci = cis.find((c) => c.id === item.ciId);
+
+    if (outcome === "Changed") {
+      const check = validateChangedSubmission(proposedChanges, comments);
+      if (!check.valid) return { success: false, error: check.error };
+    } else if (outcome === "Retire") {
+      const check = validateRetireSubmission(ci, retireChangeRecordId);
+      if (!check.valid) return { success: false, error: check.error };
+    } else if (outcome === "NotMine") {
+      if (!reassignTo || !reassignTo.trim()) {
+        return { success: false, error: "Please select a suggested owner or 'Unknown'." };
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const isConfirmed = outcome === "Confirmed";
+
+    const updatedItem: AttestationItem = {
+      ...item,
+      status: isConfirmed ? "Approved" : "Submitted",
+      outcome,
+      comments: comments?.trim() || undefined,
+      proposedChanges: outcome === "Changed" ? proposedChanges : undefined,
+      reassignTo: outcome === "NotMine" ? reassignTo?.trim() : undefined,
+      retireRequest:
+        outcome === "Retire"
+          ? {
+              dependents: dependents || [],
+              changeRecordId: retireChangeRecordId?.trim() || undefined,
+            }
+          : undefined,
+      submittedBy: actor,
+      submittedAt: nowIso,
+      decidedBy: isConfirmed ? "Auto-Approved (Confirmed)" : undefined,
+      decidedAt: isConfirmed ? nowIso : undefined,
+      onBehalfOf: isOverride ? item.assignedOwner : undefined,
+      overrideReason: isOverride ? overrideReason?.trim() : undefined,
+      history: [
+        ...item.history,
+        {
+          at: nowIso,
+          actor,
+          action: isOverride ? `override_${outcome}` : `submitted_${outcome}`,
+          note: isOverride
+            ? `On behalf of ${item.assignedOwner}: ${overrideReason?.trim()}`
+            : comments?.trim(),
+        },
+      ],
+    };
+
+    setAttestationCampaigns((prev) =>
+      prev.map((c) =>
+        c.id === campaignId
+          ? { ...c, items: c.items.map((i) => (i.id === itemId ? updatedItem : i)) }
+          : c
+      )
+    );
+
+    if (isConfirmed) {
+      applyConfirmedToCI(item.ciId, campaignId, actor, "Confirmed");
+    }
+
+    logAudit(
+      campaignId,
+      `${item.ciName} (${item.ciId})`,
+      isOverride ? "attestationOverride" : `attestationSubmitted(${outcome})`,
+      "Pending",
+      isOverride
+        ? `${outcome} by ${actor} on behalf of ${item.assignedOwner}`
+        : `${outcome} (${updatedItem.status})`,
+      actor,
+      "Attestation",
+      retireChangeRecordId?.trim() || campaignId
+    );
+
+    showToast(
+      "success",
+      isOverride ? "Admin Override Recorded" : `Response Submitted (${outcome})`,
+      isConfirmed
+        ? `${item.ciName} confirmed live and CI verification date updated.`
+        : `${item.ciName} submitted for Data Steward review.`
+    );
+    return { success: true };
+  };
+
+  const bulkConfirmAttestationItems: CMDBContextType["bulkConfirmAttestationItems"] = (
+    campaignId,
+    itemIds,
+    comment,
+    actor
+  ) => {
+    if (itemIds.length === 0) return { success: false, count: 0, error: "No items selected." };
+    if (itemIds.length > 25) {
+      return { success: false, count: 0, error: "Bulk confirmation is capped at 25 items per action." };
+    }
+    if (!comment || !comment.trim()) {
+      return { success: false, count: 0, error: "A comment is required for bulk confirmation." };
+    }
+
+    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    if (!campaign) return { success: false, count: 0, error: "Campaign not found." };
+
+    const targetItems = campaign.items.filter((i) => itemIds.includes(i.id));
+    for (const item of targetItems) {
+      if (item.status !== "Pending") {
+        return { success: false, count: 0, error: `Item ${item.ciId} is not Pending.` };
+      }
+      const access = canUserAttestItem(item, actor, attestationDelegations);
+      if (!access.isOwner && !access.isDelegate) {
+        return { success: false, count: 0, error: `You do not own ${item.ciId}.` };
+      }
+      const ci = cis.find((c) => c.id === item.ciId);
+      if (detectDiscoveredMismatches(ci).length > 0) {
+        return {
+          success: false,
+          count: 0,
+          error: `${item.ciName} has discovered-value mismatches and cannot be bulk confirmed.`,
+        };
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const idSet = new Set(itemIds);
+
+    setAttestationCampaigns((prev) =>
+      prev.map((c) => {
+        if (c.id !== campaignId) return c;
+        return {
+          ...c,
+          items: c.items.map((item) => {
+            if (!idSet.has(item.id)) return item;
+            return {
+              ...item,
+              status: "Approved",
+              outcome: "Confirmed",
+              comments: comment.trim(),
+              submittedBy: actor,
+              submittedAt: nowIso,
+              decidedBy: "Auto-Approved (Bulk Confirmed)",
+              decidedAt: nowIso,
+              history: [
+                ...item.history,
+                {
+                  at: nowIso,
+                  actor,
+                  action: "bulk_confirmed",
+                  note: comment.trim(),
+                },
+              ],
+            };
+          }),
+        };
+      })
+    );
+
+    const confirmedCiIds = new Set(targetItems.map((t) => t.ciId));
+    setCis((prev) =>
+      prev.map((c) => {
+        if (!confirmedCiIds.has(c.id)) return c;
+        const nextCi: CIItem = {
+          ...c,
+          lastVerified: nowIso,
+          attestationStatus: "Confirmed",
+          attestedBy: actor,
+          attestationCampaignId: campaignId,
+          updatedAt: nowIso,
+        };
+        const recalc = recalculateCITrustScore(nextCi);
+        return { ...nextCi, trustScore: recalc.trustScore, scoreComponents: recalc.scoreComponents };
+      })
+    );
+
+    targetItems.forEach((item) => {
+      logAudit(
+        campaignId,
+        `${item.ciName} (${item.ciId})`,
+        "attestationSubmitted(Confirmed)",
+        "Pending",
+        `Confirmed via bulk action (${comment.trim()})`,
+        actor,
+        "Attestation",
+        campaignId
+      );
+    });
+
+    showToast(
+      "success",
+      `Confirmed ${targetItems.length} CI(s)`,
+      `Individually audited ${targetItems.length} confirmed CIs in ${campaignId}.`
+    );
+    return { success: true, count: targetItems.length };
+  };
+
+  const amendAttestationItem: CMDBContextType["amendAttestationItem"] = (params) => {
+    const {
+      campaignId,
+      itemId,
+      outcome,
+      comments,
+      proposedChanges,
+      reassignTo,
+      retireChangeRecordId,
+      dependents,
+      actor,
+    } = params;
+
+    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    const item = campaign?.items.find((i) => i.id === itemId);
+    if (!campaign || !item) return { success: false, error: "Attestation item not found." };
+    if (!comments.trim()) return { success: false, error: "Amendment note is required." };
+
+    const access = canUserAttestItem(item, actor, attestationDelegations);
+    if (!access.isOwner && !access.isDelegate) {
+      return { success: false, error: "Only the assigned owner or delegate can amend this response." };
+    }
+
+    const ci = cis.find((c) => c.id === item.ciId);
+    if (outcome === "Changed") {
+      const check = validateChangedSubmission(proposedChanges, comments);
+      if (!check.valid) return { success: false, error: check.error };
+    } else if (outcome === "Retire") {
+      const check = validateRetireSubmission(ci, retireChangeRecordId);
+      if (!check.valid) return { success: false, error: check.error };
+    }
+
+    const nowIso = new Date().toISOString();
+    const prevSummary = `${item.outcome || "None"} (${item.status})`;
+    const isConfirmed = outcome === "Confirmed";
+
+    const updatedItem: AttestationItem = {
+      ...item,
+      status: isConfirmed ? "Approved" : "Submitted",
+      outcome,
+      comments: comments.trim(),
+      proposedChanges: outcome === "Changed" ? proposedChanges : item.proposedChanges,
+      reassignTo: outcome === "NotMine" ? reassignTo : item.reassignTo,
+      retireRequest:
+        outcome === "Retire"
+          ? { dependents: dependents || [], changeRecordId: retireChangeRecordId?.trim() }
+          : item.retireRequest,
+      decidedBy: isConfirmed ? "Auto-Approved (Amended)" : undefined,
+      decidedAt: isConfirmed ? nowIso : undefined,
+      history: [
+        ...item.history,
+        {
+          at: nowIso,
+          actor,
+          action: "Amendment",
+          note: `Amended from ${prevSummary} to ${outcome}: ${comments.trim()}`,
+        },
+      ],
+    };
+
+    setAttestationCampaigns((prev) =>
+      prev.map((c) =>
+        c.id === campaignId
+          ? { ...c, items: c.items.map((i) => (i.id === itemId ? updatedItem : i)) }
+          : c
+      )
+    );
+
+    if (isConfirmed) {
+      applyConfirmedToCI(item.ciId, campaignId, actor, "Confirmed");
+    }
+
+    logAudit(
+      campaignId,
+      `${item.ciName} (${item.ciId})`,
+      "attestationAmended",
+      prevSummary,
+      `${outcome}: ${comments.trim()}`,
+      actor,
+      "Attestation",
+      campaignId
+    );
+    showToast("info", "Amendment Logged", `Added amendment entry for ${item.ciName} without overwriting history.`);
+    return { success: true };
+  };
+
+  const decideAttestationItem: CMDBContextType["decideAttestationItem"] = (
+    campaignId,
+    itemId,
+    decision,
+    approver,
+    reason
+  ) => {
+    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    const item = campaign?.items.find((i) => i.id === itemId);
+    if (!campaign || !item) return { success: false, error: "Attestation item not found." };
+    if (item.status !== "Submitted") {
+      return { success: false, error: "Only Submitted items can be approved or rejected." };
+    }
+
+    // Segregation of duties: submitter cannot approve/decide their own item
+    if (personNamesEqual(item.submittedBy, approver)) {
+      const err = "Segregation of Duties: Submitter cannot approve their own attestation item.";
+      showToast("error", "SoD Violation Blocked", err);
+      return { success: false, error: err };
+    }
+
+    if (decision === "Rejected" && (!reason || !reason.trim())) {
+      return { success: false, error: "Rejection reason is required." };
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (decision === "Rejected") {
+      setAttestationCampaigns((prev) =>
+        prev.map((c) =>
+          c.id === campaignId
+            ? {
+                ...c,
+                items: c.items.map((i) =>
+                  i.id === itemId
+                    ? {
+                        ...i,
+                        status: "Rejected",
+                        decidedBy: approver,
+                        decidedAt: nowIso,
+                        history: [
+                          ...i.history,
+                          { at: nowIso, actor: approver, action: "rejected", note: reason?.trim() },
+                        ],
+                      }
+                    : i
+                ),
+              }
+            : c
+        )
+      );
+
+      logAudit(
+        campaignId,
+        `${item.ciName} (${item.ciId})`,
+        "attestationRejected",
+        `Submitted (${item.outcome})`,
+        `Rejected: ${reason?.trim()}`,
+        approver,
+        "Attestation",
+        campaignId
+      );
+      showToast("neutral", "Response Rejected", `${item.ciName} ${item.outcome} proposal rejected.`);
+      return { success: true };
+    }
+
+    // Approved flow
+    if (item.outcome === "Changed" && item.proposedChanges) {
+      const targetCi = cis.find((c) => c.id === item.ciId);
+      const patch: Partial<CIItem> = {};
+      Object.entries(item.proposedChanges).forEach(([field, delta]) => {
+        if (delta && delta.newValue !== delta.oldValue) {
+          (patch as Record<string, unknown>)[field] = delta.newValue;
+          if (targetCi) {
+            logAudit(
+              item.ciId,
+              item.ciName,
+              field,
+              delta.oldValue,
+              delta.newValue,
+              approver,
+              "Attestation",
+              campaignId
+            );
+          }
+        }
+      });
+
+      setCis((prev) =>
+        prev.map((c) => {
+          if (c.id !== item.ciId) return c;
+          const nextCi: CIItem = {
+            ...c,
+            ...patch,
+            lastVerified: nowIso,
+            attestationStatus: "Changed",
+            attestedBy: item.submittedBy || approver,
+            attestationCampaignId: campaignId,
+            updatedAt: nowIso,
+          };
+          const recalc = recalculateCITrustScore(nextCi);
+          return {
+            ...nextCi,
+            trustScore: recalc.trustScore,
+            scoreComponents: recalc.scoreComponents,
+          };
+        })
+      );
+    } else if (item.outcome === "Retire") {
+      // Never delete or directly retire the CI; mark lifecycle as Retire Requested
+      const cr = item.retireRequest?.changeRecordId;
+      setCis((prev) =>
+        prev.map((c) =>
+          c.id === item.ciId
+            ? {
+                ...c,
+                lifecycleStatus: "Retire Requested",
+                attestationStatus: "Retire Requested",
+                attestationCampaignId: campaignId,
+                changeRecord: cr || c.changeRecord,
+                updatedAt: nowIso,
+              }
+            : c
+        )
+      );
+      logAudit(
+        item.ciId,
+        item.ciName,
+        "lifecycleStatus",
+        "In Use",
+        "Retire Requested",
+        approver,
+        "Attestation",
+        cr || campaignId
+      );
+    }
+
+    setAttestationCampaigns((prev) =>
+      prev.map((c) =>
+        c.id === campaignId
+          ? {
+              ...c,
+              items: c.items.map((i) =>
+                i.id === itemId
+                  ? {
+                      ...i,
+                      status: "Approved",
+                      decidedBy: approver,
+                      decidedAt: nowIso,
+                      history: [
+                        ...i.history,
+                        {
+                          at: nowIso,
+                          actor: approver,
+                          action: `approved_${i.outcome}`,
+                          note: reason?.trim() || "Approved by Data Steward",
+                        },
+                      ],
+                    }
+                  : i
+              ),
+            }
+          : c
+      )
+    );
+
+    logAudit(
+      campaignId,
+      `${item.ciName} (${item.ciId})`,
+      "attestationApproved",
+      `Submitted (${item.outcome})`,
+      `Approved by ${approver}`,
+      approver,
+      "Attestation",
+      item.retireRequest?.changeRecordId || campaignId
+    );
+    showToast("success", "Attestation Approved", `${item.ciName} (${item.outcome}) approved and applied.`);
+    return { success: true };
+  };
+
+  const reassignAttestationItem: CMDBContextType["reassignAttestationItem"] = (
+    campaignId,
+    itemId,
+    newOwner,
+    actor,
+    note
+  ) => {
+    const cleanNew = normalizePersonName(newOwner) || newOwner.trim();
+    if (!cleanNew) return { success: false, error: "Target owner is required." };
+
+    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    const item = campaign?.items.find((i) => i.id === itemId);
+    if (!campaign || !item) return { success: false, error: "Item not found." };
+
+    const nowIso = new Date().toISOString();
+    const prevOwner = item.assignedOwner;
+
+    setAttestationCampaigns((prev) =>
+      prev.map((c) =>
+        c.id === campaignId
+          ? {
+              ...c,
+              items: c.items.map((i) =>
+                i.id === itemId
+                  ? {
+                      ...i,
+                      assignedOwner: cleanNew,
+                      status: "Pending",
+                      outcome: null,
+                      reassignTo: undefined,
+                      submittedBy: undefined,
+                      submittedAt: undefined,
+                      decidedBy: undefined,
+                      decidedAt: undefined,
+                      history: [
+                        ...i.history,
+                        {
+                          at: nowIso,
+                          actor,
+                          action: "reassigned",
+                          note: `${prevOwner} -> ${cleanNew}${note ? ` (${note})` : ""}`,
+                        },
+                      ],
+                    }
+                  : i
+              ),
+            }
+          : c
+      )
+    );
+
+    logAudit(
+      campaignId,
+      `${item.ciName} (${item.ciId})`,
+      "attestationReassigned",
+      prevOwner,
+      cleanNew,
+      actor,
+      "Attestation",
+      campaignId
+    );
+    showToast("success", "Item Reassigned", `${item.ciName} returned to Pending for ${cleanNew}.`);
+    return { success: true };
+  };
+
+  const delegateAttestationItems: CMDBContextType["delegateAttestationItems"] = (
+    fromOwner,
+    toOwner,
+    expiresAt,
+    reason,
+    actorInput
+  ) => {
+    if (!toOwner.trim()) return { success: false, error: "Select a delegate recipient." };
+    if (personNamesEqual(fromOwner, toOwner)) {
+      return { success: false, error: "Cannot delegate items to yourself." };
+    }
+    const expMs = new Date(`${expiresAt}T23:59:59Z`).getTime();
+    if (!expiresAt || isNaN(expMs) || expMs <= Date.now()) {
+      return { success: false, error: "Delegation expiry date must be in the future." };
+    }
+
+    const nowIso = new Date().toISOString();
+    const delegation: OwnerDelegation = {
+      id: `DEL-${Date.now()}`,
+      fromOwner: normalizePersonName(fromOwner) || fromOwner,
+      toOwner: normalizePersonName(toOwner) || toOwner,
+      tenantId: resolveTenantId(activeTenant),
+      expiresAt,
+      reason: reason?.trim() || "Out of office delegation",
+      createdAt: nowIso,
+    };
+
+    setAttestationDelegations((prev) => [delegation, ...prev]);
+
+    const actor = actorInput || fromOwner;
+    logAudit(
+      "ATC-DELEGATE",
+      `Delegation: ${delegation.fromOwner}`,
+      "attestationDelegated",
+      delegation.fromOwner,
+      `${delegation.toOwner} (until ${expiresAt})`,
+      actor,
+      "Attestation",
+      delegation.id
+    );
+    showToast(
+      "success",
+      "Delegation Active",
+      `Pending tasks delegated from ${delegation.fromOwner} to ${delegation.toOwner} until ${expiresAt}.`
+    );
+    return { success: true };
   };
 
   // Reconciliation Rules mutations
@@ -1427,6 +2441,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         reconciliationRules,
         dataQualityTasks,
         attestationCampaigns,
+        attestationDelegations,
         auditHistory,
         metrics,
         toasts,
@@ -1453,9 +2468,17 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         triggerDiscoveryRun,
         addReconciliationRule,
         updateReconciliationRule,
-        certifyCampaignCI,
-        addAttestationCampaign,
+        createAttestationCampaign,
+        updateDraftCampaign,
+        closeAttestationCampaign,
+        cancelAttestationCampaign,
         sendAttestationReminder,
+        submitAttestationItem,
+        bulkConfirmAttestationItems,
+        amendAttestationItem,
+        decideAttestationItem,
+        reassignAttestationItem,
+        delegateAttestationItems,
         showToast,
         removeToast,
         userRole,

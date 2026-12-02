@@ -373,7 +373,10 @@ export function AuditHistoryView() {
       .filter((entry) => !/^AUD-90\d$/.test(entry.id))
       .map((entry, idx) => {
         const isRuleChange = entry.ciId.startsWith("REC-") || entry.changeType === "Reconcile";
-        const isAttestation = entry.ciId.startsWith("ATT-") || entry.changeType === "Attestation";
+        const isAttestation =
+          entry.ciId.startsWith("ATC-") ||
+          entry.ciId.startsWith("ATT-") ||
+          entry.changeType === "Attestation";
         return {
           id: entry.id,
           sequence: 909 + ((auditHistory || []).length - idx),

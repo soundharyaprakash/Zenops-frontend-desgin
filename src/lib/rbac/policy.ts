@@ -205,6 +205,17 @@ export function resolveEffectiveRoles(user: UserContext, resource?: ResourceCont
   }
 
   // 3. Auto-granted roles: CI Owner
+  // Never grant ci.attest via auto-grant: ci.attest must match explicit role assignments only
+  const grantAutoRoleWithoutAttest = (roleKey: string) => {
+    if (effectiveRoleMap.has(roleKey)) return;
+    const baseRole = allRoles[roleKey];
+    if (!baseRole) return;
+    effectiveRoleMap.set(roleKey, {
+      ...baseRole,
+      permissions: baseRole.permissions.filter((p) => p !== PERMISSIONS.CI_ATTEST),
+    });
+  };
+
   // If the user's groups match the resource owner_group or user is assigned owner
   if (resource) {
     const resourceGroup = resource.ownerGroup || resource.owner_group;
@@ -218,8 +229,8 @@ export function resolveEffectiveRoles(user: UserContext, resource?: ResourceCont
         resourceOwner.toLowerCase() === user.name.toLowerCase()
       ));
 
-    if (isCiOwner && allRoles["ci_owner"]) {
-      effectiveRoleMap.set("ci_owner", allRoles["ci_owner"]);
+    if (isCiOwner) {
+      grantAutoRoleWithoutAttest("ci_owner");
     }
 
     // Auto-granted roles: Service Owner
@@ -228,8 +239,8 @@ export function resolveEffectiveRoles(user: UserContext, resource?: ResourceCont
     const isServiceOwner =
       resourceService && userServices.some((s) => s.toLowerCase() === resourceService.toLowerCase());
 
-    if (isServiceOwner && allRoles["service_owner"]) {
-      effectiveRoleMap.set("service_owner", allRoles["service_owner"]);
+    if (isServiceOwner) {
+      grantAutoRoleWithoutAttest("service_owner");
     }
   } else {
     // If no specific resource passed, check if user has any owner groups in their profile
@@ -237,11 +248,11 @@ export function resolveEffectiveRoles(user: UserContext, resource?: ResourceCont
     const hasOwnerGroup = userGroups.some((g) =>
       g.toLowerCase().includes("owner") || g.toLowerCase().includes("dba") || g.toLowerCase().includes("admin")
     );
-    if (hasOwnerGroup && allRoles["ci_owner"]) {
-      effectiveRoleMap.set("ci_owner", allRoles["ci_owner"]);
+    if (hasOwnerGroup) {
+      grantAutoRoleWithoutAttest("ci_owner");
     }
-    if (user.services && user.services.length > 0 && allRoles["service_owner"]) {
-      effectiveRoleMap.set("service_owner", allRoles["service_owner"]);
+    if (user.services && user.services.length > 0) {
+      grantAutoRoleWithoutAttest("service_owner");
     }
   }
 

@@ -35,8 +35,10 @@ export interface ResourceContext {
   environment?: string;
   region?: string;
   service?: string;
+  services?: string[];
   ownerGroup?: string;
   owner?: string;
+  delegatedTo?: string;
   connectorId?: string;
   [key: string]: any;
 }
@@ -136,19 +138,30 @@ export function isResourceInScope(
     return { inScope: true };
   }
 
-  // 3. Owned-by-me Scope: owner_group IN user.groups OR user.email is owner
+  // 3. Owned-by-me Scope: owner_group IN user.groups OR user.email/name/delegate matches
+  const normalizeIdentity = (val: string) =>
+    val.replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase();
+
+  const matchesUserIdentity = (candidate: string | undefined): boolean => {
+    if (!candidate) return false;
+    const norm = normalizeIdentity(candidate);
+    if (!norm) return false;
+    return (
+      norm === user.email.trim().toLowerCase() ||
+      norm === normalizeIdentity(user.name)
+    );
+  };
+
   if (filters.requiresOwnedGroup) {
     const userGroups = user.groups || [];
     const resourceGroup = resource.ownerGroup || resource.owner_group;
     const resourceOwner = resource.owner || resource.assignedTo;
 
     const matchesGroup = resourceGroup && userGroups.includes(resourceGroup);
-    const matchesEmail = resourceOwner && (
-      resourceOwner.toLowerCase() === user.email.toLowerCase() ||
-      resourceOwner.toLowerCase() === user.name.toLowerCase()
-    );
+    const matchesOwner = matchesUserIdentity(resourceOwner);
+    const matchesDelegate = matchesUserIdentity(resource.delegatedTo);
 
-    if (!matchesGroup && !matchesEmail) {
+    if (!matchesGroup && !matchesOwner && !matchesDelegate) {
       return {
         inScope: false,
         reason: `CI ownership required: Resource group '${resourceGroup || "none"}' does not match your active groups [${userGroups.join(", ")}].`,
@@ -156,19 +169,27 @@ export function isResourceInScope(
     }
   }
 
-  // 4. Service-Owned Scope: service IN user.services
+  // 4. Service-Owned Scope: service IN user.services (or active delegate)
   if (filters.requiresOwnedService) {
     const userServices = user.services || [];
-    const resourceService = resource.service || resource.name;
+    const candidateServices = [
+      ...(resource.services || []),
+      ...(resource.service ? [resource.service] : []),
+      ...(!resource.service && (!resource.services || resource.services.length === 0) && resource.name
+        ? [resource.name]
+        : []),
+    ];
 
-    const matchesService = resourceService && userServices.some(
-      (s) => s.toLowerCase() === resourceService.toLowerCase()
+    const matchesService = candidateServices.some((rs) =>
+      userServices.some((us) => us.toLowerCase() === rs.toLowerCase())
     );
+    const matchesDelegate = matchesUserIdentity(resource.delegatedTo);
 
-    if (!matchesService) {
+    if (!matchesService && !matchesDelegate) {
+      const resourceService = candidateServices[0] || "unknown";
       return {
         inScope: false,
-        reason: `Service ownership required: '${resourceService || "unknown"}' is not in your registered services list.`,
+        reason: `Service ownership required: '${resourceService}' is not in your registered services list.`,
       };
     }
   }

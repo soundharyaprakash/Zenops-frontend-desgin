@@ -37,7 +37,8 @@ import { buildSeededCampaignsForTenant } from "../lib/attestation/seed";
 import { isAttestationValid, recalculateCITrustScore } from "../lib/cmdb-metrics/trust-score";
 import { can } from "../lib/rbac/policy";
 import { PERMISSIONS } from "../lib/rbac/permissions";
-import { INITIAL_CIS } from "../services/mock-data";
+import { INITIAL_ATTESTATION_CAMPAIGNS, INITIAL_CIS } from "../services/mock-data";
+import zendevCis from "../data/tenants/CMP_1001_ZENDEV.json";
 import chooseMyCareerCis from "../data/tenants/CMP_1009_CHOOSECY.json";
 import spaceZenCis from "../data/tenants/CMP_1015_SPACEZEN.json";
 import type { AttestationCampaign, AttestationItem, CIItem, OwnerDelegation } from "../types/cmdb";
@@ -225,8 +226,8 @@ console.log("===================================================================
 
   const stats = campaignStats(camp);
   assert(
-    stats.completionPct === 100 && stats.certifiedPct === 25 && stats.certifiedCount === 1,
-    "3.1: Completion % (status != Pending) is kept distinct from Certified % (Approved + Confirmed)",
+    stats.completionPct === 75 && stats.certifiedPct === 25 && stats.certifiedCount === 1,
+    "3.1: Completion % (status != Pending && != Unattested) is kept distinct from Certified % (Approved + Confirmed)",
     { completionPct: stats.completionPct, certifiedPct: stats.certifiedPct }
   );
 }
@@ -479,7 +480,7 @@ console.log("===================================================================
   const segSumPct = segs.reduce((sum, s) => sum + s.pct, 0);
 
   assert(
-    closedStats.completionPct === 100 &&
+    closedStats.completionPct === 75 &&
       closedStats.certifiedPct === 25 &&
       segs.some((s) => s.key === "unattested" && s.count === 1) &&
       Math.round(segSumPct) === 100,
@@ -763,6 +764,128 @@ console.log("===================================================================
       Boolean(adminFallbackNonOverride.deniedAudit) &&
       adminOverride.allowed,
     "10.4: Support Group Manager can attest fallback CI in scope; CMDB Admin blocked on ci.attest and uses audited Override (attestation.manage)"
+  );
+}
+
+// 11. Dashboard vs Attestation Campaigns Consistency (Seeded ZenDev + Multi-Campaign Distinct Coverage)
+{
+  const now = new Date("2026-12-02T12:00:00Z");
+  const zendevJson = zendevCis as unknown as CIItem[];
+  const zendevCombinedCIs: CIItem[] = [
+    ...zendevJson,
+    ...INITIAL_CIS.filter((ci) => !zendevJson.some((z) => z.id === ci.id)).map((ci) => ({
+      ...ci,
+      company: "ZenDev Software Technologies",
+      company_id: "CMP_1001_ZENDEV",
+      sys_domain: "zendev.zenops.io",
+    })),
+  ];
+
+  const closingCamp = INITIAL_ATTESTATION_CAMPAIGNS.find(
+    (c) => computeEffectiveCampaignStatus(c, now) === "Closing"
+  )!;
+  const closedCamp = INITIAL_ATTESTATION_CAMPAIGNS.find(
+    (c) => computeEffectiveCampaignStatus(c, now) === "Closed"
+  )!;
+  const draftCamp = INITIAL_ATTESTATION_CAMPAIGNS.find(
+    (c) => computeEffectiveCampaignStatus(c, now) === "Draft"
+  )!;
+
+  const closingCardStats = campaignStats(closingCamp, now);
+  const dash = dashboardAttestationMetrics(
+    INITIAL_ATTESTATION_CAMPAIGNS,
+    zendevCombinedCIs,
+    "ZenDev Software Technologies",
+    now
+  );
+
+  const outcomesPlusPending =
+    dash.confirmedCount +
+    dash.changedCount +
+    dash.retireRequestCount +
+    dash.reassignCount +
+    dash.pendingCount;
+
+  assert(
+    Boolean(closingCamp) &&
+      closingCamp.items.length === 46 &&
+      Boolean(closedCamp) &&
+      Boolean(draftCamp) &&
+      dash.activeCampaignsCount === 1 &&
+      dash.closingCampaignsCount === 1 &&
+      dash.draftCampaignsCount === 1 &&
+      dash.completionPct === closingCardStats.completionPct &&
+      dash.confirmedCount === closingCardStats.confirmedCount &&
+      dash.changedCount === closingCardStats.changedCount &&
+      dash.retireRequestCount === closingCardStats.retireCount &&
+      dash.reassignCount === closingCardStats.notMineCount &&
+      dash.reassignCount === 1 &&
+      dash.pendingCount === closingCardStats.pendingCount &&
+      dash.overdueCount === closingCardStats.overdueCount &&
+      outcomesPlusPending === closingCardStats.total,
+    "11.1: Seeded ZenDev dashboard metrics equal the Closing campaign card metrics (46 items) and include Reassign",
+    {
+      completionPct: dash.completionPct,
+      confirmed: dash.confirmedCount,
+      changed: dash.changedCount,
+      retire: dash.retireRequestCount,
+      reassign: dash.reassignCount,
+      pending: dash.pendingCount,
+      overdue: dash.overdueCount,
+      sumPlusPending: outcomesPlusPending,
+    }
+  );
+
+  assert(
+    dash.confirmedThisQuarterCount === closingCardStats.confirmedCount &&
+      dash.inScopeCIsCount === closingCamp.items.length &&
+      dash.quarterlyCoveragePct === Math.round((26 / 46) * 100),
+    "11.2: Quarterly coverage counts current calendar quarter (Q4) in-scope CIs only and excludes Q3 Closed campaign",
+    {
+      confirmedThisQuarterCount: dash.confirmedThisQuarterCount,
+      inScopeCIsCount: dash.inScopeCIsCount,
+      quarterlyCoveragePct: dash.quarterlyCoveragePct,
+    }
+  );
+
+  // Distinct CI deduplication across two active campaigns covering the same CI
+  const secondActiveCamp: AttestationCampaign = {
+    ...closingCamp,
+    id: "ATC-2026-DUP",
+    name: "Overlapping Q4 Campaign",
+    items: [
+      {
+        ...closingCamp.items.find((i) => i.status === "Approved" && i.outcome === "Confirmed")!,
+        id: "ATC-2026-DUP-ITEM-1",
+        campaignId: "ATC-2026-DUP",
+      },
+    ],
+  };
+  const twoCampDash = dashboardAttestationMetrics(
+    [closingCamp, secondActiveCamp, closedCamp, draftCamp],
+    zendevCombinedCIs,
+    "ZenDev Software Technologies",
+    now
+  );
+  const sumCardTotal = closingCardStats.total + campaignStats(secondActiveCamp, now).total;
+  const sumCardConfirmed = closingCardStats.confirmedCount + 1;
+
+  assert(
+    twoCampDash.confirmedThisQuarterCount === 26 &&
+      twoCampDash.inScopeCIsCount === 46 &&
+      twoCampDash.confirmedCount === sumCardConfirmed &&
+      twoCampDash.confirmedCount +
+        twoCampDash.changedCount +
+        twoCampDash.retireRequestCount +
+        twoCampDash.reassignCount +
+        twoCampDash.pendingCount ===
+        sumCardTotal,
+    "11.3: Dashboard aggregates match card sums while quarterly coverage deduplicates distinct CIs",
+    {
+      distinctConfirmed: twoCampDash.confirmedThisQuarterCount,
+      distinctInScope: twoCampDash.inScopeCIsCount,
+      summedConfirmed: twoCampDash.confirmedCount,
+    }
   );
 }
 

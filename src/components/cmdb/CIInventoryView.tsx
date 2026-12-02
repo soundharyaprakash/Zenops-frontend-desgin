@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -47,6 +47,16 @@ export function CIInventoryView() {
   const [isExporting, setIsExporting] = useState(false);
   const [bulkUploadOpen, setBulkUploadOpen] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+
+  // Support deep-linking from Rule Impact Graph (?ciClass=...)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const cls = params.get("ciClass") || params.get("class");
+    if (cls) {
+      setFilters((prev) => ({ ...prev, ciClass: cls }));
+    }
+  }, []);
 
   if (!canViewCI) {
     return (

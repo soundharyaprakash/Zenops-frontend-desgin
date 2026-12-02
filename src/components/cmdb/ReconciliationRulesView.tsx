@@ -37,6 +37,7 @@ import {
 } from "@/components/ui";
 import { PrimaryButton } from "@/components/shared";
 import { SortableChipList, SortableChipItem } from "@/components/cmdb/SortableChipList";
+import { RuleImpactGraph } from "@/components/cmdb/graph/RuleImpactGraph";
 import {
   formatRuleOrderSummary,
   isRuleOrderDirty,
@@ -324,8 +325,10 @@ export function ReconciliationRulesView() {
     showToast,
     session,
     cis,
+    relationships,
     discoverySources,
   } = useCMDB();
+  const [selectedGraphRuleId, setSelectedGraphRuleId] = useState<string>("REC-01");
   const [draftEdits, setDraftEdits] = useState<
     Record<string, { identifierAttributes: string[]; sourcePriority: string[] }>
   >({});
@@ -599,6 +602,7 @@ export function ReconciliationRulesView() {
     patch: Partial<{ identifierAttributes: string[]; sourcePriority: string[] }>
   ) => {
     if (!canEdit) return;
+    setSelectedGraphRuleId(rule.id);
     setDraftEdits((prev) => {
       const currentDraft = prev[rule.id] || {
         identifierAttributes: [...rule.identifierAttributes],
@@ -816,6 +820,20 @@ export function ReconciliationRulesView() {
     return acc;
   }, {});
 
+  const selectedGraphRule =
+    filteredRules.find((r) => r.id === selectedGraphRuleId) ||
+    rules.find((r) => r.id === selectedGraphRuleId) ||
+    filteredRules[0] ||
+    rules[0] ||
+    null;
+
+  const isSelectedGraphRuleUnsaved = useMemo(() => {
+    if (!selectedGraphRule) return false;
+    const saved =
+      reconciliationRules.find((r) => r.id === selectedGraphRule.id) || selectedGraphRule;
+    return isRuleOrderDirty(saved, draftEdits[selectedGraphRule.id]);
+  }, [selectedGraphRule, reconciliationRules, draftEdits]);
+
   const pendingConflictCount = reviewQueue.filter((c) => c.status === "Pending").length;
 
   return (
@@ -1019,7 +1037,16 @@ export function ReconciliationRulesView() {
                   </thead>
                   <tbody className="divide-y divide-border/60">
                     {filteredRules.map((rule) => (
-                      <tr key={rule.id} className="hover:bg-sunken/60 transition-colors">
+                      <tr
+                        key={rule.id}
+                        onClick={() => setSelectedGraphRuleId(rule.id)}
+                        className={cn(
+                          "cursor-pointer transition-colors",
+                          selectedGraphRule?.id === rule.id
+                            ? "bg-primary/5 hover:bg-primary/10"
+                            : "hover:bg-sunken/60"
+                        )}
+                      >
                         <td className="px-4 py-3 font-semibold text-foreground whitespace-nowrap">
                           <Badge variant="blue" size="sm">{rule.ciClass}</Badge>
                         </td>
@@ -1125,10 +1152,13 @@ export function ReconciliationRulesView() {
                     return (
                       <Card
                         key={rule.id}
+                        onClick={() => setSelectedGraphRuleId(rule.id)}
                         className={cn(
-                          "border transition-all overflow-visible",
+                          "border transition-all overflow-visible cursor-pointer",
                           isDirty
                             ? "border-amber-500/60 shadow-raised"
+                            : selectedGraphRule?.id === rule.id
+                            ? "border-primary/60 shadow-card"
                             : "border-border hover:border-border-strong"
                         )}
                       >
@@ -1451,6 +1481,20 @@ export function ReconciliationRulesView() {
                 </div>
               </div>
             ))
+          )}
+
+          {/* Rule Impact Graph (reusing shared DependencyCanvas) */}
+          {selectedGraphRule && (
+            <RuleImpactGraph
+              rule={selectedGraphRule}
+              availableRules={rules}
+              onSelectRule={setSelectedGraphRuleId}
+              isUnsavedPreview={isSelectedGraphRuleUnsaved}
+              cis={cis || []}
+              relationships={relationships || []}
+              discoverySources={discoverySources || []}
+              reviewQueue={reviewQueue}
+            />
           )}
         </div>
       )}

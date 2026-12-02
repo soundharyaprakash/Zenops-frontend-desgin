@@ -91,6 +91,7 @@ interface CMDBContextType {
   dataQualityTasks: DataQualityTask[];
   attestationCampaigns: AttestationCampaign[];
   attestationDelegations: OwnerDelegation[];
+  isAttestationLoaded: boolean;
   auditHistory: CIAuditHistory[];
   metrics: DashboardMetrics;
   toasts: ToastMessage[];
@@ -2442,6 +2443,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         dataQualityTasks,
         attestationCampaigns,
         attestationDelegations,
+        isAttestationLoaded: isLoaded && loadedAttTenant === activeTenant,
         auditHistory,
         metrics,
         toasts,

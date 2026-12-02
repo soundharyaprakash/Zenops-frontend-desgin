@@ -27,6 +27,9 @@ export interface KpiCardProps {
     whyItMatters: string;
     target?: string;
   };
+  sentenceCaseTitle?: boolean;
+  cardClassName?: string;
+  valueClassName?: string;
   onClick?: () => void;
 }
 
@@ -41,6 +44,9 @@ export function KpiCard({
   accentColor = "primary",
   progressPercent,
   infoHint,
+  sentenceCaseTitle = false,
+  cardClassName,
+  valueClassName,
   onClick,
 }: KpiCardProps) {
   const iconVariants = {
@@ -83,14 +89,20 @@ export function KpiCard({
       onClick={onClick}
       className={cn(
         "p-4 sm:p-5 relative flex flex-col justify-between group hover:-translate-y-1 hover:shadow-raised transition-all duration-200 min-w-0 w-full",
-        onClick && "cursor-pointer hover:border-primary/50 dark:hover:border-primary/50"
+        onClick && "cursor-pointer hover:border-primary/50 dark:hover:border-primary/50",
+        cardClassName
       )}
     >
       <div>
         <div className="flex items-start justify-between gap-2.5">
           <div className="space-y-1 min-w-0 flex-1">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <p className="text-xs font-bold uppercase tracking-wider text-text-secondary truncate">
+              <p
+                className={cn(
+                  "text-xs font-bold text-text-secondary truncate",
+                  sentenceCaseTitle ? "tracking-normal" : "uppercase tracking-wider"
+                )}
+              >
                 {title}
               </p>
               {infoHint && (
@@ -103,7 +115,12 @@ export function KpiCard({
               )}
             </div>
             <div className="flex items-baseline gap-2 pt-0.5 flex-wrap">
-              <span className="text-2xl sm:text-3xl font-bold text-text-default tracking-tight tabular-nums font-mono group-hover:text-primary transition-colors">
+              <span
+                className={cn(
+                  "text-2xl sm:text-3xl font-bold text-text-default tracking-tight tabular-nums font-mono group-hover:text-primary transition-colors",
+                  valueClassName
+                )}
+              >
                 {value}
               </span>
               {displayTarget && (

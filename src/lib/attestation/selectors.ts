@@ -385,12 +385,115 @@ export interface OwnerAttestationProgress {
   certified: number;
   pending: number;
   overdue: number;
+  retireCount: number;
   status: OwnerProgressStatus;
   lastActivity: string;
+  contextLine: string;
   lastRemindedAt?: string;
   remindedWithin24h: boolean;
   canRemind: boolean;
   matchingCiIds: string[];
+}
+
+export function formatRelativeDaysText(
+  iso?: string,
+  now: Date = new Date()
+): string {
+  if (!iso) return "";
+  const ts = new Date(iso).getTime();
+  if (isNaN(ts)) return "";
+  const diffDays = Math.max(0, Math.floor((now.getTime() - ts) / (24 * 60 * 60 * 1000)));
+  if (diffDays === 0) return "today";
+  if (diffDays === 1) return "yesterday";
+  return `${diffDays} days ago`;
+}
+
+export interface CampaignUrgencyInfo {
+  show: boolean;
+  label: string;
+  tone: "danger" | "warning" | "neutral";
+  diffDays: number;
+}
+
+/**
+ * Computes the due-date urgency chip for non-closed, non-cancelled campaigns:
+ * - "Overdue by N days" (rose/danger) when past due
+ * - "Due in N days" (amber/warning when <= 7 days, neutral otherwise)
+ */
+export function getCampaignUrgencyInfo(
+  campaign: AttestationCampaign,
+  now: Date = new Date()
+): CampaignUrgencyInfo {
+  const effStatus = computeEffectiveCampaignStatus(campaign, now);
+  if (effStatus === "Closed" || effStatus === "Cancelled" || !campaign.dueDate) {
+    return { show: false, label: "", tone: "neutral", diffDays: 0 };
+  }
+
+  const duePart = campaign.dueDate.split("T")[0];
+  const dueMs = new Date(`${duePart}T00:00:00Z`).getTime();
+  if (isNaN(dueMs)) {
+    return { show: false, label: "", tone: "neutral", diffDays: 0 };
+  }
+
+  const todayPart = now.toISOString().split("T")[0];
+  const todayMs = new Date(`${todayPart}T00:00:00Z`).getTime();
+  const diffDays = Math.round((dueMs - todayMs) / (24 * 60 * 60 * 1000));
+
+  if (diffDays < 0) {
+    const absDays = Math.abs(diffDays);
+    return {
+      show: true,
+      label: `Overdue by ${absDays} ${absDays === 1 ? "day" : "days"}`,
+      tone: "danger",
+      diffDays,
+    };
+  }
+
+  return {
+    show: true,
+    label: `Due in ${diffDays} ${diffDays === 1 ? "day" : "days"}`,
+    tone: diffDays <= 7 ? "warning" : "neutral",
+    diffDays,
+  };
+}
+
+export interface ProgressSegment {
+  key: "confirmed" | "changed" | "retire" | "notMine" | "pending" | "unattested";
+  label: string;
+  count: number;
+  pct: number;
+}
+
+export function getProgressSegments(
+  stats: CampaignStats,
+  isClosed: boolean
+): ProgressSegment[] {
+  const total = Math.max(1, stats.total);
+  const raw: Array<Omit<ProgressSegment, "pct">> = [
+    { key: "confirmed", label: "Confirmed", count: stats.confirmedCount },
+    { key: "changed", label: "Changed", count: stats.changedCount },
+    { key: "retire", label: "Retire", count: stats.retireCount },
+    { key: "notMine", label: "Reassign", count: stats.notMineCount },
+    { key: "pending", label: "Pending", count: stats.pendingCount },
+    ...(isClosed || stats.unattestedCount > 0
+      ? [{ key: "unattested" as const, label: "Unattested", count: stats.unattestedCount }]
+      : []),
+  ];
+
+  return raw.map((seg) => ({
+    ...seg,
+    pct: stats.total > 0 ? (seg.count / total) * 100 : 0,
+  }));
+}
+
+export function sortOwnersByOverdueThenPendingDesc(
+  owners: OwnerAttestationProgress[]
+): OwnerAttestationProgress[] {
+  return [...owners].sort((a, b) => {
+    if (b.overdue !== a.overdue) return b.overdue - a.overdue;
+    if (b.pending !== a.pending) return b.pending - a.pending;
+    return b.assigned - a.assigned;
+  });
 }
 
 export function isReminderRateLimited(
@@ -439,11 +542,13 @@ export function ownerProgress(
     let certified = 0;
     let pending = 0;
     let overdue = 0;
+    let retireCount = 0;
     let latestIso: string | undefined;
 
     for (const item of ownerItems) {
       if (item.status !== "Pending") completed++;
       if (item.status === "Approved" && item.outcome === "Confirmed") certified++;
+      if (item.outcome === "Retire") retireCount++;
       if (item.status === "Pending") {
         pending++;
         if (isItemOverdue(item, campaign, now)) overdue++;
@@ -470,6 +575,16 @@ export function ownerProgress(
     const remindedKey = Object.keys(map).find(
       (k) => normalizePersonName(k).toLowerCase() === cleanTarget
     );
+    const remindedIso = remindedKey ? map[remindedKey] : undefined;
+
+    let contextLine = "No activity yet";
+    if (remindedIso) {
+      contextLine = `reminded ${formatRelativeDaysText(remindedIso, now)}`;
+    } else if (retireCount > 0) {
+      contextLine = `${retireCount} retire request${retireCount === 1 ? "" : "s"}`;
+    } else if (latestIso) {
+      contextLine = `last active ${formatRelativeDaysText(latestIso, now)}`;
+    }
 
     results.push({
       name: ownerName,
@@ -481,6 +596,7 @@ export function ownerProgress(
       certified,
       pending,
       overdue,
+      retireCount,
       status,
       lastActivity:
         status === "not_started"
@@ -488,7 +604,8 @@ export function ownerProgress(
           : latestIso
           ? `Last activity ${formatShortDate(latestIso)}`
           : "In review",
-      lastRemindedAt: remindedKey ? map[remindedKey] : undefined,
+      contextLine,
+      lastRemindedAt: remindedIso,
       remindedWithin24h,
       canRemind: campaignActive && pending > 0 && !remindedWithin24h,
       matchingCiIds: ownerItems.map((i) => i.ciId),

@@ -3,12 +3,13 @@ import {
   ownerProgress,
   getOwnerInitials,
   getShortOwnerName,
+  sortOwnersByOverdueThenPendingDesc,
   type OwnerAttestationProgress,
   type OwnerProgressStatus,
 } from "../attestation/selectors";
 
 export type { OwnerAttestationProgress, OwnerProgressStatus };
-export { getOwnerInitials, getShortOwnerName };
+export { getOwnerInitials, getShortOwnerName, sortOwnersByOverdueThenPendingDesc };
 
 /**
  * Derives per-owner progress strictly from real AttestationItems on the campaign

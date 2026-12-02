@@ -21,7 +21,17 @@ import stagingRecordsData from "@/data/staging-records.json";
 import {
   backfillCISources,
   computeEstateDiscoveryCoverage,
+  deriveDiscoverySourceStats,
+  extractExternalId,
+  resolveSourceId,
+  upsertCISourceLink,
 } from "@/lib/discovery/sourceSelectors";
+import {
+  reconcileRecords,
+  buildDiscoveryPayloadsForSource,
+  type ReconcileInputRecord,
+} from "@/lib/cmdb/reconcileEngine";
+import { can } from "@/lib/rbac/policy";
 import {
   INITIAL_CIS,
   INITIAL_RELATIONSHIPS,
@@ -39,6 +49,7 @@ import {
 } from "@/lib/governance/dataQuality";
 import {
   buildAttestationItemResource,
+  buildSessionUserContext,
   campaignStats,
   canUserAttestItem,
   dashboardAttestationMetrics,
@@ -145,7 +156,11 @@ interface CMDBContextType {
   bulkApplyEligibleTasks: (threshold?: number, actor?: string) => { count: number; appliedIds: string[] };
 
   // Discovery Sources & Reconciliation Rules
-  triggerDiscoveryRun: (sourceId: string, actor?: string) => DiscoveryRunRecord | null;
+  triggerDiscoveryRun: (
+    sourceId: string,
+    actor?: string,
+    customPayloads?: ReconcileInputRecord[]
+  ) => DiscoveryRunRecord | null;
   addReconciliationRule: (rule: ReconciliationRule) => void;
   updateReconciliationRule: (
     ruleId: string,
@@ -748,40 +763,14 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     setAuditHistory((prev) => [newRecord, ...prev]);
   };
 
-  // Add CI
+  // Add CI (routed through unified reconcileRecords pipeline with source "manual")
   const addCI = (
     newCI: Omit<CIItem, "id" | "createdAt" | "updatedAt">,
     actor = "Enterprise Admin"
   ) => {
-    const isLive =
-      newCI.operationalStatus === "Operational" || newCI.lifecycleStatus === "In Use";
-
-    // Rule: Live CIs require Owner and Support Group
-    const hasOwner = newCI.owner && newCI.owner.trim() !== "" && newCI.owner !== "Unassigned";
-    const hasSupport =
-      newCI.supportGroup &&
-      newCI.supportGroup.trim() !== "" &&
-      newCI.supportGroup !== "Unassigned";
-
-    let calculatedTrustScore = newCI.trustScore || 85;
-    const qualityFlags = [...(newCI.qualityFlags || [])];
-    const scoreReasons = [...(newCI.scoreReasons || [])];
-
-    if (isLive && (!hasOwner || !hasSupport)) {
-      calculatedTrustScore = Math.max(30, calculatedTrustScore - 30);
-      if (!hasOwner) {
-        qualityFlags.push("Missing Required Owner");
-        scoreReasons.push("Live CI lacks designated owner (-20 pts)");
-      }
-      if (!hasSupport) {
-        qualityFlags.push("Missing Support Group");
-        scoreReasons.push("Live CI lacks assigned support group (-10 pts)");
-      }
-    }
-
+    const now = new Date().toISOString();
     const nextIdNum = 1000 + cis.length + 1;
     const id = `CI-${nextIdNum}`;
-    const now = new Date().toISOString();
 
     const compId = activeTenant.includes("Choose")
       ? "CMP_1009_CHOOSECY"
@@ -794,17 +783,100 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       ? "spacezen.zenops.io"
       : "zendev.zenops.io";
 
-    const createdItem: CIItem = {
+    const sourceId = resolveSourceId(newCI.discoverySource || "manual", discoverySources);
+    const sourceName =
+      sourceId === "manual"
+        ? "Manual Provisioning"
+        : newCI.discoverySource || "Manual Provisioning";
+
+    // Run rule-based identification / duplicate detection via reconcileRecords
+    const reconcileResult = reconcileRecords(
+      [
+        {
+          ...newCI,
+          sourceId,
+          sourceName,
+          lastSeen: now,
+        },
+      ],
+      reconciliationRules,
+      cis,
+      {
+        discoverySources,
+        nowIso: now,
+        company: newCI.company || activeTenant,
+        companyId: newCI.company_id || compId,
+        sysDomain: newCI.sys_domain || compDomain,
+      }
+    );
+
+    const matchedInfo = reconcileResult.toUpdate[0]
+      ? {
+          id: reconcileResult.toUpdate[0].existingCiId,
+          name: reconcileResult.toUpdate[0].ciName,
+          matchedKey: reconcileResult.toUpdate[0].matchedKey,
+        }
+      : reconcileResult.unchanged[0]
+      ? {
+          id: reconcileResult.unchanged[0].ciId,
+          name: reconcileResult.unchanged[0].ciName,
+          matchedKey: reconcileResult.unchanged[0].matchedKey,
+        }
+      : null;
+
+    const hasOwner = Boolean(newCI.owner && newCI.owner.trim() !== "" && newCI.owner !== "Unassigned");
+    const hasSupport = Boolean(
+      newCI.supportGroup && newCI.supportGroup.trim() !== "" && newCI.supportGroup !== "Unassigned"
+    );
+    const isLive =
+      newCI.operationalStatus === "Operational" || newCI.lifecycleStatus === "In Use";
+
+    const proposed = reconcileResult.toCreate[0]?.proposedCI;
+    const qualityFlags = [...(proposed?.qualityFlags || newCI.qualityFlags || [])];
+    const scoreReasons = [...(proposed?.scoreReasons || newCI.scoreReasons || [])];
+
+    if (matchedInfo && !qualityFlags.includes("Duplicate Suspect")) {
+      qualityFlags.push("Duplicate Suspect");
+      scoreReasons.push(`Matches reconciliation rule identifier key of ${matchedInfo.id}`);
+    }
+
+    const baseItem: CIItem = {
       ...newCI,
       id,
       company: newCI.company || activeTenant,
       company_id: newCI.company_id || compId,
       sys_domain: newCI.sys_domain || compDomain,
-      trustScore: calculatedTrustScore,
+      discoverySource: sourceName,
+      sources: [
+        {
+          sourceId,
+          externalId: extractExternalId({
+            id,
+            serialNumber: newCI.serialNumber,
+            identificationKeys: newCI.identificationKeys,
+          }),
+          lastSeen: now,
+        },
+      ],
+      firstDiscovered: newCI.firstDiscovered || now,
+      lastDiscovered: newCI.lastDiscovered || now,
+      lastVerified: newCI.lastVerified || now,
       qualityFlags,
       scoreReasons,
       createdAt: now,
       updatedAt: now,
+    };
+
+    const recalc = recalculateCITrustScore(baseItem, new Date(now));
+    const calculatedTrustScore =
+      isLive && (!hasOwner || !hasSupport)
+        ? Math.min(recalc.trustScore, 55)
+        : recalc.trustScore;
+
+    const createdItem: CIItem = {
+      ...baseItem,
+      trustScore: calculatedTrustScore,
+      scoreComponents: recalc.scoreComponents,
     };
 
     setCis((prev) => [createdItem, ...prev]);
@@ -812,10 +884,27 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     // Audit log
     logAudit(id, createdItem.name, "lifecycleStatus", "None", createdItem.lifecycleStatus, actor, "Create");
 
+    const tasksToAdd: DataQualityTask[] = [];
+    if (matchedInfo) {
+      tasksToAdd.push({
+        id: `DQ-DUP-${nextIdNum}`,
+        ciId: id,
+        ciName: createdItem.name,
+        ciClass: createdItem.ciClass,
+        issueType: "Duplicate Suspect",
+        proposedFix: `Rule matched identifier key (${matchedInfo.matchedKey}) with existing CI ${matchedInfo.name} (${matchedInfo.id}). Merge or assign distinct identifier.`,
+        confidence: 92,
+        approver: "Elena Rostova (Data Steward)",
+        status: "Pending",
+        severity: "High",
+        createdAt: now,
+      });
+    }
+
     // Rule: Missing ownership creates a Data Quality Task
     if (isLive && (!hasOwner || !hasSupport)) {
-      const dqTask: DataQualityTask = {
-        id: `DQ-${Date.now().toString().slice(-4)}`,
+      tasksToAdd.push({
+        id: `DQ-OWN-${nextIdNum}`,
         ciId: id,
         ciName: createdItem.name,
         ciClass: createdItem.ciClass,
@@ -826,12 +915,17 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         status: "Pending",
         severity: "Critical",
         createdAt: now,
-      };
-      setDataQualityTasks((prev) => [dqTask, ...prev]);
+      });
+    }
+
+    if (tasksToAdd.length > 0) {
+      setDataQualityTasks((prev) => [...tasksToAdd, ...prev]);
       showToast(
         "warning",
-        "CI Created with Ownership Flags",
-        `Created ${id}. Because this is a Live CI without full ownership, trust score is reduced to ${calculatedTrustScore}% and a Data Quality Task was opened.`
+        matchedInfo ? "CI Created with Duplicate Alert" : "CI Created with Ownership Flags",
+        matchedInfo
+          ? `Created ${id}, but reconciliation rules flagged a duplicate key match (${matchedInfo.matchedKey}).`
+          : `Created ${id}. Trust score is ${calculatedTrustScore}% and a Data Quality Task was opened.`
       );
     } else {
       showToast("success", "Configuration Item Created", `${createdItem.name} (${id}) has been added to the CMDB.`);
@@ -894,12 +988,22 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         ? "spacezen.zenops.io"
         : "zendev.zenops.io";
 
+      const srcId = resolveSourceId(newCI.discoverySource || "manual", discoverySources);
       const createdItem: CIItem = {
         ...newCI,
         id,
         company: newCI.company || activeTenant,
         company_id: newCI.company_id || compId,
         sys_domain: newCI.sys_domain || compDomain,
+        sources: upsertCISourceLink(newCI.sources, {
+          sourceId: srcId,
+          externalId: extractExternalId({
+            id,
+            serialNumber: newCI.serialNumber,
+            identificationKeys: newCI.identificationKeys,
+          }),
+          lastSeen: now,
+        }),
         trustScore: calculatedTrustScore,
         qualityFlags,
         scoreReasons,
@@ -951,7 +1055,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     return { success: true, count: createdItems.length, items: createdItems };
   };
 
-  // Update CI
+  // Update CI (routed through reconcileRecords for precedence, duplicate checks & trust recalculation)
   const updateCI = (
     id: string,
     updates: Partial<CIItem>,
@@ -979,6 +1083,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       "dataClassification",
       "trustScore",
       "discoverySource",
+      "revenuePerHour",
+      "rtoMinutes",
+      "rpoMinutes",
     ];
 
     fieldsToTrack.forEach((field) => {
@@ -991,34 +1098,89 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
+    const editSourceId = resolveSourceId(
+      updates.discoverySource || "manual",
+      discoverySources
+    );
+    const reconcileRes = reconcileRecords(
+      [
+        {
+          id,
+          sourceId: editSourceId,
+          sourceName:
+            editSourceId === "manual"
+              ? "Manual Provisioning"
+              : updates.discoverySource,
+          lastSeen: now,
+          ciClass: updates.ciClass ?? existing.ciClass,
+          ...updates,
+        },
+      ],
+      reconciliationRules,
+      cis,
+      {
+        discoverySources,
+        nowIso: now,
+        isExplicitEdit: true,
+      }
+    );
+
+    const reconciledCI = reconcileRes.toUpdate[0]?.mergedCI;
     const isLive =
       (updates.operationalStatus ?? existing.operationalStatus) === "Operational" ||
       (updates.lifecycleStatus ?? existing.lifecycleStatus) === "In Use";
     const currentOwner = updates.owner ?? existing.owner;
     const currentSupport = updates.supportGroup ?? existing.supportGroup;
 
-    let newTrustScore = updates.trustScore ?? existing.trustScore;
+    let newTrustScore =
+      updates.trustScore ?? reconciledCI?.trustScore ?? existing.trustScore;
 
     // Rule: Missing ownership affects Trust Score
     if (isLive && (!currentOwner || currentOwner === "Unassigned" || !currentSupport || currentSupport === "Unassigned")) {
       newTrustScore = Math.min(newTrustScore, 50);
-    } else if (existing.trustScore < 60 && currentOwner && currentOwner !== "Unassigned" && currentSupport && currentSupport !== "Unassigned") {
-      newTrustScore = 88; // Restored
     }
 
     const updatedItem: CIItem = {
-      ...existing,
+      ...(reconciledCI || existing),
       ...updates,
+      sources: upsertCISourceLink(reconciledCI?.sources || existing.sources, {
+        sourceId: editSourceId,
+        externalId: extractExternalId({ ...existing, ...updates }),
+        lastSeen: now,
+      }),
       trustScore: newTrustScore,
       updatedAt: now,
     };
 
     setCis((prev) => prev.map((c) => (c.id === id ? updatedItem : c)));
 
+    if (reconcileRes.conflicts.length > 0) {
+      const dupTasks: DataQualityTask[] = reconcileRes.conflicts.map(
+        (conflict, idx) => ({
+          id: `DQ-UPD-${id.replace("CI-", "")}-${auditSeqRef.current + idx + 1}`,
+          ciId: id,
+          ciName: updatedItem.name,
+          ciClass: updatedItem.ciClass,
+          issueType: conflict.issueType,
+          proposedFix: conflict.proposedFix,
+          confidence: conflict.confidence,
+          approver: "Elena Rostova (Data Steward)",
+          status: "Pending",
+          severity: conflict.severity,
+          createdAt: now,
+        })
+      );
+      setDataQualityTasks((prev) => [...dupTasks, ...prev]);
+    }
+
     // Record audits
-    auditEntries.forEach((entry) => {
-      logAudit(id, updatedItem.name, entry.field, entry.before, entry.after, actor, "Update", changeRecord);
-    });
+    if (auditEntries.length === 0) {
+      logAudit(id, updatedItem.name, "updatedAt", existing.updatedAt, now, actor, "Update", changeRecord);
+    } else {
+      auditEntries.forEach((entry) => {
+        logAudit(id, updatedItem.name, entry.field, entry.before, entry.after, actor, "Update", changeRecord);
+      });
+    }
 
     showToast("success", "CI Updated", `${updatedItem.name} has been updated successfully.`);
     return { success: true, ci: updatedItem };
@@ -1057,6 +1219,19 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     };
 
     setCis((prev) => prev.map((c) => (c.id === id ? updated : c)));
+
+    // Flag connected relationships as stale when a CI is retired
+    setRelationships((prev) =>
+      prev.map((rel) =>
+        rel.parentCiId === id || rel.childCiId === id
+          ? {
+              ...rel,
+              status: "stale",
+              notes: `${rel.notes ? rel.notes + " | " : ""}Endpoint ${id} retired (${changeRecord || "No CR"})`,
+            }
+          : rel
+      )
+    );
 
     logAudit(
       id,
@@ -1556,21 +1731,215 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     return { count: eligible.length, appliedIds };
   };
 
-  // Discovery Run (writes run record + persisted auditHistory entry; Phase 3 wires full reconcileRecords pipeline)
-  const triggerDiscoveryRun = (sourceId: string, actor?: string): DiscoveryRunRecord | null => {
+  // Discovery Run: RBAC checked, routes payloads through reconcileRecords, applies creates/updates/conflicts/pending edges + writes per-CI & summary audit logs
+  const triggerDiscoveryRun = (
+    sourceId: string,
+    actor?: string,
+    customPayloads?: ReconcileInputRecord[]
+  ): DiscoveryRunRecord | null => {
     const source = discoverySources.find((s) => s.id === sourceId);
     if (!source) return null;
 
     const resolvedActor = actor || session?.name || "Discovery Admin";
+
+    // RBAC check when authenticated session is active (or legacy admin/merge guard)
+    if (session) {
+      const userCtx = buildSessionUserContext(session, activeTenant);
+      const decision = userCtx
+        ? can(userCtx, PERMISSIONS.DISCOVERY_CONFIGURE)
+        : { allowed: false, reason: "Missing active user session" };
+      if (!decision.allowed) {
+        const denyReason = decision.reason || "Permission 'discovery.configure' denied.";
+        logAudit(
+          source.id,
+          source.name,
+          "permissionDenied",
+          PERMISSIONS.DISCOVERY_CONFIGURE,
+          `Denied: ${denyReason}`,
+          resolvedActor,
+          "Reconcile",
+          source.id
+        );
+        showToast("error", "Permission Denied", denyReason);
+        return null;
+      }
+    } else if (!canAdmin && !canMerge) {
+      showToast("error", "Permission Denied", "Insufficient permissions to trigger discovery scans.");
+      return null;
+    }
+
     const nowIso = new Date().toISOString();
     const jobNum = 1000 + discoveryRuns.length + 1;
     const jobId = `JOB-${source.id.replace("DSC-", "")}-${jobNum}`;
 
-    const matchedCIsCount = cis.filter(
-      (c) =>
-        c.sources?.some((srcLink) => srcLink.sourceId === source.id) ||
-        c.discoverySource === source.name
-    ).length;
+    const compId = activeTenant.includes("Choose")
+      ? "CMP_1009_CHOOSECY"
+      : activeTenant.includes("Space")
+      ? "CMP_1015_SPACEZEN"
+      : "CMP_1001_ZENDEV";
+    const compDomain = activeTenant.includes("Choose")
+      ? "choosecy.zenops.io"
+      : activeTenant.includes("Space")
+      ? "spacezen.zenops.io"
+      : "zendev.zenops.io";
+
+    const stagingList = stagingRecordsData as unknown as StagingDiscoveryRecord[];
+    const payloads =
+      customPayloads ??
+      buildDiscoveryPayloadsForSource(source, stagingList, cis, nowIso);
+
+    const result = reconcileRecords(payloads, reconciliationRules, cis, {
+      discoverySources,
+      nowIso,
+      company: activeTenant,
+      companyId: compId,
+      sysDomain: compDomain,
+    });
+
+    // Apply creates & updates to CI list deterministically
+    let nextIdNum = 1000 + cis.length;
+    const createdCIs: CIItem[] = result.toCreate.map((cand) => {
+      nextIdNum += 1;
+      const newId = cand.proposedCI.id || `CI-${nextIdNum}`;
+      return {
+        ...cand.proposedCI,
+        id: newId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+    });
+
+    const updatesById = new Map(
+      result.toUpdate.map((u) => [u.existingCiId, u.mergedCI])
+    );
+    const updatedCIsList = [
+      ...createdCIs,
+      ...cis.map((c) => updatesById.get(c.id) || c),
+    ];
+
+    setCis(updatedCIsList);
+
+    // Per-CI audit logs
+    createdCIs.forEach((created) => {
+      logAudit(
+        created.id,
+        created.name,
+        "lifecycleStatus",
+        "None",
+        created.lifecycleStatus,
+        source.name,
+        "Create",
+        jobId
+      );
+    });
+    result.toUpdate.forEach((upd) => {
+      if (upd.diffs.length === 0) {
+        logAudit(
+          upd.existingCiId,
+          upd.ciName,
+          "lastDiscovered",
+          "—",
+          nowIso,
+          source.name,
+          "Reconcile",
+          jobId
+        );
+      } else {
+        upd.diffs.forEach((d) => {
+          logAudit(
+            upd.existingCiId,
+            upd.ciName,
+            d.field,
+            d.before,
+            d.after,
+            source.name,
+            "Reconcile",
+            jobId
+          );
+        });
+      }
+    });
+
+    // Convert conflicts into Data Quality Tasks
+    if (result.conflicts.length > 0) {
+      const existingTaskKeys = new Set(
+        dataQualityTasks
+          .filter((t) => t.status === "Pending" || t.status === "Awaiting owner acceptance")
+          .map((t) => `${t.ciId}:${t.issueType}:${t.diff?.field || ""}`)
+      );
+      const newTasks: DataQualityTask[] = [];
+      result.conflicts.forEach((conflict, idx) => {
+        const key = `${conflict.existingCiId}:${conflict.issueType}:${conflict.field}`;
+        if (existingTaskKeys.has(key)) return;
+        existingTaskKeys.add(key);
+        newTasks.push({
+          id: `DQ-REC-${jobNum}-${idx + 1}`,
+          ciId: conflict.existingCiId,
+          ciName: conflict.ciName,
+          ciClass: conflict.ciClass,
+          issueType: conflict.issueType,
+          proposedFix: conflict.proposedFix,
+          confidence: conflict.confidence,
+          approver: "Elena Rostova (Data Steward)",
+          status: "Pending",
+          severity: conflict.severity,
+          createdAt: nowIso,
+          diff: {
+            field: conflict.field,
+            before: conflict.currentValue,
+            after: conflict.incomingValue,
+          },
+        });
+      });
+      if (newTasks.length > 0) {
+        setDataQualityTasks((prev) => [...newTasks, ...prev]);
+      }
+    }
+
+    // Add newly discovered relationships as pending-review edges
+    if (result.discoveredRelationships.length > 0) {
+      const allById = new Map(updatedCIsList.map((c) => [c.id, c]));
+      const existingEdgeKeys = new Set(
+        relationships.map(
+          (r) => `${r.parentCiId}:${r.childCiId}:${r.relationshipType}`
+        )
+      );
+      const pendingEdges: CIRelationship[] = [];
+      let relSeq = relationships.length;
+      result.discoveredRelationships.forEach((rel) => {
+        const parent = allById.get(rel.parentCiId);
+        const child = allById.get(rel.childCiId);
+        if (!parent || !child) return;
+        const edgeKey = `${parent.id}:${child.id}:${rel.relationshipType}`;
+        if (existingEdgeKeys.has(edgeKey)) return;
+        existingEdgeKeys.add(edgeKey);
+        relSeq += 1;
+        pendingEdges.push({
+          id: `REL-DISC-${jobNum}-${relSeq}`,
+          parentCiId: parent.id,
+          parentCiName: parent.name,
+          parentCiClass: parent.ciClass,
+          childCiId: child.id,
+          childCiName: child.name,
+          childCiClass: child.ciClass,
+          relationshipType: rel.relationshipType,
+          direction: rel.direction,
+          criticalityWeight: rel.criticalityWeight,
+          notes: rel.notes,
+          createdAt: nowIso,
+          source: "discovered",
+          confidence: rel.confidence,
+          lastSeen: nowIso,
+          status: "pending-review",
+        });
+      });
+      if (pendingEdges.length > 0) {
+        setRelationships((prev) => [...pendingEdges, ...prev]);
+      }
+    }
+
+    const runResultStatus: DiscoveryRunRecord["result"] =
+      result.conflicts.length > 0 ? "Partial" : "Success";
 
     const runRecord: DiscoveryRunRecord = {
       id: jobId,
@@ -1579,29 +1948,39 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       actor: resolvedActor,
       startedAt: nowIso,
       completedAt: nowIso,
-      durationSec: 12,
-      result: "Success",
-      created: 0,
-      updated: 0,
-      unchanged: matchedCIsCount,
-      conflicts: 0,
+      durationSec: 8 + payloads.length,
+      result: runResultStatus,
+      created: createdCIs.length,
+      updated: result.toUpdate.length,
+      unchanged: result.unchanged.length,
+      conflicts: result.conflicts.length,
       retired: 0,
       errors: 0,
     };
 
-    setDiscoveryRuns((prev) => [runRecord, ...prev]);
+    const nextRuns = [runRecord, ...discoveryRuns];
+    setDiscoveryRuns(nextRuns);
     setDiscoverySources((prev) =>
-      prev.map((s) =>
-        s.id === sourceId
-          ? {
-              ...s,
-              lastRun: nowIso,
-              result: "Success",
-            }
-          : s
-      )
+      prev.map((s) => {
+        if (s.id !== sourceId) return s;
+        const derived = deriveDiscoverySourceStats(
+          { ...s, lastRun: nowIso },
+          updatedCIsList,
+          nextRuns,
+          dataQualityTasks,
+          prev
+        );
+        return {
+          ...s,
+          lastRun: nowIso,
+          result: runResultStatus,
+          cisDiscovered: derived.cisDiscovered,
+          cisUpdated: derived.cisUpdated ?? 0,
+        };
+      })
     );
 
+    // One summary audit entry for the discovery scan
     logAudit(
       source.id,
       source.name,
@@ -1614,9 +1993,11 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     );
 
     showToast(
-      "success",
+      runRecord.conflicts > 0 ? "warning" : "success",
       "Discovery Scan Completed",
-      `${source.name} (${jobId}): ${runRecord.created} created, ${runRecord.updated} updated, ${runRecord.unchanged} unchanged.`
+      `${source.name} (${jobId}): ${runRecord.created} created, ${runRecord.updated} updated, ${runRecord.unchanged} unchanged${
+        runRecord.conflicts > 0 ? `, ${runRecord.conflicts} conflicts queued` : ""
+      }.`
     );
 
     return runRecord;

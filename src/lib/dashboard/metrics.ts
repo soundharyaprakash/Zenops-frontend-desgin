@@ -17,6 +17,10 @@ import {
   DiscoverySourceRecord,
 } from "@/lib/discovery/sourceRecord";
 import { isCIStale, hasOwner } from "@/lib/cmdb-metrics";
+import {
+  dashboardAttestationMetrics,
+  type DashboardAttestationMetrics,
+} from "../attestation/selectors";
 
 export {
   HEALTH_BANDS,
@@ -142,10 +146,11 @@ export interface DashboardMetricsResult {
   duplicateSuspectsCount: number;
   duplicateRate: number;
 
-  // New Metrics (Requirement 22)
+  // New Metrics (Requirement 22 + Real Attestation Selectors)
   relationshipCoveragePct: number;
   orphanCICount: number;
   attestationCompletionPct: number;
+  attestationMetrics: DashboardAttestationMetrics;
   teamOwnerCoverage: TeamOwnerCoverage[];
 
   // Architecture breakdown (Sums to 100% with Uncategorized)
@@ -474,14 +479,13 @@ export function getDashboardMetrics(
     }));
   }
 
-  // 9. Attestation completion % (New Metrics Item 22)
-  const attestationCompletionPct =
-    attestationCampaigns.length > 0
-      ? Math.round(
-          attestationCampaigns.reduce((acc, c) => acc + (c.completionPercentage || 0), 0) /
-            attestationCampaigns.length
-        )
-      : 84;
+  // 9. Attestation metrics derived from real per-CI items
+  const attestationMetrics = dashboardAttestationMetrics(
+    attestationCampaigns,
+    filteredCIs,
+    tenantName || undefined
+  );
+  const attestationCompletionPct = attestationMetrics.completionPct;
 
   // 10. Owner coverage by team (New Metrics Item 22)
   const teamMap = new Map<string, { total: number; owned: number }>();
@@ -704,6 +708,7 @@ export function getDashboardMetrics(
     relationshipCoveragePct,
     orphanCICount,
     attestationCompletionPct,
+    attestationMetrics,
     teamOwnerCoverage,
 
     architectureSegments,

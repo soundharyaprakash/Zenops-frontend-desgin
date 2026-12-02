@@ -28,6 +28,8 @@ import {
   Upload,
   Network,
   Users,
+  ShieldCheck,
+  RefreshCw,
 } from "lucide-react";
 import { KpiCard } from "@/components/cmdb/KpiCard";
 import { DashboardCharts } from "@/components/cmdb/DashboardCharts";
@@ -443,21 +445,20 @@ export function CMDBDashboardView() {
               }}
             />
 
-            {/* New Metric 2: Attestation completion */}
+            {/* New Metric 2: Quarterly Attestation Coverage */}
             <KpiCard
-              title="Attestation Completion"
-              value={`${dashboardData.attestationCompletionPct}%`}
-              subtitle="Confirmed this quarter"
+              title="Quarterly Attestation Coverage"
+              value={`${dashboardData.attestationMetrics.quarterlyCoveragePct}%`}
+              subtitle={`${dashboardData.attestationMetrics.confirmedThisQuarterCount} of ${dashboardData.attestationMetrics.inScopeCIsCount} in-scope CIs`}
               icon={CheckCircle}
               target="90%+"
               accentColor="success"
-              trend={{ value: "+12% this month", direction: "up", sentiment: "positive" }}
-              progressPercent={dashboardData.attestationCompletionPct}
+              progressPercent={dashboardData.attestationMetrics.quarterlyCoveragePct}
               onClick={() => router.push("/attestation-campaigns")}
               infoHint={{
-                concept: "Quarterly certification campaign completion rate by designated infrastructure owners.",
-                whyItMatters: "Ensures compliance and keeps ghost infrastructure out of production.",
-                target: "90%+ quarterly completion",
+                concept: "Percentage of active in-scope CIs confirmed live within the valid 90-day quarterly attestation window.",
+                whyItMatters: "Measures true compliance coverage rather than raw campaign closure rate.",
+                target: "90%+ quarterly coverage",
               }}
             />
 
@@ -498,6 +499,74 @@ export function CMDBDashboardView() {
             />
           </div>
         )}
+      </div>
+
+      {/* ----------------------------------------------------------------------- */}
+      {/* ATTESTATION GOVERNANCE METRICS (Real Per-CI Selectors) */}
+      {/* ----------------------------------------------------------------------- */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm sm:text-base font-bold text-text-default uppercase tracking-wider">
+              Attestation Governance
+            </h2>
+            <InfoHint
+              title="Attestation Governance"
+              concept="Live attestation progress derived from per-CI verification items across active and closed campaigns."
+              whyItMatters="Separates actual Confirmed CIs from Changed proposals, Retire requests, and Unattested or Overdue items."
+              target="90%+ Quarterly Attestation Coverage, 0 Overdue"
+            />
+          </div>
+          <Link
+            href="/attestation-campaigns"
+            className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
+          >
+            Open Campaigns <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+          <KpiCard
+            title="Active Campaigns"
+            value={dashboardData.attestationMetrics.activeCampaignsCount}
+            subtitle={`${dashboardData.attestationMetrics.closingCampaignsCount} in grace window • ${dashboardData.attestationMetrics.draftCampaignsCount} draft`}
+            icon={ShieldCheck}
+            accentColor="primary"
+            onClick={() => router.push("/attestation-campaigns")}
+          />
+
+          <KpiCard
+            title="Attestation Completion"
+            value={`${dashboardData.attestationMetrics.completionPct}%`}
+            subtitle={`Confirmed ${dashboardData.attestationMetrics.confirmedCount} • Changed ${dashboardData.attestationMetrics.changedCount} • Retire ${dashboardData.attestationMetrics.retireRequestCount}`}
+            icon={RefreshCw}
+            target="90%+"
+            accentColor={dashboardData.attestationMetrics.completionPct >= 80 ? "success" : "warning"}
+            progressPercent={dashboardData.attestationMetrics.completionPct}
+            onClick={() => router.push("/attestation-campaigns")}
+          />
+
+          <KpiCard
+            title="Pending & Overdue"
+            value={dashboardData.attestationMetrics.pendingCount}
+            subtitle={`${dashboardData.attestationMetrics.overdueCount} overdue past deadline`}
+            icon={AlertTriangle}
+            target="0 overdue"
+            accentColor={dashboardData.attestationMetrics.overdueCount > 0 ? "danger" : "success"}
+            onClick={() => router.push("/attestation-campaigns")}
+          />
+
+          <KpiCard
+            title="Quarterly Coverage"
+            value={`${dashboardData.attestationMetrics.quarterlyCoveragePct}%`}
+            subtitle={`${dashboardData.attestationMetrics.confirmedThisQuarterCount} / ${dashboardData.attestationMetrics.inScopeCIsCount} in-scope CIs confirmed`}
+            icon={CheckCircle}
+            target="90%+"
+            accentColor="teal"
+            progressPercent={dashboardData.attestationMetrics.quarterlyCoveragePct}
+            onClick={() => router.push("/attestation-campaigns")}
+          />
+        </div>
       </div>
 
       {/* ----------------------------------------------------------------------- */}

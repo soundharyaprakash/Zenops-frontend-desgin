@@ -49,8 +49,8 @@ export function DashboardCharts() {
     auditHistory,
     selectedEnvironment,
     activeTenant,
+    currentUser,
     triggerDiscoveryRun,
-    showToast,
   } = useCMDB();
 
   const [triggeringSource, setTriggeringSource] = useState<string | null>(null);
@@ -116,17 +116,12 @@ export function DashboardCharts() {
     },
   ];
 
-  const handleTriggerRun = (sourceId: string, sourceName: string) => {
+  const handleTriggerRun = (sourceId: string, _sourceName: string) => {
     setTriggeringSource(sourceId);
+    triggerDiscoveryRun(sourceId, currentUser?.name || "CMDB Administrator");
     setTimeout(() => {
-      triggerDiscoveryRun(sourceId);
       setTriggeringSource(null);
-      showToast(
-        "success",
-        "Discovery Sync Completed",
-        `${sourceName} scanned and updated live estate telemetry.`
-      );
-    }, 900);
+    }, 300);
   };
 
   return (

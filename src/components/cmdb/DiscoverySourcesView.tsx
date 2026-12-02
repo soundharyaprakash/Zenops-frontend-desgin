@@ -71,14 +71,12 @@ import {
   UNCOVERED_DOMAINS,
   UncoveredDomain,
 } from "@/lib/discovery/sourceRecord";
-import { logAuditEvent } from "@/lib/governance/dataQuality";
 import { PrimaryButton } from "@/components/shared";
 
 export function DiscoverySourcesView() {
   const {
     cis,
     activeTenant,
-    userRole,
     currentUser,
     showToast,
     triggerDiscoveryRun,
@@ -259,67 +257,42 @@ export function DiscoverySourcesView() {
     setActiveScanSourceId(source.id);
     setScanState("queued");
 
-    // Audit log event for trigger (Priority 2, Item 9)
-    logAuditEvent({
-      who: currentUser?.name || "Discovery Admin",
-      role: userRole || "Discovery / Integration Admin",
-      task: `DSC-SCAN-${source.id}`,
-      ci: { id: source.id, name: source.name },
-      oldValue: "idle",
-      newValue: "scan_triggered",
-      allowed: true,
-      reason: `Out-of-band immediate discovery sync triggered for ${source.name}`,
-    });
-    triggerDiscoveryRun(source.id);
+    const runResult = triggerDiscoveryRun(source.id, currentUser?.name || "Discovery Admin");
+    setScanState("running");
 
-    showToast("info", "Discovery Sync Queued", `Pipeline job queued for ${source.name}...`);
+    const nowIso = runResult?.completedAt || new Date().toISOString();
+    const newRunItem: RunHistoryItem = {
+      jobId: runResult?.id || `JOB-${source.id.replace("DSC-", "")}-1001`,
+      startedAt: runResult?.startedAt || nowIso,
+      durationSec: runResult?.durationSec ?? 12,
+      result: runResult?.result || "Success",
+      created: runResult?.created ?? 0,
+      updated: runResult?.updated ?? 0,
+      unchanged: runResult?.unchanged ?? source.cisDiscovered,
+      retired: runResult?.retired ?? 0,
+      failed: runResult?.errors ?? 0,
+      errors: runResult?.errors ?? 0,
+    };
 
-    // Flip to running after 500ms
-    setTimeout(() => {
-      setScanState("running");
-    }, 600);
+    setSources((prev) =>
+      prev.map((item) => {
+        if (item.id === source.id) {
+          const nextRunMs = Date.now() + item.cadence.intervalMinutes * 60 * 1000;
+          return {
+            ...item,
+            lastRun: newRunItem,
+            runHistory: [newRunItem, ...item.runHistory.slice(0, 9)],
+            nextRunAt: new Date(nextRunMs).toISOString(),
+            cisDiscovered: item.cisDiscovered + newRunItem.created,
+            cisUpdated: item.cisUpdated + newRunItem.updated,
+          };
+        }
+        return item;
+      })
+    );
 
-    // Finish run after 1800ms
-    setTimeout(() => {
-      const nowIso = new Date().toISOString();
-      const newRunItem: RunHistoryItem = {
-        jobId: `JOB-${source.id.replace("DSC-", "")}-${Math.floor(1000 + Math.random() * 9000)}`,
-        startedAt: nowIso,
-        durationSec: Math.floor(45 + Math.random() * 60),
-        result: "Success",
-        created: Math.floor(2 + Math.random() * 10),
-        updated: Math.floor(15 + Math.random() * 30),
-        unchanged: source.cisDiscovered - 15,
-        retired: 0,
-        failed: 0,
-        errors: 0,
-      };
-
-      setSources((prev) =>
-        prev.map((item) => {
-          if (item.id === source.id) {
-            const nextRunMs = Date.now() + item.cadence.intervalMinutes * 60 * 1000;
-            return {
-              ...item,
-              lastRun: newRunItem,
-              runHistory: [newRunItem, ...item.runHistory.slice(0, 9)],
-              nextRunAt: new Date(nextRunMs).toISOString(),
-              cisDiscovered: item.cisDiscovered + newRunItem.created,
-              cisUpdated: item.cisUpdated + newRunItem.updated,
-            };
-          }
-          return item;
-        })
-      );
-
-      setActiveScanSourceId(null);
-      setScanState("idle");
-      showToast(
-        "success",
-        "Discovery Synchronization Completed",
-        `Synchronized ${source.name}: +${newRunItem.created} created, ${newRunItem.updated} updated, 0 errors.`
-      );
-    }, 2200);
+    setActiveScanSourceId(null);
+    setScanState("idle");
   };
 
   // Handler: Pause / Disable Source (Priority 2, Item 10)
@@ -336,18 +309,6 @@ export function DiscoverySourcesView() {
       prev.map((s) => (s.id === source.id ? { ...s, state: newState, pauseReason: fullReason } : s))
     );
 
-    // Log to audit trail (Priority 2, Item 10)
-    logAuditEvent({
-      who: currentUser?.name || "Discovery Admin",
-      role: userRole || "Discovery / Integration Admin",
-      task: `DSC-STATE-${source.id}`,
-      ci: { id: source.id, name: source.name },
-      oldValue: source.state,
-      newValue: newState,
-      allowed: true,
-      reason: `Connector ${newState} by admin. Reason: ${fullReason}`,
-    });
-
     showToast(
       "warning",
       `Connector ${isDisable ? "Disabled" : "Paused"}`,
@@ -362,17 +323,6 @@ export function DiscoverySourcesView() {
     setSources((prev) =>
       prev.map((s) => (s.id === source.id ? { ...s, state: "active", pauseReason: undefined } : s))
     );
-
-    logAuditEvent({
-      who: currentUser?.name || "Discovery Admin",
-      role: userRole || "Discovery / Integration Admin",
-      task: `DSC-RESUME-${source.id}`,
-      ci: { id: source.id, name: source.name },
-      oldValue: source.state,
-      newValue: "active",
-      allowed: true,
-      reason: "Connector resumed from maintenance state",
-    });
 
     showToast("success", "Connector Resumed", `${source.name} has resumed active discovery ingestion.`);
   };
@@ -468,17 +418,6 @@ export function DiscoverySourcesView() {
     };
 
     setSources((prev) => [newRecord, ...prev]);
-
-    logAuditEvent({
-      who: currentUser?.name || "Discovery Admin",
-      role: userRole || "Discovery / Integration Admin",
-      task: `DSC-ADD-${newId}`,
-      ci: { id: newId, name: newRecord.name },
-      oldValue: "none",
-      newValue: "created",
-      allowed: true,
-      reason: `New ${newRecord.type} connector registered via Vault pointer reference: ${newRecord.credential.secretRef}`,
-    });
 
     showToast("success", "Discovery Source Registered", `Added connector "${newRecord.name}" successfully.`);
     setIsAddWizardOpen(false);

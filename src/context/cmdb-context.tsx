@@ -1,10 +1,11 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useMemo } from "react";
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from "react";
 import {
   CIItem,
   CIRelationship,
   DiscoverySource,
+  DiscoveryRunRecord,
   ReconciliationRule,
   DataQualityTask,
   AttestationCampaign,
@@ -95,6 +96,7 @@ interface CMDBContextType {
   cis: CIItem[];
   relationships: CIRelationship[];
   discoverySources: DiscoverySource[];
+  discoveryRuns: DiscoveryRunRecord[];
   reconciliationRules: ReconciliationRule[];
   dataQualityTasks: DataQualityTask[];
   attestationCampaigns: AttestationCampaign[];
@@ -137,7 +139,7 @@ interface CMDBContextType {
   bulkApplyEligibleTasks: (threshold?: number, actor?: string) => { count: number; appliedIds: string[] };
 
   // Discovery Sources & Reconciliation Rules
-  triggerDiscoveryRun: (sourceId: string) => void;
+  triggerDiscoveryRun: (sourceId: string, actor?: string) => DiscoveryRunRecord | null;
   addReconciliationRule: (rule: ReconciliationRule) => void;
   updateReconciliationRule: (
     ruleId: string,
@@ -270,10 +272,35 @@ const CMDBContext = createContext<CMDBContextType | undefined>(undefined);
 
 const STORAGE_KEY_PREFIX = "zenops_cmdb_";
 
+function buildInitialDiscoveryRuns(sources: DiscoverySource[]): DiscoveryRunRecord[] {
+  return sources.map((src, idx) => ({
+    id: `JOB-${src.id.replace("DSC-", "")}-${1000 + idx + 1}`,
+    sourceId: src.id,
+    sourceName: src.name,
+    actor: "Scheduled Pipeline",
+    startedAt: src.lastRun,
+    completedAt: src.lastRun,
+    durationSec: 45 + idx * 12,
+    result: src.result === "In Progress" ? "Success" : src.result,
+    created: 0,
+    updated: 0,
+    unchanged: 0,
+    conflicts: 0,
+    retired: 0,
+    errors: src.result === "Failed" ? 3 : 0,
+    ...(src.result === "Failed" ? { errorMessage: "Auth check failed during scheduled run" } : {}),
+  }));
+}
+
 export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const [cis, setCis] = useState<CIItem[]>(INITIAL_CIS);
   const [relationships, setRelationships] = useState<CIRelationship[]>(INITIAL_RELATIONSHIPS);
   const [discoverySources, setDiscoverySources] = useState<DiscoverySource[]>(INITIAL_DISCOVERY_SOURCES);
+  const [discoveryRuns, setDiscoveryRuns] = useState<DiscoveryRunRecord[]>(() =>
+    buildInitialDiscoveryRuns(INITIAL_DISCOVERY_SOURCES)
+  );
+  const [loadedSourcesTenant, setLoadedSourcesTenant] = useState<string | null>(null);
+  const auditSeqRef = useRef(0);
   const [reconciliationRules, setReconciliationRules] = useState<ReconciliationRule[]>(INITIAL_RECONCILIATION_RULES);
   const [dataQualityTasks, setDataQualityTasks] = useState<DataQualityTask[]>(() =>
     enrichAndReconcileTasks(INITIAL_DATA_QUALITY_TASKS, INITIAL_CIS)
@@ -491,10 +518,12 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     };
   }, [activeTenant]);
 
-  // Load reconciliation rules per tenant
+  // Load reconciliation rules, discovery sources, and discovery runs per tenant
   useEffect(() => {
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    setLoadedSourcesTenant(null);
     try {
-      const rulesKey = `${STORAGE_KEY_PREFIX}rules_${activeTenant.replace(/\s+/g, "_")}`;
+      const rulesKey = `${STORAGE_KEY_PREFIX}rules_${tenantSlug}`;
       const storedRules = localStorage.getItem(rulesKey);
       if (storedRules) {
         setReconciliationRules(JSON.parse(storedRules));
@@ -504,6 +533,27 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     } catch {
       setReconciliationRules(INITIAL_RECONCILIATION_RULES);
     }
+
+    try {
+      const sourcesKey = `${STORAGE_KEY_PREFIX}sources_${tenantSlug}`;
+      const runsKey = `${STORAGE_KEY_PREFIX}runs_${tenantSlug}`;
+      const storedSources = localStorage.getItem(sourcesKey);
+      const parsedSources: DiscoverySource[] = storedSources
+        ? JSON.parse(storedSources)
+        : INITIAL_DISCOVERY_SOURCES;
+      setDiscoverySources(parsedSources);
+
+      const storedRuns = localStorage.getItem(runsKey);
+      if (storedRuns) {
+        setDiscoveryRuns(JSON.parse(storedRuns));
+      } else {
+        setDiscoveryRuns(buildInitialDiscoveryRuns(parsedSources));
+      }
+    } catch {
+      setDiscoverySources(INITIAL_DISCOVERY_SOURCES);
+      setDiscoveryRuns(buildInitialDiscoveryRuns(INITIAL_DISCOVERY_SOURCES));
+    }
+    setLoadedSourcesTenant(activeTenant);
   }, [activeTenant]);
 
   // Save changes to localStorage per tenant
@@ -514,6 +564,10 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       const tenantKey = `${STORAGE_KEY_PREFIX}cis_${tenantSlug}`;
       localStorage.setItem(tenantKey, JSON.stringify(cis));
       localStorage.setItem(`${STORAGE_KEY_PREFIX}rules_${tenantSlug}`, JSON.stringify(reconciliationRules));
+      if (loadedSourcesTenant === activeTenant) {
+        localStorage.setItem(`${STORAGE_KEY_PREFIX}sources_${tenantSlug}`, JSON.stringify(discoverySources));
+        localStorage.setItem(`${STORAGE_KEY_PREFIX}runs_${tenantSlug}`, JSON.stringify(discoveryRuns));
+      }
       localStorage.setItem(`${STORAGE_KEY_PREFIX}rels`, JSON.stringify(relationships));
       localStorage.setItem(`${STORAGE_KEY_PREFIX}dq`, JSON.stringify(dataQualityTasks));
       localStorage.setItem(`${STORAGE_KEY_PREFIX}aud`, JSON.stringify(auditHistory));
@@ -534,6 +588,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     cis,
     activeTenant,
     reconciliationRules,
+    discoverySources,
+    discoveryRuns,
+    loadedSourcesTenant,
     relationships,
     dataQualityTasks,
     auditHistory,
@@ -644,7 +701,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
   const getCIById = (id: string) => cis.find((c) => c.id === id);
 
-  // Helper to add audit record
+  // Helper to add audit record (deterministic ID sequence)
   const logAudit = (
     ciId: string,
     ciName: string,
@@ -655,8 +712,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     changeType: CIAuditHistory["changeType"] = "Update",
     changeRecord?: string
   ) => {
+    auditSeqRef.current += 1;
     const newRecord: CIAuditHistory = {
-      id: `AUD-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      id: `AUD-${Date.now()}-${auditSeqRef.current}`,
       ciId,
       ciName,
       fieldChanged,
@@ -1478,33 +1536,68 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     return { count: eligible.length, appliedIds };
   };
 
-  // Discovery Run
-  const triggerDiscoveryRun = (sourceId: string) => {
+  // Discovery Run (writes run record + persisted auditHistory entry; Phase 3 wires full reconcileRecords pipeline)
+  const triggerDiscoveryRun = (sourceId: string, actor?: string): DiscoveryRunRecord | null => {
+    const source = discoverySources.find((s) => s.id === sourceId);
+    if (!source) return null;
+
+    const resolvedActor = actor || session?.name || "Discovery Admin";
+    const nowIso = new Date().toISOString();
+    const jobNum = 1000 + discoveryRuns.length + 1;
+    const jobId = `JOB-${source.id.replace("DSC-", "")}-${jobNum}`;
+
+    const matchedCIsCount = cis.filter(
+      (c) => c.discoverySource === source.name
+    ).length;
+
+    const runRecord: DiscoveryRunRecord = {
+      id: jobId,
+      sourceId: source.id,
+      sourceName: source.name,
+      actor: resolvedActor,
+      startedAt: nowIso,
+      completedAt: nowIso,
+      durationSec: 12,
+      result: "Success",
+      created: 0,
+      updated: 0,
+      unchanged: matchedCIsCount,
+      conflicts: 0,
+      retired: 0,
+      errors: 0,
+    };
+
+    setDiscoveryRuns((prev) => [runRecord, ...prev]);
     setDiscoverySources((prev) =>
       prev.map((s) =>
-        s.id === sourceId ? { ...s, result: "In Progress" } : s
+        s.id === sourceId
+          ? {
+              ...s,
+              lastRun: nowIso,
+              result: "Success",
+            }
+          : s
       )
     );
-    showToast("info", "Discovery Triggered", "Starting automated discovery pipeline job...");
 
-    setTimeout(() => {
-      setDiscoverySources((prev) =>
-        prev.map((s) => {
-          if (s.id === sourceId) {
-            const added = Math.floor(Math.random() * 20) + 5;
-            return {
-              ...s,
-              lastRun: new Date().toISOString(),
-              result: "Success",
-              cisDiscovered: s.cisDiscovered + added,
-              cisUpdated: s.cisUpdated + Math.floor(added / 2),
-            };
-          }
-          return s;
-        })
-      );
-      showToast("success", "Discovery Completed", "CMDB synchronization finished successfully.");
-    }, 1800);
+    logAudit(
+      source.id,
+      source.name,
+      "discoveryScan",
+      source.lastRun || "idle",
+      `Scan ${jobId} completed: created ${runRecord.created}, updated ${runRecord.updated}, unchanged ${runRecord.unchanged}`,
+      resolvedActor,
+      "Reconcile",
+      jobId
+    );
+
+    showToast(
+      "success",
+      "Discovery Scan Completed",
+      `${source.name} (${jobId}): ${runRecord.created} created, ${runRecord.updated} updated, ${runRecord.unchanged} unchanged.`
+    );
+
+    return runRecord;
   };
 
   // Attestations (per-CI item model, lifecycle, owner review, approvals, delegation)
@@ -2732,6 +2825,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         cis,
         relationships,
         discoverySources,
+        discoveryRuns,
         reconciliationRules,
         dataQualityTasks,
         attestationCampaigns,

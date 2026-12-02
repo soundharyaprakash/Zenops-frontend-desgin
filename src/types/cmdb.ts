@@ -424,6 +424,24 @@ export interface DiscoverySource {
   status: "Active" | "Paused" | "Error";
 }
 
+export interface DiscoveryRunRecord {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  actor: string;
+  startedAt: string;
+  completedAt: string;
+  durationSec: number;
+  result: "Success" | "Partial" | "Failed";
+  created: number;
+  updated: number;
+  unchanged: number;
+  conflicts: number;
+  retired: number;
+  errors: number;
+  errorMessage?: string;
+}
+
 export interface ReconciliationRule {
   id: string;
   name: string;

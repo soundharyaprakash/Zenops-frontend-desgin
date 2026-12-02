@@ -15,7 +15,13 @@ import {
   OwnerDelegation,
   CIAuditHistory,
   DashboardMetrics,
+  StagingDiscoveryRecord,
 } from "@/types/cmdb";
+import stagingRecordsData from "@/data/staging-records.json";
+import {
+  backfillCISources,
+  computeEstateDiscoveryCoverage,
+} from "@/lib/discovery/sourceSelectors";
 import {
   INITIAL_CIS,
   INITIAL_RELATIONSHIPS,
@@ -398,14 +404,27 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           return updated;
         });
 
-        // One-time sync of any newly seeded CIs missing from stale localStorage caches
+        // One-time sync of any newly seeded CIs missing from stale localStorage caches & backfill sources
+        const backfillSeedList = backfillCISources(
+          hydrated,
+          stagingRecordsData as unknown as StagingDiscoveryRecord[],
+          INITIAL_DISCOVERY_SOURCES
+        );
+        if (hydrated.some((c, idx) => (c.sources?.length ?? 0) !== (backfillSeedList[idx].sources?.length ?? 0))) {
+          hydrated = backfillSeedList;
+          hasChanges = true;
+        }
         const seedVersion = localStorage.getItem(seedVersionKey);
         if (seedVersion !== "2") {
           CMDBService.fetchCIs(activeTenant).then((seededCIs) => {
             if (!isCurrent) return;
             const existingIds = new Set(hydrated.map((c) => c.id));
             const missingSeeded = (seededCIs || []).filter((c) => !existingIds.has(c.id));
-            const nextList = missingSeeded.length > 0 ? [...hydrated, ...missingSeeded] : hydrated;
+            const nextList = backfillCISources(
+              missingSeeded.length > 0 ? [...hydrated, ...missingSeeded] : hydrated,
+              stagingRecordsData as unknown as StagingDiscoveryRecord[],
+              INITIAL_DISCOVERY_SOURCES
+            );
             try {
               if (missingSeeded.length > 0) {
                 localStorage.setItem(tenantKey, JSON.stringify(nextList));
@@ -680,6 +699,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const completenessScore = Math.round((completeCount / total) * 100);
 
     const attStats = dashboardAttestationMetrics(attestationCampaigns, cis, activeTenant);
+    const derivedCoverage = computeEstateDiscoveryCoverage(cis, discoverySources) ?? 0;
 
     return {
       totalCIs: total,
@@ -694,10 +714,10 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       missingOwnerPercent,
       attestationCompletion: attStats.completionPct,
       completenessScore,
-      discoveryCoverage: 92,
+      discoveryCoverage: derivedCoverage,
       impactAccuracy: 9,
     };
-  }, [cis, dataQualityTasks, attestationCampaigns, activeTenant]);
+  }, [cis, dataQualityTasks, attestationCampaigns, activeTenant, discoverySources]);
 
   const getCIById = (id: string) => cis.find((c) => c.id === id);
 
@@ -1547,7 +1567,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const jobId = `JOB-${source.id.replace("DSC-", "")}-${jobNum}`;
 
     const matchedCIsCount = cis.filter(
-      (c) => c.discoverySource === source.name
+      (c) =>
+        c.sources?.some((srcLink) => srcLink.sourceId === source.id) ||
+        c.discoverySource === source.name
     ).length;
 
     const runRecord: DiscoveryRunRecord = {

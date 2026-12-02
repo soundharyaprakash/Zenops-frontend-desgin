@@ -76,6 +76,9 @@ import { PrimaryButton } from "@/components/shared";
 export function DiscoverySourcesView() {
   const {
     cis,
+    discoverySources,
+    discoveryRuns,
+    dataQualityTasks,
     activeTenant,
     currentUser,
     showToast,
@@ -107,10 +110,11 @@ export function DiscoverySourcesView() {
     }
   };
 
-  // Master source list initialized from the single canonical model (Priority 1, Item 1 & 2)
-  const [sources, setSources] = useState<DiscoverySourceRecord[]>(() => {
-    return getCanonicalDiscoverySources(Date.now());
-  });
+  // UI overrides for paused/disabled state & custom wizard-registered sources
+  const [sourceOverrides, setSourceOverrides] = useState<
+    Record<string, { state: "active" | "paused" | "disabled"; pauseReason?: string }>
+  >({});
+  const [customSources, setCustomSources] = useState<DiscoverySourceRecord[]>([]);
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState("");
@@ -145,30 +149,41 @@ export function DiscoverySourcesView() {
     isTesting: false,
   });
 
-  // Re-evaluate health relative to current time
+  // Re-evaluate live source counts and health from CIs + discoveryRuns + dataQualityTasks
   const evaluatedSources = useMemo(() => {
     const nowMs = Date.now();
-    return sources.map((s) => {
+    const baseCanonical = getCanonicalDiscoverySources(nowMs, {
+      cis,
+      discoveryRuns,
+      discoverySources,
+      dataQualityTasks,
+    });
+    return [...customSources, ...baseCanonical].map((s) => {
+      const ov = sourceOverrides[s.id];
+      const state = ov ? ov.state : s.state;
+      const pauseReason = ov ? ov.pauseReason : s.pauseReason;
       const computed = computeSourceHealth(
         s.lastRun.result,
         s.lastRun.startedAt,
         s.cadence.intervalMinutes,
-        s.state,
-        s.pauseReason,
+        state,
+        pauseReason,
         s.lastRun.errorMessage,
         nowMs
       );
       return {
         ...s,
+        state,
+        pauseReason,
         health: computed.health,
         healthReason: computed.healthReason,
         badgeVariant: computed.badgeVariant,
         syncAgeMs: computed.syncAgeMs,
-        syncAgeText: computed.syncAgeText,
+        syncAgeText: s.lastRun.startedAt ? computed.syncAgeText : "-",
         nextRunText: formatNextRunTime(s.nextRunAt, nowMs),
       };
     });
-  }, [sources]);
+  }, [cis, discoveryRuns, discoverySources, dataQualityTasks, customSources, sourceOverrides]);
 
   // Aggregate Metrics (Priority 1, Item 3, 5, 6)
   const summaryKPIs = useMemo(() => {
@@ -257,42 +272,9 @@ export function DiscoverySourcesView() {
     setActiveScanSourceId(source.id);
     setScanState("queued");
 
-    const runResult = triggerDiscoveryRun(source.id, currentUser?.name || "Discovery Admin");
-    setScanState("running");
-
-    const nowIso = runResult?.completedAt || new Date().toISOString();
-    const newRunItem: RunHistoryItem = {
-      jobId: runResult?.id || `JOB-${source.id.replace("DSC-", "")}-1001`,
-      startedAt: runResult?.startedAt || nowIso,
-      durationSec: runResult?.durationSec ?? 12,
-      result: runResult?.result || "Success",
-      created: runResult?.created ?? 0,
-      updated: runResult?.updated ?? 0,
-      unchanged: runResult?.unchanged ?? source.cisDiscovered,
-      retired: runResult?.retired ?? 0,
-      failed: runResult?.errors ?? 0,
-      errors: runResult?.errors ?? 0,
-    };
-
-    setSources((prev) =>
-      prev.map((item) => {
-        if (item.id === source.id) {
-          const nextRunMs = Date.now() + item.cadence.intervalMinutes * 60 * 1000;
-          return {
-            ...item,
-            lastRun: newRunItem,
-            runHistory: [newRunItem, ...item.runHistory.slice(0, 9)],
-            nextRunAt: new Date(nextRunMs).toISOString(),
-            cisDiscovered: item.cisDiscovered + newRunItem.created,
-            cisUpdated: item.cisUpdated + newRunItem.updated,
-          };
-        }
-        return item;
-      })
-    );
-
-    setActiveScanSourceId(null);
+    triggerDiscoveryRun(source.id, currentUser?.name || "Discovery Admin");
     setScanState("idle");
+    setActiveScanSourceId(null);
   };
 
   // Handler: Pause / Disable Source (Priority 2, Item 10)
@@ -305,9 +287,10 @@ export function DiscoverySourcesView() {
       ? `${pauseReasonSelect}: ${pauseReasonText.trim()}`
       : pauseReasonSelect;
 
-    setSources((prev) =>
-      prev.map((s) => (s.id === source.id ? { ...s, state: newState, pauseReason: fullReason } : s))
-    );
+    setSourceOverrides((prev) => ({
+      ...prev,
+      [source.id]: { state: newState, pauseReason: fullReason },
+    }));
 
     showToast(
       "warning",
@@ -320,16 +303,17 @@ export function DiscoverySourcesView() {
 
   // Handler: Resume Source
   const handleResumeSource = (source: DiscoverySourceRecord) => {
-    setSources((prev) =>
-      prev.map((s) => (s.id === source.id ? { ...s, state: "active", pauseReason: undefined } : s))
-    );
+    setSourceOverrides((prev) => ({
+      ...prev,
+      [source.id]: { state: "active", pauseReason: undefined },
+    }));
 
     showToast("success", "Connector Resumed", `${source.name} has resumed active discovery ingestion.`);
   };
 
   // Handler: Complete Add Source Wizard (Priority 2, Item 11)
   const handleCompleteAddWizard = () => {
-    const newId = `DSC-0${sources.length + 1}`;
+    const newId = `DSC-${String(evaluatedSources.length + 1).padStart(2, "0")}`;
     const intervalMins =
       wizardData.schedule.includes("30")
         ? 30
@@ -361,34 +345,21 @@ export function DiscoverySourcesView() {
         description: `${wizardData.schedule}`,
         rawCadenceText: wizardData.schedule,
       },
-      priorityRank: sources.length + 1,
+      priorityRank: evaluatedSources.length + 1,
       winsFor: ["cloudTags", "status", "endpointUrl"],
       lastRun: {
         jobId: `JOB-${newId}-INIT`,
-        startedAt: nowIso,
-        durationSec: 42,
+        startedAt: "",
+        durationSec: 0,
         result: "Success",
-        created: 14,
-        updated: 8,
+        created: 0,
+        updated: 0,
         unchanged: 0,
         retired: 0,
         failed: 0,
         errors: 0,
       },
-      runHistory: [
-        {
-          jobId: `JOB-${newId}-INIT`,
-          startedAt: nowIso,
-          durationSec: 42,
-          result: "Success",
-          created: 14,
-          updated: 8,
-          unchanged: 0,
-          retired: 0,
-          failed: 0,
-          errors: 0,
-        },
-      ],
+      runHistory: [],
       nextRunAt: new Date(Date.now() + intervalMins * 60000).toISOString(),
       state: "active",
       credential: {
@@ -398,11 +369,14 @@ export function DiscoverySourcesView() {
         daysUntilExpiry: 90,
         authFailures: 0,
       },
-      cisDiscovered: 14,
-      cisUpdated: 8,
+      cisDiscovered: 0,
+      cisUpdated: 0,
+      cisUpdatedDisplay: "-",
+      coveragePct: cis.length > 0 ? 0 : null,
+      coverageDisplay: cis.length > 0 ? "0%" : "N/A",
       overlap: {
-        onlyThisSource: 10,
-        sharedWithOthers: 4,
+        onlyThisSource: 0,
+        sharedWithOthers: 0,
       },
       dataQuality: {
         conflictsCount: 0,
@@ -410,14 +384,14 @@ export function DiscoverySourcesView() {
         missingOwnerCount: 0,
       },
       health: "Healthy",
-      healthReason: "Newly registered discovery source",
+      healthReason: "Newly registered discovery source (awaiting first run)",
       badgeVariant: "success",
       syncAgeMs: 0,
-      syncAgeText: "Just now",
+      syncAgeText: "-",
       nextRunText: `Next run in ${formatDurationMinutes(intervalMins)}`,
     };
 
-    setSources((prev) => [newRecord, ...prev]);
+    setCustomSources((prev) => [newRecord, ...prev]);
 
     showToast("success", "Discovery Source Registered", `Added connector "${newRecord.name}" successfully.`);
     setIsAddWizardOpen(false);
@@ -446,7 +420,7 @@ export function DiscoverySourcesView() {
               Discovery Sources & Connectors
             </h1>
             <Lozenge appearance="bold" variant="info" size="sm">
-              {sources.length} Configured Sources
+              {evaluatedSources.length} Configured Sources
             </Lozenge>
             <span className="inline-flex items-center gap-1.5 text-xs text-text-muted bg-sunken px-2.5 py-0.5 rounded border border-border/60">
               <Lock className="w-3.5 h-3.5 text-text-muted" />
@@ -830,7 +804,7 @@ export function DiscoverySourcesView() {
                         Refreshed (24h)
                       </span>
                       <span className="text-lg font-bold font-mono text-text-default block">
-                        {source.cisUpdated.toLocaleString()}
+                        {source.cisUpdatedDisplay ?? "-"}
                       </span>
                       <span className="text-xs text-text-muted leading-relaxed block">
                         attributes updated
@@ -862,7 +836,9 @@ export function DiscoverySourcesView() {
                     <div className="min-h-[38px] py-2 flex items-center justify-between gap-3">
                       <span className="text-xs text-text-muted shrink-0">Last Ingestion</span>
                       <span className="font-mono text-sm font-medium text-text-default text-right truncate">
-                        {source.syncAgeText} ({formatSourceTimestamp(source.lastRun.startedAt, tzMode)})
+                        {source.lastRun.startedAt
+                          ? `${source.syncAgeText} (${formatSourceTimestamp(source.lastRun.startedAt, tzMode)})`
+                          : "-"}
                       </span>
                     </div>
                     <div className="min-h-[38px] py-2 flex items-center justify-between gap-3">

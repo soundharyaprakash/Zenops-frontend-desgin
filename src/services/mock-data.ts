@@ -6,11 +6,17 @@ import {
   DataQualityTask,
   AttestationCampaign,
   CIAuditHistory,
+  StagingDiscoveryRecord,
 } from "../types/cmdb";
 import zendevTenantCIs from "../data/tenants/CMP_1001_ZENDEV.json";
+import stagingRecordsData from "../data/staging-records.json";
 import { buildSeededCampaignsForTenant } from "../lib/attestation/seed";
+import {
+  backfillCISources,
+  deriveDiscoverySourceStats,
+} from "../lib/discovery/sourceSelectors";
 
-export const INITIAL_CIS: CIItem[] = [
+const RAW_INITIAL_CIS: CIItem[] = [
   {
     id: "CI-1001",
     name: "prod-payment-api-srv",
@@ -2445,7 +2451,7 @@ export const INITIAL_RELATIONSHIPS: CIRelationship[] = [
   },
 ];
 
-export const INITIAL_DISCOVERY_SOURCES: DiscoverySource[] = [
+const RAW_DISCOVERY_SOURCES: DiscoverySource[] = [
   {
     id: "DSC-01",
     name: "AWS Discovery Connector",
@@ -2455,8 +2461,8 @@ export const INITIAL_DISCOVERY_SOURCES: DiscoverySource[] = [
     schedule: "Every 2 Hours",
     lastRun: "2026-11-11T14:00:00Z",
     result: "Success",
-    cisDiscovered: 1482,
-    cisUpdated: 341,
+    cisDiscovered: 0,
+    cisUpdated: 0,
     status: "Active",
   },
   {
@@ -2468,8 +2474,8 @@ export const INITIAL_DISCOVERY_SOURCES: DiscoverySource[] = [
     schedule: "Real-time Telemetry (Hourly Digest)",
     lastRun: "2026-11-11T15:00:00Z",
     result: "Success",
-    cisDiscovered: 489,
-    cisUpdated: 112,
+    cisDiscovered: 0,
+    cisUpdated: 0,
     status: "Active",
   },
   {
@@ -2481,8 +2487,8 @@ export const INITIAL_DISCOVERY_SOURCES: DiscoverySource[] = [
     schedule: "Every 30 Minutes",
     lastRun: "2026-11-11T15:30:00Z",
     result: "Success",
-    cisDiscovered: 890,
-    cisUpdated: 410,
+    cisDiscovered: 0,
+    cisUpdated: 0,
     status: "Active",
   },
   {
@@ -2494,8 +2500,8 @@ export const INITIAL_DISCOVERY_SOURCES: DiscoverySource[] = [
     schedule: "Every 6 Hours",
     lastRun: "2026-11-11T12:00:00Z",
     result: "Success",
-    cisDiscovered: 1204,
-    cisUpdated: 87,
+    cisDiscovered: 0,
+    cisUpdated: 0,
     status: "Active",
   },
   {
@@ -2507,8 +2513,8 @@ export const INITIAL_DISCOVERY_SOURCES: DiscoverySource[] = [
     schedule: "Daily at 02:00 UTC",
     lastRun: "2026-11-11T02:00:00Z",
     result: "Partial",
-    cisDiscovered: 320,
-    cisUpdated: 14,
+    cisDiscovered: 0,
+    cisUpdated: 0,
     status: "Active",
   },
   {
@@ -2520,11 +2526,78 @@ export const INITIAL_DISCOVERY_SOURCES: DiscoverySource[] = [
     schedule: "Daily at 04:00 UTC",
     lastRun: "2026-11-11T04:00:00Z",
     result: "Success",
-    cisDiscovered: 640,
-    cisUpdated: 95,
+    cisDiscovered: 0,
+    cisUpdated: 0,
+    status: "Active",
+  },
+  {
+    id: "DSC-07",
+    name: "Nmap Network Scanner",
+    type: "Network Scanner",
+    credentialsRef: "vault://secret/nmap/subnet-scanner-key",
+    scope: "Core Campus & DMZ Subnets (192.168.0.0/16)",
+    schedule: "Every 6 Hours",
+    lastRun: "2026-11-14T09:31:23Z",
+    result: "Partial",
+    cisDiscovered: 0,
+    cisUpdated: 0,
+    status: "Active",
+  },
+  {
+    id: "DSC-08",
+    name: "VMware vSphere Connector",
+    type: "Cloud Provider",
+    credentialsRef: "vault://secret/vmware/vcenter-readonly",
+    scope: "Private DC ESXi Hypervisor Clusters",
+    schedule: "Every 4 Hours",
+    lastRun: "2026-11-15T10:00:00Z",
+    result: "Success",
+    cisDiscovered: 0,
+    cisUpdated: 0,
+    status: "Active",
+  },
+  {
+    id: "DSC-09",
+    name: "Google Cloud Asset Inventory",
+    type: "Cloud Provider",
+    credentialsRef: "vault://secret/gcp/asset-viewer-sa",
+    scope: "GCP Analytics & Staging Projects",
+    schedule: "Every 2 Hours",
+    lastRun: "2026-11-15T11:00:00Z",
+    result: "Success",
+    cisDiscovered: 0,
+    cisUpdated: 0,
+    status: "Active",
+  },
+  {
+    id: "DSC-10",
+    name: "Datadog APM Agent",
+    type: "Agent-based",
+    credentialsRef: "vault://secret/datadog/api-app-keys",
+    scope: "Production Checkout & Microservice Tracing",
+    schedule: "Hourly Digest",
+    lastRun: "2026-11-16T04:43:23Z",
+    result: "Success",
+    cisDiscovered: 0,
+    cisUpdated: 0,
     status: "Active",
   },
 ];
+
+export const INITIAL_CIS: CIItem[] = backfillCISources(
+  RAW_INITIAL_CIS,
+  stagingRecordsData as unknown as StagingDiscoveryRecord[],
+  RAW_DISCOVERY_SOURCES
+);
+
+export const INITIAL_DISCOVERY_SOURCES: DiscoverySource[] = RAW_DISCOVERY_SOURCES.map((src) => {
+  const derived = deriveDiscoverySourceStats(src, INITIAL_CIS, [], [], RAW_DISCOVERY_SOURCES);
+  return {
+    ...src,
+    cisDiscovered: derived.cisDiscovered,
+    cisUpdated: derived.cisUpdated ?? 0,
+  };
+});
 
 export const INITIAL_RECONCILIATION_RULES: ReconciliationRule[] = [
   {
@@ -2693,17 +2766,21 @@ export const INITIAL_DATA_QUALITY_TASKS: DataQualityTask[] = [
   },
 ];
 
-const INITIAL_ZENDEV_COMBINED_CIS: CIItem[] = [
-  ...(zendevTenantCIs as unknown as CIItem[]),
-  ...INITIAL_CIS.filter(
-    (ci) => !(zendevTenantCIs as unknown as CIItem[]).some((z) => z.id === ci.id)
-  ).map((ci) => ({
-    ...ci,
-    company: "ZenDev Software Technologies",
-    company_id: "CMP_1001_ZENDEV",
-    sys_domain: "zendev.zenops.io",
-  })),
-];
+const INITIAL_ZENDEV_COMBINED_CIS: CIItem[] = backfillCISources(
+  [
+    ...(zendevTenantCIs as unknown as CIItem[]),
+    ...INITIAL_CIS.filter(
+      (ci) => !(zendevTenantCIs as unknown as CIItem[]).some((z) => z.id === ci.id)
+    ).map((ci) => ({
+      ...ci,
+      company: "ZenDev Software Technologies",
+      company_id: "CMP_1001_ZENDEV",
+      sys_domain: "zendev.zenops.io",
+    })),
+  ],
+  stagingRecordsData as unknown as StagingDiscoveryRecord[],
+  INITIAL_DISCOVERY_SOURCES
+);
 
 export const INITIAL_ATTESTATION_CAMPAIGNS: AttestationCampaign[] =
   buildSeededCampaignsForTenant("CMP_1001_ZENDEV", INITIAL_ZENDEV_COMBINED_CIS);

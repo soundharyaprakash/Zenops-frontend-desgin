@@ -1,4 +1,15 @@
 import { formatDateTime } from "@/utils";
+import type {
+  CIItem,
+  DataQualityTask,
+  DiscoveryRunRecord,
+  DiscoverySource,
+} from "../../types/cmdb";
+import {
+  deriveDiscoverySourceStats,
+  formatCountOrDash,
+  formatPctOrNA,
+} from "./sourceSelectors";
 
 // ============================================================================
 // DISCOVERY SOURCE RECORD MODEL (Priority 1, Item 1)
@@ -7,6 +18,7 @@ import { formatDateTime } from "@/utils";
 export type SourceType =
   | "Cloud Provider"
   | "Agent-based"
+  | "Network Scanner"
   | "Kubernetes Operator"
   | "API Integration"
   | "Import";
@@ -88,6 +100,10 @@ export interface DiscoverySourceRecord {
   nextRunText: string;
   cisDiscovered: number;
   cisUpdated: number;
+  cisUpdatedDisplay?: string;
+  coveragePct?: number | null;
+  coverageDisplay?: string;
+  lastSeenDisplay?: string;
   overlap: SourceOverlapInfo;
   dataQuality: SourceDataQualityInfo;
   isPlannedRetirement?: boolean;
@@ -252,7 +268,15 @@ export function computeSourceHealth(
 // - 1 Failed (CrowdStrike Falcon Sensor)
 // Total Ingested = 1482 + 489 + 890 + 1204 + 320 + 640 = 5,025
 // ============================================================================
-export function getCanonicalDiscoverySources(nowMs: number = Date.now()): DiscoverySourceRecord[] {
+export function getCanonicalDiscoverySources(
+  nowMs: number = Date.now(),
+  contextData?: {
+    cis?: CIItem[];
+    discoveryRuns?: DiscoveryRunRecord[];
+    discoverySources?: DiscoverySource[];
+    dataQualityTasks?: DataQualityTask[];
+  }
+): DiscoverySourceRecord[] {
   const m = (minutes: number) => minutes * 60 * 1000;
   const h = (hours: number) => hours * 3600 * 1000;
   const d = (days: number) => days * 24 * 3600 * 1000;
@@ -299,7 +323,11 @@ export function getCanonicalDiscoverySources(nowMs: number = Date.now()): Discov
   const snowLastRotated = new Date(nowMs - d(14)).toISOString();
   const snowExpires = new Date(nowMs + d(76)).toISOString();
 
-  const rawDefinitions = [
+  type RawSourceDefinition = Omit<
+    DiscoverySourceRecord,
+    "health" | "healthReason" | "badgeVariant" | "syncAgeMs" | "syncAgeText" | "nextRunText"
+  >;
+  const rawDefinitions: RawSourceDefinition[] = [
     {
       id: "DSC-01",
       name: "AWS Discovery Connector",
@@ -1390,26 +1418,336 @@ export function getCanonicalDiscoverySources(nowMs: number = Date.now()): Discov
       isPlannedRetirement: true, // Item 19: Planned retirement
       plannedRetirementDate: "Q2 2027",
     },
+    {
+      id: "DSC-07",
+      name: "Nmap Network Scanner",
+      type: "Network Scanner" as SourceType,
+      role: "discovery" as SourceRole,
+      scope: {
+        summary: "Core Campus & DMZ Subnets (192.168.0.0/16)",
+        count: 4,
+        itemType: "Subnets",
+        items: ["192.168.10.0/24", "192.168.20.0/24", "10.240.0.0/16", "172.16.0.0/12"],
+      },
+      cadence: {
+        mode: "Scheduled Scan",
+        intervalMinutes: 360,
+        description: "Every 6 Hours",
+        rawCadenceText: "Every 6 Hours",
+      },
+      priorityRank: 7,
+      winsFor: ["ipAddress", "macAddress", "openPorts"],
+      lastRun: {
+        jobId: "JOB-07-1007",
+        startedAt: "2026-11-14T09:31:23Z",
+        durationSec: 68,
+        result: "Partial" as const,
+        created: 0,
+        updated: 0,
+        unchanged: 0,
+        retired: 0,
+        failed: 0,
+        errors: 0,
+      },
+      runHistory: [],
+      nextRunAt: new Date(nowMs + h(3)).toISOString(),
+      state: "active" as SourceState,
+      credential: {
+        secretRef: "vault://secret/nmap/subnet-scanner-key",
+        lastRotatedAt: new Date(nowMs - d(15)).toISOString(),
+        expiresAt: new Date(nowMs + d(75)).toISOString(),
+        daysUntilExpiry: 75,
+        authFailures: 0,
+      },
+      cisDiscovered: 0,
+      cisUpdated: 0,
+      overlap: { onlyThisSource: 0, sharedWithOthers: 0 },
+      dataQuality: { conflictsCount: 0, staleCount: 0, missingOwnerCount: 0 },
+    },
+    {
+      id: "DSC-08",
+      name: "VMware vSphere Connector",
+      type: "Cloud Provider" as SourceType,
+      role: "discovery" as SourceRole,
+      scope: {
+        summary: "Private DC ESXi Hypervisor Clusters",
+        count: 2,
+        itemType: "Clusters",
+        items: ["vcenter-prod-east-01", "vcenter-dr-west-01"],
+      },
+      cadence: {
+        mode: "Scheduled Poll",
+        intervalMinutes: 240,
+        description: "Every 4 Hours",
+        rawCadenceText: "Every 4 Hours",
+      },
+      priorityRank: 8,
+      winsFor: ["virtualizationType", "cpuCount", "ram"],
+      lastRun: {
+        jobId: "JOB-08-1008",
+        startedAt: new Date(nowMs - h(1)).toISOString(),
+        durationSec: 44,
+        result: "Success" as const,
+        created: 0,
+        updated: 0,
+        unchanged: 0,
+        retired: 0,
+        failed: 0,
+        errors: 0,
+      },
+      runHistory: [],
+      nextRunAt: new Date(nowMs + h(3)).toISOString(),
+      state: "active" as SourceState,
+      credential: {
+        secretRef: "vault://secret/vmware/vcenter-readonly",
+        lastRotatedAt: new Date(nowMs - d(20)).toISOString(),
+        expiresAt: new Date(nowMs + d(70)).toISOString(),
+        daysUntilExpiry: 70,
+        authFailures: 0,
+      },
+      cisDiscovered: 0,
+      cisUpdated: 0,
+      overlap: { onlyThisSource: 0, sharedWithOthers: 0 },
+      dataQuality: { conflictsCount: 0, staleCount: 0, missingOwnerCount: 0 },
+    },
+    {
+      id: "DSC-09",
+      name: "Google Cloud Asset Inventory",
+      type: "Cloud Provider" as SourceType,
+      role: "discovery" as SourceRole,
+      scope: {
+        summary: "GCP Analytics & Staging Projects",
+        count: 3,
+        itemType: "Projects",
+        items: ["zenops-analytics-prod", "zenops-staging", "zenops-shared-vpc"],
+      },
+      cadence: {
+        mode: "Scheduled Poll",
+        intervalMinutes: 120,
+        description: "Every 2 Hours",
+        rawCadenceText: "Every 2 Hours",
+      },
+      priorityRank: 9,
+      winsFor: ["cloudResourceId", "gcpProject", "zone"],
+      lastRun: {
+        jobId: "JOB-09-1009",
+        startedAt: new Date(nowMs - m(35)).toISOString(),
+        durationSec: 39,
+        result: "Success" as const,
+        created: 0,
+        updated: 0,
+        unchanged: 0,
+        retired: 0,
+        failed: 0,
+        errors: 0,
+      },
+      runHistory: [],
+      nextRunAt: new Date(nowMs + m(85)).toISOString(),
+      state: "active" as SourceState,
+      credential: {
+        secretRef: "vault://secret/gcp/asset-viewer-sa",
+        lastRotatedAt: new Date(nowMs - d(25)).toISOString(),
+        expiresAt: new Date(nowMs + d(65)).toISOString(),
+        daysUntilExpiry: 65,
+        authFailures: 0,
+      },
+      cisDiscovered: 0,
+      cisUpdated: 0,
+      overlap: { onlyThisSource: 0, sharedWithOthers: 0 },
+      dataQuality: { conflictsCount: 0, staleCount: 0, missingOwnerCount: 0 },
+    },
+    {
+      id: "DSC-10",
+      name: "Datadog APM Agent",
+      type: "Agent-based" as SourceType,
+      role: "discovery" as SourceRole,
+      scope: {
+        summary: "Production Checkout & Microservice Tracing",
+        count: 18,
+        itemType: "Services",
+        items: ["checkout-service", "payment-gateway", "order-worker"],
+      },
+      cadence: {
+        mode: "Streaming + Batch",
+        intervalMinutes: 60,
+        description: "Hourly Digest",
+        rawCadenceText: "Hourly Digest",
+      },
+      priorityRank: 10,
+      winsFor: ["service", "version", "host"],
+      lastRun: {
+        jobId: "JOB-10-1010",
+        startedAt: new Date(nowMs - m(15)).toISOString(),
+        durationSec: 28,
+        result: "Success" as const,
+        created: 0,
+        updated: 0,
+        unchanged: 0,
+        retired: 0,
+        failed: 0,
+        errors: 0,
+      },
+      runHistory: [],
+      nextRunAt: new Date(nowMs + m(45)).toISOString(),
+      state: "active" as SourceState,
+      credential: {
+        secretRef: "vault://secret/datadog/api-app-keys",
+        lastRotatedAt: new Date(nowMs - d(10)).toISOString(),
+        expiresAt: new Date(nowMs + d(80)).toISOString(),
+        daysUntilExpiry: 80,
+        authFailures: 0,
+      },
+      cisDiscovered: 0,
+      cisUpdated: 0,
+      overlap: { onlyThisSource: 0, sharedWithOthers: 0 },
+      dataQuality: { conflictsCount: 0, staleCount: 0, missingOwnerCount: 0 },
+    },
   ];
 
-  return rawDefinitions.map((def) => {
+  const liveCis = contextData?.cis || [];
+  const liveRuns = contextData?.discoveryRuns || [];
+  const liveSources = contextData?.discoverySources || [];
+  const liveDq = contextData?.dataQualityTasks || [];
+
+  // Also include any dynamically added discovery sources not in rawDefinitions
+  const extraSources: RawSourceDefinition[] = liveSources
+    .filter((s) => !rawDefinitions.some((def) => def.id === s.id))
+    .map((s, idx) => ({
+      id: s.id,
+      name: s.name,
+      type: (s.type as SourceType) || "API Integration",
+      role: "discovery" as SourceRole,
+      scope: {
+        summary: s.scope || "Configured telemetry boundary",
+        count: 1,
+        itemType: "Targets",
+        items: [s.scope || s.name],
+      },
+      cadence: {
+        mode: "Scheduled Ingestion",
+        intervalMinutes: parseCadenceMinutes(s.schedule || "Every 2 Hours"),
+        description: s.schedule || "Every 2 Hours",
+        rawCadenceText: s.schedule || "Every 2 Hours",
+      },
+      priorityRank: rawDefinitions.length + idx + 1,
+      winsFor: ["ipAddress", "fqdn"],
+      lastRun: {
+        jobId: `JOB-${s.id.replace("DSC-", "")}-1000`,
+        startedAt: s.lastRun || "",
+        durationSec: 0,
+        result: s.result === "Failed" ? "Failed" : s.result === "Partial" ? "Partial" : "Success",
+        created: 0,
+        updated: 0,
+        unchanged: 0,
+        retired: 0,
+        failed: 0,
+        errors: s.result === "Failed" ? 1 : 0,
+      },
+      runHistory: [],
+      nextRunAt: new Date(
+        nowMs + parseCadenceMinutes(s.schedule || "Every 2 Hours") * 60 * 1000
+      ).toISOString(),
+      state: (s.status === "Paused" ? "paused" : "active") as SourceState,
+      credential: {
+        secretRef: s.credentialsRef || "vault://secret/custom",
+        lastRotatedAt: new Date(nowMs - d(7)).toISOString(),
+        expiresAt: new Date(nowMs + d(83)).toISOString(),
+        daysUntilExpiry: 83,
+        authFailures: s.status === "Error" ? 1 : 0,
+      },
+      cisDiscovered: 0,
+      cisUpdated: 0,
+      overlap: { onlyThisSource: 0, sharedWithOthers: 0 },
+      dataQuality: { conflictsCount: 0, staleCount: 0, missingOwnerCount: 0 },
+    }));
+
+  const combinedDefs = [...rawDefinitions, ...extraSources];
+
+  return combinedDefs.map((def) => {
+    const contextSource = liveSources.find((ls) => ls.id === def.id);
+    const derived = deriveDiscoverySourceStats(
+      {
+        id: def.id,
+        name: def.name,
+        lastRun: contextSource?.lastRun || def.lastRun.startedAt,
+      },
+      liveCis,
+      liveRuns,
+      liveDq,
+      liveSources
+    );
+
+    const mappedRunHistory: RunHistoryItem[] =
+      derived.runHistory.length > 0
+        ? derived.runHistory.map((run) => ({
+            jobId: run.id,
+            startedAt: run.startedAt,
+            durationSec: run.durationSec,
+            result: run.result,
+            created: run.created,
+            updated: run.updated,
+            unchanged: run.unchanged,
+            retired: run.retired,
+            failed: run.errors,
+            errors: run.errors,
+            errorMessage: run.errorMessage,
+          }))
+        : [];
+
+    const effectiveLastRun: RunHistoryItem =
+      mappedRunHistory[0] || {
+        ...def.lastRun,
+        startedAt: contextSource?.lastRun || derived.lastSeen || def.lastRun.startedAt,
+        result:
+          contextSource?.result && contextSource.result !== "In Progress"
+            ? contextSource.result
+            : def.lastRun.result,
+        created: 0,
+        updated: 0,
+        unchanged: derived.cisDiscovered,
+      };
+
+    const effectiveState: SourceState =
+      contextSource?.status === "Paused" ? "paused" : def.state;
+
     const computed = computeSourceHealth(
-      def.lastRun.result,
-      def.lastRun.startedAt,
+      effectiveLastRun.result,
+      effectiveLastRun.startedAt,
       def.cadence.intervalMinutes,
-      def.state,
+      effectiveState,
       undefined,
-      def.lastRun.errorMessage,
+      effectiveLastRun.errorMessage,
       nowMs
     );
 
+    const hasRunData = mappedRunHistory.length > 0;
+    const hasLastSeen = Boolean(effectiveLastRun.startedAt);
+
     return {
       ...def,
+      state: effectiveState,
+      lastRun: effectiveLastRun,
+      runHistory: mappedRunHistory,
+      cisDiscovered: derived.cisDiscovered,
+      cisUpdated: derived.cisUpdated ?? 0,
+      cisUpdatedDisplay: hasRunData ? formatCountOrDash(derived.cisUpdated) : "-",
+      coveragePct: derived.coveragePct,
+      coverageDisplay: formatPctOrNA(derived.coveragePct),
+      lastSeenDisplay: hasLastSeen ? computed.syncAgeText : "-",
+      overlap: {
+        onlyThisSource: derived.onlyThisSource,
+        sharedWithOthers: derived.sharedWithOthers,
+      },
+      dataQuality: {
+        conflictsCount: derived.conflictsCount,
+        staleCount: derived.staleCount,
+        missingOwnerCount: derived.missingOwnerCount,
+      },
       health: computed.health,
       healthReason: computed.healthReason,
       badgeVariant: computed.badgeVariant,
       syncAgeMs: computed.syncAgeMs,
-      syncAgeText: computed.syncAgeText,
+      syncAgeText: hasLastSeen ? computed.syncAgeText : "-",
       nextRunText: formatNextRunTime(def.nextRunAt, nowMs),
     };
   });

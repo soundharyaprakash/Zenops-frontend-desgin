@@ -44,6 +44,7 @@ export function DashboardCharts() {
     cis,
     relationships,
     discoverySources,
+    discoveryRuns,
     dataQualityTasks,
     attestationCampaigns,
     auditHistory,
@@ -69,12 +70,14 @@ export function DashboardCharts() {
       attestationCampaigns,
       auditHistory,
       selectedEnvironment,
-      activeTenant
+      activeTenant,
+      discoveryRuns
     );
   }, [
     cis,
     relationships,
     discoverySources,
+    discoveryRuns,
     dataQualityTasks,
     attestationCampaigns,
     auditHistory,
@@ -420,7 +423,7 @@ export function DashboardCharts() {
 
                       {/* Estate coverage & errors */}
                       <div className="flex items-center justify-between text-[10px] text-text-muted border-t border-border/40 pt-1">
-                        <span>{source.estateCoveredPct}% estate coverage</span>
+                        <span>{source.estateCoveredDisplay || `${source.estateCoveredPct}%`} estate coverage</span>
                         <span className={source.errorCount > 0 ? "text-danger font-semibold" : "text-success"}>
                           {source.errorCount > 0 ? `${source.errorCount} sync errors` : "0 errors"}
                         </span>

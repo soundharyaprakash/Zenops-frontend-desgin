@@ -2,6 +2,7 @@ import {
   CIItem,
   CIRelationship,
   DiscoverySource,
+  DiscoveryRunRecord,
   DataQualityTask,
   AttestationCampaign,
   CIAuditHistory,
@@ -16,6 +17,7 @@ import {
   getCanonicalDiscoverySources,
   DiscoverySourceRecord,
 } from "@/lib/discovery/sourceRecord";
+import { computeEstateDiscoveryCoverage } from "@/lib/discovery/sourceSelectors";
 import { isCIStale, hasOwner } from "@/lib/cmdb-metrics";
 import {
   dashboardAttestationMetrics,
@@ -64,6 +66,7 @@ export interface ComputedDiscoverySource {
   cisUpdated: number;
   errorCount: number;
   estateCoveredPct: number;
+  estateCoveredDisplay?: string;
   state: "active" | "paused" | "disabled";
 }
 
@@ -239,7 +242,8 @@ export function getDashboardMetrics(
   attestationCampaigns: AttestationCampaign[] = [],
   auditHistory: CIAuditHistory[] = [],
   environmentFilter: string = "All",
-  tenantName: string = ""
+  tenantName: string = "",
+  discoveryRuns: DiscoveryRunRecord[] = []
 ): DashboardMetricsResult {
   // 1. Filter CIs by Environment
   const filteredCIs =
@@ -507,9 +511,13 @@ export function getDashboardMetrics(
     }))
     .sort((a, b) => b.totalCIs - a.totalCIs);
 
-  // 11. Discovery Sources Calculation (Priority 1, Item 1, 3, 7)
-  // Shared single source model with /discovery-sources: exactly 6 sources including ServiceNow Bridge
-  const canonicalDiscovery = getCanonicalDiscoverySources();
+  // 11. Discovery Sources Calculation (Derived from CIs + Discovery Runs + Data Quality)
+  const canonicalDiscovery = getCanonicalDiscoverySources(Date.now(), {
+    cis: filteredCIs,
+    discoveryRuns,
+    discoverySources,
+    dataQualityTasks,
+  });
   const computedDiscoverySources: ComputedDiscoverySource[] = canonicalDiscovery.map((s) => ({
     id: s.id,
     name: s.name,
@@ -535,7 +543,8 @@ export function getDashboardMetrics(
     cisDiscovered: s.cisDiscovered,
     cisUpdated: s.cisUpdated,
     errorCount: s.lastRun.errors,
-    estateCoveredPct: Math.min(100, Math.round((s.cisDiscovered / Math.max(1, filteredCIs.length)) * 100)),
+    estateCoveredPct: s.coveragePct ?? 0,
+    estateCoveredDisplay: s.coverageDisplay || (filteredCIs.length > 0 ? `${s.coveragePct ?? 0}%` : "N/A"),
     state: s.state,
   }));
 
@@ -688,11 +697,14 @@ export function getDashboardMetrics(
     };
   });
 
+  const discoveryCoveragePct =
+    computeEstateDiscoveryCoverage(filteredCIs, discoverySources) ?? 0;
+
   return {
     totalCIs: total,
     operationalCIs,
     nonOperationalCIs,
-    discoveryCoveragePct: 94,
+    discoveryCoveragePct,
 
     weightedTrustScore,
     trustBand,

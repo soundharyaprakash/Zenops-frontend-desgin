@@ -237,6 +237,12 @@ export interface IRESimulationResult {
 export type ConfigurationItem = CIItem;
 export type BusinessService = BusinessServiceItem;
 
+export interface CISourceLink {
+  sourceId: string;
+  externalId: string;
+  lastSeen: string;
+}
+
 export interface CIItem {
   id: string;
   sys_id?: string;
@@ -304,6 +310,8 @@ export interface CIItem {
   cost?: number;
   currency?: string;
   revenuePerHour?: number;
+  rtoMinutes?: number;
+  rpoMinutes?: number;
   gl_account?: string;
   lease_id?: string;
 
@@ -321,6 +329,7 @@ export interface CIItem {
 
   // Data Quality & Discovery
   discoverySource: string;
+  sources?: CISourceLink[];
   firstDiscovered: string;
   lastDiscovered: string;
   lastVerified: string;

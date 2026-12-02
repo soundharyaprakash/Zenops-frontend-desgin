@@ -25,6 +25,7 @@ import chooseCyData from "@/data/tenants/CMP_1009_CHOOSECY.json";
 import spaceZenData from "@/data/tenants/CMP_1015_SPACEZEN.json";
 import businessServicesData from "@/data/business-services.json";
 import stagingRecordsData from "@/data/staging-records.json";
+import { backfillCISources } from "@/lib/discovery/sourceSelectors";
 import { buildSeededCampaignsForTenant } from "@/lib/attestation/seed";
 import {
   INITIAL_CIS,
@@ -64,11 +65,20 @@ export class CMDBService {
   // ---------------------------------------------------------------------------
   private static getTenantDataset(tenantName = "ZenDev Software Technologies"): CIItem[] {
     const t = (tenantName || "").toLowerCase();
+    const stagingList = stagingRecordsData as unknown as StagingDiscoveryRecord[];
     if (t.includes("choose") || t.includes("career")) {
-      return chooseCyData as unknown as CIItem[];
+      return backfillCISources(
+        chooseCyData as unknown as CIItem[],
+        stagingList,
+        INITIAL_DISCOVERY_SOURCES
+      );
     }
     if (t.includes("space")) {
-      return spaceZenData as unknown as CIItem[];
+      return backfillCISources(
+        spaceZenData as unknown as CIItem[],
+        stagingList,
+        INITIAL_DISCOVERY_SOURCES
+      );
     }
     // Default to ZenDev Software Technologies: combine seeded 58-column data with baseline demo CIs
     const combined = [...(zendevData as unknown as CIItem[])];
@@ -82,7 +92,7 @@ export class CMDBService {
         });
       }
     });
-    return combined;
+    return backfillCISources(combined, stagingList, INITIAL_DISCOVERY_SOURCES);
   }
 
   // ---------------------------------------------------------------------------

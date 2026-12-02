@@ -545,6 +545,7 @@ export type StandardRole =
   | "Discovery / Integration Admin"
   | "CI Owner"
   | "Service Owner"
+  | "Support Group Manager"
   | "Service Desk Agent"
   | "Change Manager"
   | "Incident / Problem Analyst"

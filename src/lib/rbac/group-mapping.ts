@@ -107,6 +107,16 @@ export const DEFAULT_GROUP_MAPPINGS: GroupRoleMapping[] = [
     userCount: 7,
     syncSource: "Google Workspace OIDC",
   },
+  {
+    id: "GM-110",
+    groupName: "Support-Group-Managers",
+    groupDescription: "Support group managers handling fallback CI attestation within owned support groups",
+    roleKey: "support_group_manager",
+    roleName: "Support Group Manager",
+    mappedAt: "2026-05-15T09:00:00Z",
+    userCount: 4,
+    syncSource: "Okta SCIM",
+  },
 ];
 
 const STORAGE_KEY_GROUP_MAPPINGS = "zenops_rbac_group_mappings";

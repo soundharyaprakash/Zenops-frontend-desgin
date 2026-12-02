@@ -75,7 +75,7 @@ export default function PermissionMatrixPage() {
                     {roles.map((role) => {
                       const isGranted = role.permissions.includes(permKey);
                       const isSodForbidden =
-                        (role.key === "cmdb_admin" && (permKey === "task.approve" || permKey === "rules.approve" || permKey === "roles.assign")) ||
+                        (role.key === "cmdb_admin" && (permKey === "task.approve" || permKey === "attestation.approve" || permKey === "rules.approve" || permKey === "roles.assign")) ||
                         (role.key === "discovery_admin" && (permKey === "ci.merge" || permKey === "ci.retire")) ||
                         (role.key === "integration_service_account" && permKey === "dashboard.view");
 

@@ -229,6 +229,21 @@ const MOCK_ROLE_HOLDERS: RoleHolder[] = [
     tenantId: "CMP_1001_ZENDEV",
   },
 
+  // Support Group Manager (1 holder)
+  {
+    id: "usr-sgm-01",
+    name: "Claire Bennett",
+    email: "support.manager@gmail.com",
+    title: "Operations Support Group Manager",
+    roleKey: "support_group_manager",
+    assignmentSource: "SSO group",
+    sourceDetail: "Active Directory: Support-Group-Managers",
+    assignedAt: "2026-05-15T09:00:00Z",
+    lastUsed: "Today at 09:05 UTC",
+    inactiveDays: 0,
+    tenantId: "CMP_1001_ZENDEV",
+  },
+
   // Auditor (2 holders)
   {
     id: "usr-aud-01",

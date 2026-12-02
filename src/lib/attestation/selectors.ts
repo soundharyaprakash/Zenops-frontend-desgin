@@ -9,17 +9,19 @@ import type {
   OwnerDelegation,
 } from "./types";
 
+export const DEFAULT_SUPPORT_GROUP_MANAGER = "Claire Bennett";
+
 export const SUPPORT_GROUP_MANAGERS: Record<string, string> = {
-  "Database Administration (DBA)": "Priya Sharma (Data Ops)",
-  "Core Infrastructure & Cloud Ops": "Sarah Jenkins (Platform Eng)",
-  "Platform Reliability Engineering": "Elena Rostova (DevOps)",
-  "Network & Security Operations": "Robert Taylor (NetOps)",
-  "Enterprise Billing & FinOps": "David Chen (Enterprise Architect)",
-  "Identity & Access Management": "Amara Okafor (SecOps Lead)",
-  "Enterprise Workplace Systems": "Marcus Vance (Cloud Director)",
-  "Incident Management Tier 3": "Liam Tanaka",
-  "Satellite Ground Ops": "Dr. Vikram Seth (Chief Scientist)",
-  "Career Platform Engineering": "Kavitha R (Lead Architect)",
+  "Database Administration (DBA)": "Claire Bennett (Support Ops)",
+  "Core Infrastructure & Cloud Ops": "Claire Bennett (Support Ops)",
+  "Platform Reliability Engineering": "Claire Bennett (Support Ops)",
+  "Network & Security Operations": "Claire Bennett (Support Ops)",
+  "Enterprise Billing & FinOps": "Claire Bennett (Support Ops)",
+  "Identity & Access Management": "Claire Bennett (Support Ops)",
+  "Enterprise Workplace Systems": "Claire Bennett (Support Ops)",
+  "Incident Management Tier 3": "Claire Bennett (Support Ops)",
+  "Satellite Ground Ops": "Claire Bennett (Support Ops)",
+  "Career Platform Engineering": "Claire Bennett (Support Ops)",
 };
 
 export const TENANT_ID_ALIASES: Record<string, { id: string; name: string }> = {
@@ -166,16 +168,10 @@ export function resolveItemOwner(ci: CIItem): {
       };
     }
 
-    const services = businessServicesData as Array<{
-      technicalOwner?: string;
-      owner?: string;
-    }>;
-    if (services[0]?.technicalOwner) {
-      return {
-        owner: normalizePersonName(services[0].technicalOwner),
-        ownerSource: "support_group_manager",
-      };
-    }
+    return {
+      owner: DEFAULT_SUPPORT_GROUP_MANAGER,
+      ownerSource: "support_group_manager",
+    };
   }
 
   return { owner: "CMDB Administrator", ownerSource: "cmdb_admin" };

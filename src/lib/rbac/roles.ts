@@ -105,7 +105,6 @@ export const SYSTEM_ROLES: Record<string, RoleDefinition> = {
       PERMISSIONS.CI_RETIRE,
       PERMISSIONS.TASK_APPROVE,
       PERMISSIONS.DASHBOARD_VIEW,
-      PERMISSIONS.ATTESTATION_MANAGE,
       PERMISSIONS.ATTESTATION_APPROVE,
       PERMISSIONS.ATTESTATION_VIEW,
     ],
@@ -156,7 +155,6 @@ export const SYSTEM_ROLES: Record<string, RoleDefinition> = {
       PERMISSIONS.CI_EDIT,
       PERMISSIONS.CI_ATTEST,
       PERMISSIONS.TASK_APPROVE,
-      PERMISSIONS.ATTESTATION_VIEW,
     ],
     scopeRule: SCOPE_POLICIES.OWNED_BY_ME,
     owner: "David Chen",
@@ -181,7 +179,6 @@ export const SYSTEM_ROLES: Record<string, RoleDefinition> = {
       PERMISSIONS.CI_EDIT,
       PERMISSIONS.CI_ATTEST,
       PERMISSIONS.TASK_APPROVE,
-      PERMISSIONS.ATTESTATION_VIEW,
     ],
     scopeRule: SCOPE_POLICIES.SERVICE_OWNED,
     owner: "Priya Sharma",
@@ -195,6 +192,27 @@ export const SYSTEM_ROLES: Record<string, RoleDefinition> = {
     category: "Ownership",
     badgeColor: "bg-teal-500/10 text-teal-600 border-teal-500/20",
     autoGrantRule: "service_ownership",
+  },
+
+  support_group_manager: {
+    key: "support_group_manager",
+    name: "Support Group Manager",
+    description: "Support group lead accountable for fallback CI attestation within assigned support groups (owner_group IN $user.groups).",
+    permissions: [
+      PERMISSIONS.CI_VIEW,
+      PERMISSIONS.CI_ATTEST,
+    ],
+    scopeRule: SCOPE_POLICIES.OWNED_BY_ME,
+    owner: "Claire Bennett",
+    ownerBackup: "Operations Support Lead",
+    reviewDate: "Continuous",
+    reviewCadence: "Continuous",
+    lastReviewed: "2026-11-01",
+    nextReviewDue: "2026-12-31",
+    isOverdue: false,
+    isSystem: true,
+    category: "Ownership",
+    badgeColor: "bg-cyan-500/10 text-cyan-600 border-cyan-500/20",
   },
 
   service_desk_agent: {
@@ -418,6 +436,7 @@ export function normalizeRoleKey(roleString: string): string {
   if (clean.includes("discovery")) return "discovery_admin";
   if (clean.includes("ci owner")) return "ci_owner";
   if (clean.includes("service owner")) return "service_owner";
+  if (clean.includes("support group")) return "support_group_manager";
   if (clean.includes("desk")) return "service_desk_agent";
   if (clean.includes("change")) return "change_manager";
   if (clean.includes("problem") || clean.includes("analyst")) return "problem_analyst";

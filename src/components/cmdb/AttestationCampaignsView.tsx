@@ -19,7 +19,6 @@ import {
   canUserAttestItem,
   computeEffectiveCampaignStatus,
   dashboardAttestationMetrics,
-  formatAttestationCsv,
   getVisibleAttestationTabs,
   normalizePersonName,
 } from "@/lib/attestation/selectors";
@@ -51,9 +50,9 @@ export function AttestationCampaignsView() {
     decideAttestationItem,
     reassignAttestationItem,
     delegateAttestationItems,
+    exportAttestationCsv,
     activeTenant,
     session,
-    showToast,
   } = useCMDB();
 
   const { allowed: rawAttestView } = usePermission(PERMISSIONS.ATTESTATION_VIEW);
@@ -166,16 +165,9 @@ export function AttestationCampaignsView() {
   };
 
   const handleExportCampaign = (camp: AttestationCampaign) => {
-    if (!hasSession) {
-      showToast("error", "Authentication Required", "Sign in to export attestation evidence.");
-      return;
-    }
-    if (!hasAttestView) {
-      showToast("error", "Permission Denied", "Missing attestation.view permission for CSV export.");
-      return;
-    }
-    const csv = formatAttestationCsv(camp);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const res = exportAttestationCsv(camp);
+    if (!res.success || !res.csv) return;
+    const blob = new Blob([res.csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

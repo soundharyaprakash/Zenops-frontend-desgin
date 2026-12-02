@@ -1043,7 +1043,7 @@ export function buildAttestationItemResource(
   return {
     id: item.ciId,
     name: item.ciName,
-    tenantId: campaign.tenantId,
+    tenantId: campaign.scope.tenantId,
     ciClass: ci?.ciClass || item.ciClass,
     environment: ci?.environment || item.environment,
     owner: item.assignedOwner || normalizePersonName(ci?.owner),

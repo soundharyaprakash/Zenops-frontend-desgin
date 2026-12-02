@@ -31,10 +31,12 @@ import {
   evaluateBulkApply,
 } from "@/lib/governance/dataQuality";
 import {
+  buildAttestationItemResource,
   campaignStats,
   canUserAttestItem,
   dashboardAttestationMetrics,
   detectDiscoveredMismatches,
+  formatAttestationCsv,
   formatScopeSummary,
   generateCampaignItems,
   isReminderRateLimited,
@@ -45,6 +47,12 @@ import {
   validateChangedSubmission,
   validateRetireSubmission,
 } from "@/lib/attestation/selectors";
+import {
+  AttestationAuthResult,
+  authorizeAttestationAction,
+  authorizeDelegationAction,
+} from "@/lib/attestation/guards";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { recalculateCITrustScore } from "@/lib/cmdb-metrics/trust-score";
 
 export interface ToastMessage {
@@ -230,6 +238,9 @@ interface CMDBContextType {
     reason: string,
     actor?: string
   ) => { success: boolean; error?: string };
+  exportAttestationCsv: (
+    campaignOrId: AttestationCampaign | string
+  ) => { success: boolean; csv?: string; error?: string };
 
   // Toasts
   showToast: (type: ToastMessage["type"], title: string, message?: string) => void;
@@ -1467,6 +1478,34 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   };
 
   // Attestations (per-CI item model, lifecycle, owner review, approvals, delegation)
+  const guardOrDenyAttestation = (auth: AttestationAuthResult): { actor?: string; error?: string } => {
+    if (auth.allowed && auth.actor) {
+      return { actor: auth.actor };
+    }
+    if (auth.missingSession) {
+      showToast(
+        "error",
+        "Authentication Required",
+        auth.error || "Sign in with an active session to continue."
+      );
+      return { error: auth.error || "Authentication required: No active user session." };
+    }
+    if (auth.deniedAudit) {
+      logAudit(
+        auth.deniedAudit.targetId,
+        auth.deniedAudit.targetName,
+        "permissionDenied",
+        auth.deniedAudit.permission,
+        `Denied: ${auth.deniedAudit.reason}`,
+        auth.deniedAudit.actor,
+        "Attestation",
+        auth.deniedAudit.targetId
+      );
+    }
+    showToast("error", "Permission Denied", auth.error || "Insufficient RBAC permissions.");
+    return { error: auth.error || "Permission denied." };
+  };
+
   const applyConfirmedToCI = (
     ciId: string,
     campaignId: string,
@@ -1496,6 +1535,18 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   };
 
   const createAttestationCampaign: CMDBContextType["createAttestationCampaign"] = (input) => {
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: PERMISSIONS.ATTESTATION_MANAGE,
+        resource: { tenantId: input.scope.tenantId },
+        targetId: "ATC-NEW",
+        targetName: input.name.trim() || "New Campaign",
+      })
+    );
+    if (!auth.actor) return { success: false, error: auth.error };
+
     const matched = matchScopeCIs(input.scope, cis);
     if (matched.length === 0) {
       showToast("error", "Cannot Create Campaign", "0 CIs matched the selected scope filters.");
@@ -1506,7 +1557,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const year = new Date().getFullYear();
     const nextNum = attestationCampaigns.length + 1;
     const id = `ATC-${year}-${String(nextNum).padStart(3, "0")}`;
-    const actor = input.actor || session?.name || "CMDB Administrator";
+    const actor = auth.actor;
     const scopeSummary = formatScopeSummary(input.scope);
 
     const items =
@@ -1559,10 +1610,21 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const updateDraftCampaign: CMDBContextType["updateDraftCampaign"] = (
     campaignId,
     updates,
-    mode,
-    actorInput
+    mode
   ) => {
     const existing = attestationCampaigns.find((c) => c.id === campaignId);
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: PERMISSIONS.ATTESTATION_MANAGE,
+        resource: existing ? { tenantId: existing.scope.tenantId } : undefined,
+        targetId: campaignId,
+        targetName: existing?.name || campaignId,
+      })
+    );
+    if (!auth.actor) return { success: false, error: auth.error };
+
     if (!existing || existing.status !== "Draft") {
       return { success: false, error: "Only Draft campaigns can be edited." };
     }
@@ -1574,7 +1636,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     }
 
     const nowIso = new Date().toISOString();
-    const actor = actorInput || session?.name || "CMDB Administrator";
+    const actor = auth.actor;
     const items =
       mode === "Launch"
         ? generateCampaignItems(campaignId, matched, attestationCampaigns, actor, nowIso)
@@ -1619,6 +1681,18 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     options
   ) => {
     const existing = attestationCampaigns.find((c) => c.id === campaignId);
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: PERMISSIONS.ATTESTATION_MANAGE,
+        resource: existing ? { tenantId: existing.scope.tenantId } : undefined,
+        targetId: campaignId,
+        targetName: existing?.name || campaignId,
+      })
+    );
+    if (!auth.actor) return { success: false, error: auth.error };
+
     if (!existing) return { success: false, error: "Campaign not found." };
     if (existing.status !== "Active" && existing.status !== "Closing") {
       return { success: false, error: "Only Active or Closing campaigns can be closed." };
@@ -1632,7 +1706,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     }
 
     const nowIso = new Date().toISOString();
-    const actor = options?.actor || session?.name || "CMDB Administrator";
+    const actor = auth.actor;
 
     const closedItems: AttestationItem[] = existing.items.map((item) => {
       if (item.status !== "Pending") return item;
@@ -1679,20 +1753,31 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
   const cancelAttestationCampaign: CMDBContextType["cancelAttestationCampaign"] = (
     campaignId,
-    reason,
-    actorInput
+    reason
   ) => {
+    const existing = attestationCampaigns.find((c) => c.id === campaignId);
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: PERMISSIONS.ATTESTATION_MANAGE,
+        resource: existing ? { tenantId: existing.scope.tenantId } : undefined,
+        targetId: campaignId,
+        targetName: existing?.name || campaignId,
+      })
+    );
+    if (!auth.actor) return { success: false, error: auth.error };
+
     if (!reason || !reason.trim()) {
       return { success: false, error: "Cancellation reason is required." };
     }
-    const existing = attestationCampaigns.find((c) => c.id === campaignId);
     if (!existing) return { success: false, error: "Campaign not found." };
     if (existing.status !== "Draft" && existing.status !== "Active") {
       return { success: false, error: "Only Draft or Active campaigns can be cancelled." };
     }
 
     const nowIso = new Date().toISOString();
-    const actor = actorInput || session?.name || "CMDB Administrator";
+    const actor = auth.actor;
 
     setAttestationCampaigns((prev) =>
       prev.map((c) =>
@@ -1719,10 +1804,21 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const sendAttestationReminder: CMDBContextType["sendAttestationReminder"] = (
     campaignId,
     ownerName,
-    pendingCount,
-    actorInput
+    pendingCount
   ) => {
     const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: PERMISSIONS.ATTESTATION_MANAGE,
+        resource: campaign ? { tenantId: campaign.scope.tenantId } : undefined,
+        targetId: campaignId,
+        targetName: campaign ? `${campaign.name} (${ownerName})` : campaignId,
+      })
+    );
+    if (!auth.actor) return { success: false, error: auth.error };
+
     if (!campaign) return { success: false, error: "Campaign not found." };
     if (campaign.status !== "Active" && campaign.status !== "Closing") {
       return { success: false, error: "Reminders only apply to Active or Closing campaigns." };
@@ -1736,7 +1832,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     }
 
     const nowIso = new Date().toISOString();
-    const sender = actorInput || session?.name || "CMDB Administrator";
+    const sender = auth.actor;
 
     setAttestationCampaigns((prev) =>
       prev.map((c) =>
@@ -1781,18 +1877,41 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       reassignTo,
       retireChangeRecordId,
       dependents,
-      actor,
       isOverride,
       overrideReason,
     } = params;
 
     const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    const item = campaign?.items.find((i) => i.id === itemId);
+    const ci = item ? cis.find((c) => c.id === item.ciId) : undefined;
+
+    const itemResource =
+      item && campaign
+        ? buildAttestationItemResource(item, ci, campaign, session?.name, attestationDelegations)
+        : undefined;
+
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: isOverride ? PERMISSIONS.ATTESTATION_MANAGE : PERMISSIONS.CI_ATTEST,
+        resource: isOverride
+          ? campaign
+            ? { tenantId: campaign.scope.tenantId }
+            : undefined
+          : itemResource,
+        targetId: campaignId,
+        targetName: item ? `${item.ciName} (${item.ciId})` : campaignId,
+      })
+    );
+    if (!auth.actor) return { success: false, error: auth.error };
+    const actor = auth.actor;
+
     if (!campaign) return { success: false, error: "Campaign not found." };
     if (campaign.status !== "Active" && campaign.status !== "Closing") {
       return { success: false, error: "Campaign is not open for attestation submissions." };
     }
 
-    const item = campaign.items.find((i) => i.id === itemId);
     if (!item) return { success: false, error: "Attestation item not found." };
     if (item.status !== "Pending") {
       return {
@@ -1808,14 +1927,21 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     } else {
       const access = canUserAttestItem(item, actor, attestationDelegations);
       if (!access.isOwner && !access.isDelegate) {
-        return {
-          success: false,
-          error: `Permission denied: ${actor} is not the assigned owner (${item.assignedOwner}) or an active delegate.`,
-        };
+        const err = `Permission denied: ${actor} is not the assigned owner (${item.assignedOwner}) or an active delegate.`;
+        logAudit(
+          campaignId,
+          `${item.ciName} (${item.ciId})`,
+          "permissionDenied",
+          PERMISSIONS.CI_ATTEST,
+          `Denied: ${err}`,
+          actor,
+          "Attestation",
+          campaignId
+        );
+        showToast("error", "Permission Denied", err);
+        return { success: false, error: err };
       }
     }
-
-    const ci = cis.find((c) => c.id === item.ciId);
 
     if (outcome === "Changed") {
       const check = validateChangedSubmission(proposedChanges, comments);
@@ -1903,9 +2029,21 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const bulkConfirmAttestationItems: CMDBContextType["bulkConfirmAttestationItems"] = (
     campaignId,
     itemIds,
-    comment,
-    actor
+    comment
   ) => {
+    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: PERMISSIONS.CI_ATTEST,
+        targetId: campaignId,
+        targetName: campaign ? `${campaign.name} (Bulk Confirm)` : campaignId,
+      })
+    );
+    if (!auth.actor) return { success: false, count: 0, error: auth.error };
+    const actor = auth.actor;
+
     if (itemIds.length === 0) return { success: false, count: 0, error: "No items selected." };
     if (itemIds.length > 25) {
       return { success: false, count: 0, error: "Bulk confirmation is capped at 25 items per action." };
@@ -1914,7 +2052,6 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       return { success: false, count: 0, error: "A comment is required for bulk confirmation." };
     }
 
-    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
     if (!campaign) return { success: false, count: 0, error: "Campaign not found." };
 
     const targetItems = campaign.items.filter((i) => itemIds.includes(i.id));
@@ -1922,11 +2059,43 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       if (item.status !== "Pending") {
         return { success: false, count: 0, error: `Item ${item.ciId} is not Pending.` };
       }
+      const ci = cis.find((c) => c.id === item.ciId);
+      const itemResource = buildAttestationItemResource(
+        item,
+        ci,
+        campaign,
+        actor,
+        attestationDelegations
+      );
+      const itemAuth = guardOrDenyAttestation(
+        authorizeAttestationAction({
+          session,
+          activeTenant,
+          permission: PERMISSIONS.CI_ATTEST,
+          resource: itemResource,
+          targetId: campaignId,
+          targetName: `${item.ciName} (${item.ciId})`,
+        })
+      );
+      if (!itemAuth.actor) {
+        return { success: false, count: 0, error: itemAuth.error };
+      }
       const access = canUserAttestItem(item, actor, attestationDelegations);
       if (!access.isOwner && !access.isDelegate) {
-        return { success: false, count: 0, error: `You do not own ${item.ciId}.` };
+        const err = `You do not own ${item.ciId}.`;
+        logAudit(
+          campaignId,
+          `${item.ciName} (${item.ciId})`,
+          "permissionDenied",
+          PERMISSIONS.CI_ATTEST,
+          `Denied: ${err}`,
+          actor,
+          "Attestation",
+          campaignId
+        );
+        showToast("error", "Permission Denied", err);
+        return { success: false, count: 0, error: err };
       }
-      const ci = cis.find((c) => c.id === item.ciId);
       if (detectDiscoveredMismatches(ci).length > 0) {
         return {
           success: false,
@@ -2018,20 +2187,49 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       reassignTo,
       retireChangeRecordId,
       dependents,
-      actor,
     } = params;
 
     const campaign = attestationCampaigns.find((c) => c.id === campaignId);
     const item = campaign?.items.find((i) => i.id === itemId);
+    const ci = item ? cis.find((c) => c.id === item.ciId) : undefined;
+    const itemResource =
+      item && campaign
+        ? buildAttestationItemResource(item, ci, campaign, session?.name, attestationDelegations)
+        : undefined;
+
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: PERMISSIONS.CI_ATTEST,
+        resource: itemResource,
+        targetId: campaignId,
+        targetName: item ? `${item.ciName} (${item.ciId})` : campaignId,
+      })
+    );
+    if (!auth.actor) return { success: false, error: auth.error };
+    const actor = auth.actor;
+
     if (!campaign || !item) return { success: false, error: "Attestation item not found." };
     if (!comments.trim()) return { success: false, error: "Amendment note is required." };
 
     const access = canUserAttestItem(item, actor, attestationDelegations);
     if (!access.isOwner && !access.isDelegate) {
-      return { success: false, error: "Only the assigned owner or delegate can amend this response." };
+      const err = "Only the assigned owner or delegate can amend this response.";
+      logAudit(
+        campaignId,
+        `${item.ciName} (${item.ciId})`,
+        "permissionDenied",
+        PERMISSIONS.CI_ATTEST,
+        `Denied: ${err}`,
+        actor,
+        "Attestation",
+        campaignId
+      );
+      showToast("error", "Permission Denied", err);
+      return { success: false, error: err };
     }
 
-    const ci = cis.find((c) => c.id === item.ciId);
     if (outcome === "Changed") {
       const check = validateChangedSubmission(proposedChanges, comments);
       if (!check.valid) return { success: false, error: check.error };
@@ -2098,11 +2296,24 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     campaignId,
     itemId,
     decision,
-    approver,
+    _approverInput,
     reason
   ) => {
     const campaign = attestationCampaigns.find((c) => c.id === campaignId);
     const item = campaign?.items.find((i) => i.id === itemId);
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: PERMISSIONS.ATTESTATION_APPROVE,
+        resource: campaign ? { tenantId: campaign.scope.tenantId } : undefined,
+        targetId: campaignId,
+        targetName: item ? `${item.ciName} (${item.ciId})` : campaignId,
+      })
+    );
+    if (!auth.actor) return { success: false, error: auth.error };
+    const approver = auth.actor;
+
     if (!campaign || !item) return { success: false, error: "Attestation item not found." };
     if (item.status !== "Submitted") {
       return { success: false, error: "Only Submitted items can be approved or rejected." };
@@ -2111,6 +2322,16 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     // Segregation of duties: submitter cannot approve/decide their own item
     if (personNamesEqual(item.submittedBy, approver)) {
       const err = "Segregation of Duties: Submitter cannot approve their own attestation item.";
+      logAudit(
+        campaignId,
+        `${item.ciName} (${item.ciId})`,
+        "permissionDenied",
+        PERMISSIONS.ATTESTATION_APPROVE,
+        `Denied: ${err}`,
+        approver,
+        "Attestation",
+        campaignId
+      );
       showToast("error", "SoD Violation Blocked", err);
       return { success: false, error: err };
     }
@@ -2278,14 +2499,27 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     campaignId,
     itemId,
     newOwner,
-    actor,
+    _actorInput,
     note
   ) => {
+    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    const item = campaign?.items.find((i) => i.id === itemId);
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: PERMISSIONS.ATTESTATION_MANAGE,
+        resource: campaign ? { tenantId: campaign.scope.tenantId } : undefined,
+        targetId: campaignId,
+        targetName: item ? `${item.ciName} (${item.ciId})` : campaignId,
+      })
+    );
+    if (!auth.actor) return { success: false, error: auth.error };
+    const actor = auth.actor;
+
     const cleanNew = normalizePersonName(newOwner) || newOwner.trim();
     if (!cleanNew) return { success: false, error: "Target owner is required." };
 
-    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
-    const item = campaign?.items.find((i) => i.id === itemId);
     if (!campaign || !item) return { success: false, error: "Item not found." };
 
     const nowIso = new Date().toISOString();
@@ -2343,9 +2577,18 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     fromOwner,
     toOwner,
     expiresAt,
-    reason,
-    actorInput
+    reason
   ) => {
+    const auth = guardOrDenyAttestation(
+      authorizeDelegationAction({
+        session,
+        activeTenant,
+        fromOwner,
+      })
+    );
+    if (!auth.actor) return { success: false, error: auth.error };
+    const actor = auth.actor;
+
     if (!toOwner.trim()) return { success: false, error: "Select a delegate recipient." };
     if (personNamesEqual(fromOwner, toOwner)) {
       return { success: false, error: "Cannot delegate items to yourself." };
@@ -2368,7 +2611,6 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     setAttestationDelegations((prev) => [delegation, ...prev]);
 
-    const actor = actorInput || fromOwner;
     logAudit(
       "ATC-DELEGATE",
       `Delegation: ${delegation.fromOwner}`,
@@ -2385,6 +2627,27 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       `Pending tasks delegated from ${delegation.fromOwner} to ${delegation.toOwner} until ${expiresAt}.`
     );
     return { success: true };
+  };
+
+  const exportAttestationCsv: CMDBContextType["exportAttestationCsv"] = (campaignOrId) => {
+    const campaign =
+      typeof campaignOrId === "string"
+        ? attestationCampaigns.find((c) => c.id === campaignOrId)
+        : campaignOrId;
+    const targetId = typeof campaignOrId === "string" ? campaignOrId : campaignOrId.id;
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: PERMISSIONS.ATTESTATION_VIEW,
+        resource: campaign ? { tenantId: campaign.scope.tenantId } : undefined,
+        targetId,
+        targetName: campaign ? `${campaign.name} (CSV Export)` : targetId,
+      })
+    );
+    if (!auth.actor) return { success: false, error: auth.error };
+    if (!campaign) return { success: false, error: "Campaign not found." };
+    return { success: true, csv: formatAttestationCsv(campaign) };
   };
 
   // Reconciliation Rules mutations
@@ -2481,6 +2744,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         decideAttestationItem,
         reassignAttestationItem,
         delegateAttestationItems,
+        exportAttestationCsv,
         showToast,
         removeToast,
         userRole,

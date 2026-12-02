@@ -143,34 +143,50 @@ export function extractVisibleSubgraph(
   return { subgraphCis, subgraphRelationships };
 }
 
+export interface DagreLayoutOptions {
+  nodeWidth?: number;
+  nodeHeight?: number;
+  hubWidth?: number;
+  hubHeight?: number;
+  nodesep?: number;
+  ranksep?: number;
+}
+
 /**
  * Layout helper using Dagre with Left-to-Right orientation.
- * Positions Upstream on Left -> Selected CI (Hub) in Center -> Downstream on Right.
+ * Positions Upstream on Left -> Selected Hub in Center -> Downstream on Right.
  * "Hosted on / Runs on / Contains" under the hub fan out below.
  */
 export function layoutElementsWithDagre(
   nodes: Node[],
   edges: Edge[],
-  selectedCiId: string | null
+  selectedCiId: string | null,
+  options: DagreLayoutOptions = {}
 ): { nodes: Node[]; edges: Edge[] } {
   if (nodes.length === 0) return { nodes: [], edges: [] };
 
   const dagreGraph = new dagre.graphlib.Graph();
   dagreGraph.setDefaultEdgeLabel(() => ({}));
 
-  const nodeWidth = 120;
-  const nodeHeight = 110;
+  const nodeWidth = options.nodeWidth ?? 120;
+  const nodeHeight = options.nodeHeight ?? 110;
+  const hubWidth = options.hubWidth ?? nodeWidth;
+  const hubHeight = options.hubHeight ?? nodeHeight;
 
   dagreGraph.setGraph({
     rankdir: "LR",
-    nodesep: 48,
-    ranksep: 110,
+    nodesep: options.nodesep ?? 48,
+    ranksep: options.ranksep ?? 110,
     marginx: 50,
     marginy: 60,
   });
 
   nodes.forEach((node) => {
-    dagreGraph.setNode(node.id, { width: nodeWidth, height: nodeHeight });
+    const isHub = Boolean(selectedCiId && node.id === selectedCiId);
+    dagreGraph.setNode(node.id, {
+      width: isHub ? hubWidth : nodeWidth,
+      height: isHub ? hubHeight : nodeHeight,
+    });
   });
 
   edges.forEach((edge) => {
@@ -181,9 +197,12 @@ export function layoutElementsWithDagre(
 
   // Map calculated coordinates back to nodes
   const layoutedNodes = nodes.map((node) => {
+    const isHub = Boolean(selectedCiId && node.id === selectedCiId);
+    const w = isHub ? hubWidth : nodeWidth;
+    const h = isHub ? hubHeight : nodeHeight;
     const nodeWithPos = dagreGraph.node(node.id);
-    const x = nodeWithPos.x - nodeWidth / 2;
-    let y = nodeWithPos.y - nodeHeight / 2;
+    const x = nodeWithPos.x - w / 2;
+    let y = nodeWithPos.y - h / 2;
 
     // Special fan-out positioning for "Hosted on / Runs on" children directly below selected hub
     if (selectedCiId && node.id !== selectedCiId) {
@@ -200,7 +219,7 @@ export function layoutElementsWithDagre(
         const hubNode = dagreGraph.node(selectedCiId);
         if (hubNode) {
           // Keep in the same horizontal band as hub or slightly below
-          y = Math.max(y, hubNode.y + nodeHeight * 0.85);
+          y = Math.max(y, hubNode.y + hubHeight * 0.85);
         }
       }
     }

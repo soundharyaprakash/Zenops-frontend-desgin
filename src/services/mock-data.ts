@@ -7,6 +7,8 @@ import {
   AttestationCampaign,
   CIAuditHistory,
 } from "../types/cmdb";
+import zendevTenantCIs from "../data/tenants/CMP_1001_ZENDEV.json";
+import { buildSeededCampaignsForTenant } from "../lib/attestation/seed";
 
 export const INITIAL_CIS: CIItem[] = [
   {
@@ -2691,56 +2693,20 @@ export const INITIAL_DATA_QUALITY_TASKS: DataQualityTask[] = [
   },
 ];
 
-export const INITIAL_ATTESTATION_CAMPAIGNS: AttestationCampaign[] = [
-  {
-    id: "ATT-2026-Q4",
-    name: "Q4 2026 Enterprise Tier-1 Mission Critical Attestation",
-    scope: "All Tier 1 Mission Critical CIs across Production and DR",
-    ownerList: ["Sarah Jenkins", "David Chen", "Marcus Vance", "Priya Sharma", "Amara Okafor", "Robert Taylor"],
-    dueDate: "2026-11-30",
-    outcome: "In Progress",
-    completionPercentage: 86,
-    totalCIs: 48,
-    certifiedCIs: 41,
-    rejectedCIs: 2,
-  },
-  {
-    id: "ATT-2026-PCI",
-    name: "Annual PCI-DSS Scope CI Ownership Certification",
-    scope: "All CIs tagged with PCI-DSS or handling cardholder payment data",
-    ownerList: ["Sarah Jenkins", "Priya Sharma", "Amara Okafor"],
-    dueDate: "2026-12-15",
-    outcome: "In Progress",
-    completionPercentage: 74,
-    totalCIs: 27,
-    certifiedCIs: 20,
-    rejectedCIs: 1,
-  },
-  {
-    id: "ATT-2026-Q3",
-    name: "Q3 2026 Cloud Infrastructure Verification",
-    scope: "AWS and Azure compute and storage resources",
-    ownerList: ["Marcus Vance", "Elena Rostova", "David Chen"],
-    dueDate: "2026-09-30",
-    outcome: "Completed",
-    completionPercentage: 100,
-    totalCIs: 134,
-    certifiedCIs: 130,
-    rejectedCIs: 4,
-  },
-  {
-    id: "ATT-2027-SOC2",
-    name: "H1 2027 SOC2 Type II Pre-Audit Attestation",
-    scope: "Identity, SaaS subscriptions, and perimeter firewalls",
-    ownerList: ["Amara Okafor", "Robert Taylor"],
-    dueDate: "2027-02-28",
-    outcome: "Draft",
-    completionPercentage: 0,
-    totalCIs: 62,
-    certifiedCIs: 0,
-    rejectedCIs: 0,
-  },
+const INITIAL_ZENDEV_COMBINED_CIS: CIItem[] = [
+  ...(zendevTenantCIs as unknown as CIItem[]),
+  ...INITIAL_CIS.filter(
+    (ci) => !(zendevTenantCIs as unknown as CIItem[]).some((z) => z.id === ci.id)
+  ).map((ci) => ({
+    ...ci,
+    company: "ZenDev Software Technologies",
+    company_id: "CMP_1001_ZENDEV",
+    sys_domain: "zendev.zenops.io",
+  })),
 ];
+
+export const INITIAL_ATTESTATION_CAMPAIGNS: AttestationCampaign[] =
+  buildSeededCampaignsForTenant("CMP_1001_ZENDEV", INITIAL_ZENDEV_COMBINED_CIS);
 
 export const INITIAL_AUDIT_HISTORY: CIAuditHistory[] = [
   {

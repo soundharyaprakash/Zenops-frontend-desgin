@@ -18,6 +18,8 @@ export type LifecycleStatus =
   | "In Test"
   | "In Use"
   | "Maintenance"
+  | "Decommissioning"
+  | "Retire Requested"
   | "Retired"
   | "Disposed";
 
@@ -322,6 +324,9 @@ export interface CIItem {
   firstDiscovered: string;
   lastDiscovered: string;
   lastVerified: string;
+  attestationStatus?: "Confirmed" | "Changed" | "Retire Requested" | "Unattested";
+  attestedBy?: string;
+  attestationCampaignId?: string;
   sourceRanking: number; // 1-5
   trustScore: number;    // 0-100
   scoreComponents: ScoreComponents;
@@ -492,18 +497,16 @@ export interface DataQualityTask {
   };
 }
 
-export interface AttestationCampaign {
-  id: string;
-  name: string;
-  scope: string;
-  ownerList: string[];
-  dueDate: string;
-  outcome: "In Progress" | "Completed" | "Overdue" | "Draft";
-  completionPercentage: number;
-  totalCIs: number;
-  certifiedCIs: number;
-  rejectedCIs: number;
-}
+export type {
+  CampaignStatus,
+  ItemStatus,
+  Outcome,
+  CampaignScope,
+  AttestationItem,
+  AttestationItemHistoryEntry,
+  AttestationCampaign,
+  OwnerDelegation,
+} from "../lib/attestation/types";
 
 export interface CIAuditHistory {
   id: string;

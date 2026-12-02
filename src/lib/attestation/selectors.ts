@@ -1,0 +1,839 @@
+import businessServicesData from "../../data/business-services.json";
+import { isAttestationValid } from "../cmdb-metrics/trust-score";
+import type { CIItem, CIRelationship } from "../../types/cmdb";
+import type {
+  AttestationCampaign,
+  AttestationItem,
+  CampaignScope,
+  CampaignStatus,
+  OwnerDelegation,
+} from "./types";
+
+export const SUPPORT_GROUP_MANAGERS: Record<string, string> = {
+  "Database Administration (DBA)": "Priya Sharma (Data Ops)",
+  "Core Infrastructure & Cloud Ops": "Sarah Jenkins (Platform Eng)",
+  "Platform Reliability Engineering": "Elena Rostova (DevOps)",
+  "Network & Security Operations": "Robert Taylor (NetOps)",
+  "Enterprise Billing & FinOps": "David Chen (Enterprise Architect)",
+  "Identity & Access Management": "Amara Okafor (SecOps Lead)",
+  "Enterprise Workplace Systems": "Marcus Vance (Cloud Director)",
+  "Incident Management Tier 3": "Liam Tanaka",
+  "Satellite Ground Ops": "Dr. Vikram Seth (Chief Scientist)",
+  "Career Platform Engineering": "Kavitha R (Lead Architect)",
+};
+
+export const TENANT_ID_ALIASES: Record<string, { id: string; name: string }> = {
+  cmp_1001_zendev: { id: "CMP_1001_ZENDEV", name: "ZenDev Software Technologies" },
+  "zendev software technologies": { id: "CMP_1001_ZENDEV", name: "ZenDev Software Technologies" },
+  zendev: { id: "CMP_1001_ZENDEV", name: "ZenDev Software Technologies" },
+  cmp_1009_choosecy: { id: "CMP_1009_CHOOSECY", name: "Choose My Career" },
+  "choose my career": { id: "CMP_1009_CHOOSECY", name: "Choose My Career" },
+  choosecy: { id: "CMP_1009_CHOOSECY", name: "Choose My Career" },
+  cmp_1015_spacezen: { id: "CMP_1015_SPACEZEN", name: "SpaceZen LLC" },
+  "spacezen llc": { id: "CMP_1015_SPACEZEN", name: "SpaceZen LLC" },
+  spacezen: { id: "CMP_1015_SPACEZEN", name: "SpaceZen LLC" },
+};
+
+export function resolveTenantId(tenantNameOrId?: string): string {
+  const key = (tenantNameOrId || "").trim().toLowerCase();
+  if (!key) return "CMP_1001_ZENDEV";
+  if (TENANT_ID_ALIASES[key]) return TENANT_ID_ALIASES[key].id;
+  if (key.includes("choose") || key.includes("career")) return "CMP_1009_CHOOSECY";
+  if (key.includes("space")) return "CMP_1015_SPACEZEN";
+  if (key.includes("zendev")) return "CMP_1001_ZENDEV";
+  return tenantNameOrId || "CMP_1001_ZENDEV";
+}
+
+export function normalizePersonName(raw?: string | null): string {
+  return (raw || "").replace(/\s*\([^)]*\)\s*/g, "").trim();
+}
+
+export function personNamesEqual(a?: string | null, b?: string | null): boolean {
+  const na = normalizePersonName(a).toLowerCase();
+  const nb = normalizePersonName(b).toLowerCase();
+  return Boolean(na && nb && na === nb);
+}
+
+export function getOwnerInitials(name: string): string {
+  const clean = normalizePersonName(name).replace(/^(Dr\.|Mr\.|Ms\.|Mrs\.)\s+/i, "");
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+export function getShortOwnerName(name: string): string {
+  const clean = normalizePersonName(name);
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return name;
+  if (/^(Dr\.|Mr\.|Ms\.|Mrs\.)$/i.test(parts[0]) && parts.length > 1) {
+    return `${parts[0]} ${parts[1]}`;
+  }
+  return parts[0];
+}
+
+export function getOwnerRoleLabel(ownerName: string): "Technical Owner" | "Business Owner" {
+  const lower = normalizePersonName(ownerName).toLowerCase();
+  const services = businessServicesData as Array<{
+    owner?: string;
+    technicalOwner?: string;
+  }>;
+  const isBusinessOwner = services.some(
+    (s) => s.owner && normalizePersonName(s.owner).toLowerCase() === lower
+  );
+  return isBusinessOwner ? "Business Owner" : "Technical Owner";
+}
+
+export function formatShortDate(iso?: string): string {
+  if (!iso) return "No activity yet";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "No activity yet";
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function endOfDayMs(dateStr: string): number {
+  if (!dateStr) return Number.MAX_SAFE_INTEGER;
+  const iso = dateStr.includes("T") ? dateStr : `${dateStr}T23:59:59.999Z`;
+  const ts = new Date(iso).getTime();
+  return isNaN(ts) ? Number.MAX_SAFE_INTEGER : ts;
+}
+
+/**
+ * Checks whether a CI belongs to the scope's tenantId.
+ */
+export function ciBelongsToTenant(ci: CIItem, tenantIdOrName: string): boolean {
+  const targetId = resolveTenantId(tenantIdOrName);
+  if (ci.company_id) {
+    return resolveTenantId(ci.company_id) === targetId;
+  }
+  if (ci.company) {
+    return resolveTenantId(ci.company) === targetId;
+  }
+  return targetId === "CMP_1001_ZENDEV";
+}
+
+/**
+ * Matches CIs dynamically against a structured CampaignScope.
+ */
+export function matchScopeCIs(scope: CampaignScope, cis: CIItem[]): CIItem[] {
+  const excluded = new Set((scope.excludeLifecycle || []).map((s) => s.toLowerCase()));
+  const classes = new Set((scope.ciClasses || []).map((c) => c.toLowerCase()));
+  const envs = new Set((scope.environments || []).map((e) => e.toLowerCase()));
+
+  return (cis || []).filter((ci) => {
+    if (!ciBelongsToTenant(ci, scope.tenantId)) return false;
+    if (excluded.has((ci.lifecycleStatus || "").toLowerCase())) return false;
+    if (classes.size > 0 && !classes.has((ci.ciClass || "").toLowerCase())) return false;
+    if (envs.size > 0 && !envs.has((ci.environment || "").toLowerCase())) return false;
+    return true;
+  });
+}
+
+/**
+ * Resolves the attestor owner for a CI using the fallback chain:
+ *   1. ci.owner -> "ci_owner"
+ *   2. support group manager -> "support_group_manager"
+ *   3. "CMDB Administrator" -> "cmdb_admin"
+ */
+export function resolveItemOwner(ci: CIItem): {
+  owner: string;
+  ownerSource: AttestationItem["ownerSource"];
+} {
+  const rawOwner = (ci.owner || "").trim();
+  if (rawOwner && rawOwner.toLowerCase() !== "unassigned") {
+    return { owner: normalizePersonName(rawOwner) || rawOwner, ownerSource: "ci_owner" };
+  }
+
+  const managedBy = (ci.managed_by || "").trim();
+  if (managedBy && managedBy.toLowerCase() !== "unassigned") {
+    return {
+      owner: normalizePersonName(managedBy) || managedBy,
+      ownerSource: "support_group_manager",
+    };
+  }
+
+  const sg = (ci.supportGroup || ci.support_group || "").trim();
+  if (sg && sg.toLowerCase() !== "unassigned") {
+    const mappedManager = SUPPORT_GROUP_MANAGERS[sg];
+    if (mappedManager) {
+      return {
+        owner: normalizePersonName(mappedManager) || mappedManager,
+        ownerSource: "support_group_manager",
+      };
+    }
+
+    const services = businessServicesData as Array<{
+      technicalOwner?: string;
+      owner?: string;
+    }>;
+    if (services[0]?.technicalOwner) {
+      return {
+        owner: normalizePersonName(services[0].technicalOwner),
+        ownerSource: "support_group_manager",
+      };
+    }
+  }
+
+  return { owner: "CMDB Administrator", ownerSource: "cmdb_admin" };
+}
+
+export function formatScopeSummary(scope: CampaignScope): string {
+  if (scope.savedFilterLabel && scope.savedFilterLabel.trim()) {
+    return scope.savedFilterLabel.trim();
+  }
+  const classText =
+    scope.ciClasses.length === 0 ? "All Classes" : scope.ciClasses.join(", ");
+  const envText =
+    scope.environments.length === 0 ? "All Environments" : scope.environments.join(", ");
+  const excl =
+    scope.excludeLifecycle.length > 0
+      ? ` (excl. ${scope.excludeLifecycle.join(", ")})`
+      : "";
+  return `${envText} • ${classText}${excl}`;
+}
+
+/**
+ * Generates strictly one AttestationItem per matched CI for a campaign,
+ * resolving owner via fallback chain and flagging CIs active in other campaigns as overlap.
+ */
+export function generateCampaignItems(
+  campaignId: string,
+  matchedCIs: CIItem[],
+  otherActiveCampaigns: AttestationCampaign[],
+  createdBy: string,
+  nowIso: string
+): AttestationItem[] {
+  const activeOtherCiIds = new Set<string>();
+  for (const other of otherActiveCampaigns || []) {
+    if (other.id === campaignId) continue;
+    if (other.status === "Active" || other.status === "Closing") {
+      for (const item of other.items || []) {
+        activeOtherCiIds.add(item.ciId);
+      }
+    }
+  }
+
+  const seenCiIds = new Set<string>();
+  const items: AttestationItem[] = [];
+
+  for (const ci of matchedCIs) {
+    if (seenCiIds.has(ci.id)) continue; // enforce 1 item per CI per campaign
+    seenCiIds.add(ci.id);
+
+    const resolved = resolveItemOwner(ci);
+    items.push({
+      id: `${campaignId}-${ci.id}`,
+      campaignId,
+      ciId: ci.id,
+      ciName: ci.name,
+      ciClass: ci.ciClass,
+      environment: ci.environment,
+      assignedOwner: resolved.owner,
+      ownerSource: resolved.ownerSource,
+      status: "Pending",
+      outcome: null,
+      overlap: activeOtherCiIds.has(ci.id),
+      history: [
+        {
+          at: nowIso,
+          actor: createdBy,
+          action: "item_generated",
+          note: `Assigned via ${resolved.ownerSource}`,
+        },
+      ],
+    });
+  }
+
+  return items;
+}
+
+export function computeEffectiveCampaignStatus(
+  campaign: AttestationCampaign,
+  now: Date = new Date()
+): CampaignStatus {
+  if (
+    campaign.status === "Draft" ||
+    campaign.status === "Closed" ||
+    campaign.status === "Cancelled"
+  ) {
+    return campaign.status;
+  }
+  const dueMs = endOfDayMs(campaign.dueDate);
+  if (now.getTime() > dueMs) {
+    return "Closing";
+  }
+  return campaign.status;
+}
+
+export function isItemOverdue(
+  item: AttestationItem,
+  campaign: AttestationCampaign,
+  now: Date = new Date()
+): boolean {
+  if (item.status !== "Pending") return false;
+  const effStatus = computeEffectiveCampaignStatus(campaign, now);
+  if (effStatus !== "Active" && effStatus !== "Closing") return false;
+  return now.getTime() > endOfDayMs(campaign.dueDate);
+}
+
+export interface CampaignStats {
+  total: number;
+  completedCount: number;
+  completionPct: number;
+  certifiedCount: number;
+  certifiedPct: number;
+  confirmedCount: number;
+  changedCount: number;
+  retireCount: number;
+  notMineCount: number;
+  pendingCount: number;
+  submittedCount: number;
+  approvedCount: number;
+  rejectedCount: number;
+  unattestedCount: number;
+  overdueCount: number;
+  overlapCount: number;
+}
+
+/**
+ * Derives all aggregate metrics directly from `campaign.items`.
+ * - Completion % = items with status != Pending / total items
+ * - Certified % = items Approved with outcome Confirmed / total items
+ */
+export function campaignStats(
+  campaign: AttestationCampaign,
+  now: Date = new Date()
+): CampaignStats {
+  const items = campaign.items || [];
+  const total = items.length;
+
+  let completedCount = 0;
+  let certifiedCount = 0;
+  let confirmedCount = 0;
+  let changedCount = 0;
+  let retireCount = 0;
+  let notMineCount = 0;
+  let pendingCount = 0;
+  let submittedCount = 0;
+  let approvedCount = 0;
+  let rejectedCount = 0;
+  let unattestedCount = 0;
+  let overdueCount = 0;
+  let overlapCount = 0;
+
+  for (const item of items) {
+    if (item.status !== "Pending") completedCount++;
+    if (item.status === "Approved" && item.outcome === "Confirmed") certifiedCount++;
+
+    if (item.outcome === "Confirmed") confirmedCount++;
+    else if (item.outcome === "Changed") changedCount++;
+    else if (item.outcome === "Retire") retireCount++;
+    else if (item.outcome === "NotMine") notMineCount++;
+
+    if (item.status === "Pending") {
+      pendingCount++;
+      if (isItemOverdue(item, campaign, now)) overdueCount++;
+    } else if (item.status === "Submitted") {
+      submittedCount++;
+    } else if (item.status === "Approved") {
+      approvedCount++;
+    } else if (item.status === "Rejected") {
+      rejectedCount++;
+    } else if (item.status === "Unattested") {
+      unattestedCount++;
+    }
+
+    if (item.overlap) overlapCount++;
+  }
+
+  const completionPct = total > 0 ? Math.round((completedCount / total) * 100) : 0;
+  const certifiedPct = total > 0 ? Math.round((certifiedCount / total) * 100) : 0;
+
+  return {
+    total,
+    completedCount,
+    completionPct,
+    certifiedCount,
+    certifiedPct,
+    confirmedCount,
+    changedCount,
+    retireCount,
+    notMineCount,
+    pendingCount,
+    submittedCount,
+    approvedCount,
+    rejectedCount,
+    unattestedCount,
+    overdueCount,
+    overlapCount,
+  };
+}
+
+export type OwnerProgressStatus = "done" | "partial" | "not_started";
+
+export interface OwnerAttestationProgress {
+  name: string;
+  shortName: string;
+  initials: string;
+  roleLabel: "Technical Owner" | "Business Owner";
+  assigned: number;
+  completed: number;
+  certified: number;
+  pending: number;
+  overdue: number;
+  status: OwnerProgressStatus;
+  lastActivity: string;
+  lastRemindedAt?: string;
+  remindedWithin24h: boolean;
+  canRemind: boolean;
+  matchingCiIds: string[];
+}
+
+export function isReminderRateLimited(
+  campaign: AttestationCampaign,
+  ownerName: string,
+  now: Date = new Date()
+): boolean {
+  const map = campaign.lastRemindedAt;
+  if (!map) return false;
+  const cleanTarget = normalizePersonName(ownerName).toLowerCase();
+  const entryKey = Object.keys(map).find(
+    (k) => normalizePersonName(k).toLowerCase() === cleanTarget
+  );
+  if (!entryKey) return false;
+  const lastTs = new Date(map[entryKey]).getTime();
+  if (isNaN(lastTs)) return false;
+  return now.getTime() - lastTs < 24 * 60 * 60 * 1000;
+}
+
+/**
+ * Derives per-owner progress strictly by grouping `campaign.items` by `assignedOwner`.
+ */
+export function ownerProgress(
+  campaign: AttestationCampaign,
+  now: Date = new Date()
+): OwnerAttestationProgress[] {
+  const items = campaign.items || [];
+  if (items.length === 0) return [];
+
+  const effStatus = computeEffectiveCampaignStatus(campaign, now);
+  const campaignActive = effStatus === "Active" || effStatus === "Closing";
+
+  const grouped = new Map<string, AttestationItem[]>();
+  for (const item of items) {
+    const owner = item.assignedOwner || "CMDB Administrator";
+    const list = grouped.get(owner) || [];
+    list.push(item);
+    grouped.set(owner, list);
+  }
+
+  const results: OwnerAttestationProgress[] = [];
+
+  grouped.forEach((ownerItems, ownerName) => {
+    const assigned = ownerItems.length;
+    let completed = 0;
+    let certified = 0;
+    let pending = 0;
+    let overdue = 0;
+    let latestIso: string | undefined;
+
+    for (const item of ownerItems) {
+      if (item.status !== "Pending") completed++;
+      if (item.status === "Approved" && item.outcome === "Confirmed") certified++;
+      if (item.status === "Pending") {
+        pending++;
+        if (isItemOverdue(item, campaign, now)) overdue++;
+      }
+
+      const candidateIso = item.decidedAt || item.submittedAt;
+      if (candidateIso && (!latestIso || candidateIso > latestIso)) {
+        latestIso = candidateIso;
+      }
+    }
+
+    let status: OwnerProgressStatus = "partial";
+    if (completed === 0) {
+      status = "not_started";
+    } else if (pending === 0) {
+      status = "done";
+    } else {
+      status = "partial";
+    }
+
+    const remindedWithin24h = isReminderRateLimited(campaign, ownerName, now);
+    const cleanTarget = normalizePersonName(ownerName).toLowerCase();
+    const map = campaign.lastRemindedAt || {};
+    const remindedKey = Object.keys(map).find(
+      (k) => normalizePersonName(k).toLowerCase() === cleanTarget
+    );
+
+    results.push({
+      name: ownerName,
+      shortName: getShortOwnerName(ownerName),
+      initials: getOwnerInitials(ownerName),
+      roleLabel: getOwnerRoleLabel(ownerName),
+      assigned,
+      completed,
+      certified,
+      pending,
+      overdue,
+      status,
+      lastActivity:
+        status === "not_started"
+          ? "No attestations yet"
+          : latestIso
+          ? `Last activity ${formatShortDate(latestIso)}`
+          : "In review",
+      lastRemindedAt: remindedKey ? map[remindedKey] : undefined,
+      remindedWithin24h,
+      canRemind: campaignActive && pending > 0 && !remindedWithin24h,
+      matchingCiIds: ownerItems.map((i) => i.ciId),
+    });
+  });
+
+  return results;
+}
+
+export function overdueItems(
+  campaigns: AttestationCampaign[],
+  now: Date = new Date()
+): Array<{ campaign: AttestationCampaign; item: AttestationItem }> {
+  const result: Array<{ campaign: AttestationCampaign; item: AttestationItem }> = [];
+  for (const camp of campaigns || []) {
+    for (const item of camp.items || []) {
+      if (isItemOverdue(item, camp, now)) {
+        result.push({ campaign: camp, item });
+      }
+    }
+  }
+  return result;
+}
+
+export interface DiscoveredMismatch {
+  field: string;
+  label: string;
+  cmdbValue: string;
+  discoveredValue: string;
+  source: string;
+}
+
+/**
+ * Compares live discovery signals / field_sources conflicts against CMDB CI attributes.
+ * Items with mismatches cannot be bulk-confirmed cleanly and surface a diff callout.
+ */
+export function detectDiscoveredMismatches(ci?: CIItem): DiscoveredMismatch[] {
+  if (!ci) return [];
+  const mismatches: DiscoveredMismatch[] = [];
+
+  if (ci.field_sources) {
+    Object.entries(ci.field_sources).forEach(([field, info]) => {
+      if (info?.conflict) {
+        const currentVal = String((ci as unknown as Record<string, unknown>)[field] ?? "Unknown");
+        mismatches.push({
+          field,
+          label: field,
+          cmdbValue: currentVal,
+          discoveredValue:
+            field === "operationalStatus"
+              ? currentVal === "Operational"
+                ? "Degraded"
+                : "Operational"
+              : `${currentVal} (Updated via ${info.source})`,
+          source: info.source || ci.discoverySource,
+        });
+      }
+    });
+  }
+
+  if (ci.qualityFlags?.includes("Attribute Conflict") && mismatches.length === 0) {
+    mismatches.push({
+      field: "supportGroup",
+      label: "Support Group",
+      cmdbValue: ci.supportGroup || "Unassigned",
+      discoveredValue: "Platform Reliability Engineering",
+      source: ci.discoverySource || "ServiceNow Discovery",
+    });
+  }
+
+  return mismatches;
+}
+
+export function getDependentCIs(
+  ciId: string,
+  relationships: CIRelationship[],
+  cis: CIItem[]
+): Array<{ id: string; name: string; relationshipType: string; criticalityWeight: string }> {
+  const ciMap = new Map(cis.map((c) => [c.id, c]));
+  const dependents: Array<{
+    id: string;
+    name: string;
+    relationshipType: string;
+    criticalityWeight: string;
+  }> = [];
+
+  for (const rel of relationships || []) {
+    if (rel.childCiId === ciId) {
+      const parent = ciMap.get(rel.parentCiId);
+      dependents.push({
+        id: rel.parentCiId,
+        name: parent?.name || rel.parentCiName,
+        relationshipType: rel.relationshipType,
+        criticalityWeight: rel.criticalityWeight,
+      });
+    } else if (rel.parentCiId === ciId) {
+      const child = ciMap.get(rel.childCiId);
+      dependents.push({
+        id: rel.childCiId,
+        name: child?.name || rel.childCiName,
+        relationshipType: rel.relationshipType,
+        criticalityWeight: rel.criticalityWeight,
+      });
+    }
+  }
+  return dependents;
+}
+
+export function canUserAttestItem(
+  item: AttestationItem,
+  userName?: string | null,
+  delegations: OwnerDelegation[] = [],
+  now: Date = new Date()
+): { isOwner: boolean; isDelegate: boolean; delegatedBy?: string } {
+  if (!userName) return { isOwner: false, isDelegate: false };
+
+  const isOwner = personNamesEqual(item.assignedOwner, userName);
+  if (isOwner) {
+    return { isOwner: true, isDelegate: false };
+  }
+
+  const activeDelegation = (delegations || []).find((d) => {
+    const exp = endOfDayMs(d.expiresAt);
+    return (
+      exp >= now.getTime() &&
+      personNamesEqual(d.fromOwner, item.assignedOwner) &&
+      personNamesEqual(d.toOwner, userName)
+    );
+  });
+
+  if (activeDelegation) {
+    return {
+      isOwner: false,
+      isDelegate: true,
+      delegatedBy: activeDelegation.fromOwner,
+    };
+  }
+
+  return { isOwner: false, isDelegate: false };
+}
+
+export function validateChangedSubmission(
+  proposedChanges?: Record<string, { oldValue: string; newValue: string }>,
+  comments?: string
+): { valid: boolean; error?: string } {
+  if (!comments || !comments.trim()) {
+    return { valid: false, error: "A review comment is required when proposing CI changes." };
+  }
+  const diffs = Object.entries(proposedChanges || {}).filter(
+    ([, v]) => v && v.newValue.trim() !== "" && v.newValue.trim() !== v.oldValue.trim()
+  );
+  if (diffs.length === 0) {
+    return {
+      valid: false,
+      error: "Changed outcome requires at least one field to differ from its current value.",
+    };
+  }
+  return { valid: true };
+}
+
+export function validateRetireSubmission(
+  ci?: Pick<CIItem, "environment">,
+  changeRecordId?: string
+): { valid: boolean; error?: string } {
+  if (ci?.environment === "Production") {
+    const cr = (changeRecordId || "").trim();
+    if (!/^CHG-\d{6}$/i.test(cr)) {
+      return {
+        valid: false,
+        error:
+          "Production retirement requests require an approved Change Record ID (format: CHG-######).",
+      };
+    }
+  }
+  return { valid: true };
+}
+
+export interface DashboardAttestationMetrics {
+  activeCampaignsCount: number;
+  closingCampaignsCount: number;
+  draftCampaignsCount: number;
+  closedCampaignsCount: number;
+  completionPct: number;
+  certifiedPct: number;
+  confirmedCount: number;
+  changedCount: number;
+  retireRequestCount: number;
+  pendingCount: number;
+  overdueCount: number;
+  quarterlyCoveragePct: number;
+  confirmedThisQuarterCount: number;
+  inScopeCIsCount: number;
+}
+
+export function dashboardAttestationMetrics(
+  campaigns: AttestationCampaign[],
+  cis: CIItem[],
+  tenantNameOrId?: string,
+  now: Date = new Date()
+): DashboardAttestationMetrics {
+  const targetTenantId = tenantNameOrId ? resolveTenantId(tenantNameOrId) : null;
+  const tenantCampaigns = (campaigns || []).filter((c) =>
+    targetTenantId ? resolveTenantId(c.scope.tenantId) === targetTenantId : true
+  );
+  const tenantCIs = (cis || []).filter((ci) =>
+    targetTenantId ? ciBelongsToTenant(ci, targetTenantId) : true
+  );
+
+  let activeCampaignsCount = 0;
+  let closingCampaignsCount = 0;
+  let draftCampaignsCount = 0;
+  let closedCampaignsCount = 0;
+
+  let totalReviewItems = 0;
+  let completedReviewItems = 0;
+  let certifiedReviewItems = 0;
+  let confirmedCount = 0;
+  let changedCount = 0;
+  let retireRequestCount = 0;
+  let pendingCount = 0;
+  let overdueCount = 0;
+
+  const confirmedCiIdsThisQuarter = new Set<string>();
+  const quarterStartMs = now.getTime() - 90 * 24 * 60 * 60 * 1000;
+
+  for (const camp of tenantCampaigns) {
+    const effStatus = computeEffectiveCampaignStatus(camp, now);
+    if (effStatus === "Active") activeCampaignsCount++;
+    else if (effStatus === "Closing") {
+      activeCampaignsCount++;
+      closingCampaignsCount++;
+    } else if (effStatus === "Draft") draftCampaignsCount++;
+    else if (effStatus === "Closed") closedCampaignsCount++;
+
+    if (effStatus === "Cancelled" || effStatus === "Draft") continue;
+
+    const stats = campaignStats(camp, now);
+    totalReviewItems += stats.total;
+    completedReviewItems += stats.completedCount;
+    certifiedReviewItems += stats.certifiedCount;
+    confirmedCount += stats.confirmedCount;
+    changedCount += stats.changedCount;
+    retireRequestCount += stats.retireCount;
+    pendingCount += stats.pendingCount;
+    overdueCount += stats.overdueCount;
+
+    for (const item of camp.items || []) {
+      if (item.status === "Approved" && item.outcome === "Confirmed") {
+        const ts = item.decidedAt || item.submittedAt;
+        if (!ts || new Date(ts).getTime() >= quarterStartMs) {
+          confirmedCiIdsThisQuarter.add(item.ciId);
+        }
+      }
+    }
+  }
+
+  const inScopeCIs = tenantCIs.filter(
+    (c) => c.lifecycleStatus !== "Retired" && c.lifecycleStatus !== "Disposed" && c.lifecycleStatus !== "Decommissioning"
+  );
+  for (const ci of inScopeCIs) {
+    if (ci.attestationStatus === "Confirmed" && isAttestationValid(ci.lastVerified, now)) {
+      confirmedCiIdsThisQuarter.add(ci.id);
+    }
+  }
+
+  const inScopeCIsCount = inScopeCIs.length;
+  const confirmedThisQuarterCount = Math.min(inScopeCIsCount, confirmedCiIdsThisQuarter.size);
+  const quarterlyCoveragePct =
+    inScopeCIsCount > 0
+      ? Math.round((confirmedThisQuarterCount / inScopeCIsCount) * 100)
+      : 0;
+
+  return {
+    activeCampaignsCount,
+    closingCampaignsCount,
+    draftCampaignsCount,
+    closedCampaignsCount,
+    completionPct:
+      totalReviewItems > 0 ? Math.round((completedReviewItems / totalReviewItems) * 100) : 0,
+    certifiedPct:
+      totalReviewItems > 0 ? Math.round((certifiedReviewItems / totalReviewItems) * 100) : 0,
+    confirmedCount,
+    changedCount,
+    retireRequestCount,
+    pendingCount,
+    overdueCount,
+    quarterlyCoveragePct,
+    confirmedThisQuarterCount,
+    inScopeCIsCount,
+  };
+}
+
+export function formatAttestationCsv(campaign: AttestationCampaign): string {
+  const esc = (v: string | number | boolean | undefined | null) => {
+    const str = String(v ?? "").replace(/"/g, '""');
+    return `"${str}"`;
+  };
+
+  const headers = [
+    "Campaign ID",
+    "Campaign Name",
+    "Campaign Status",
+    "CI ID",
+    "CI Name",
+    "CI Class",
+    "Environment",
+    "Assigned Owner",
+    "Owner Source",
+    "Item Status",
+    "Outcome",
+    "Overlap",
+    "Submitted By",
+    "Submitted At",
+    "Decided By",
+    "Decided At",
+    "On Behalf Of",
+    "Override Reason",
+    "Reassign To",
+    "Retire Change Record",
+    "Comments",
+  ];
+
+  const rows = (campaign.items || []).map((item) => [
+    esc(campaign.id),
+    esc(campaign.name),
+    esc(campaign.status),
+    esc(item.ciId),
+    esc(item.ciName),
+    esc(item.ciClass || ""),
+    esc(item.environment || ""),
+    esc(item.assignedOwner),
+    esc(item.ownerSource),
+    esc(item.status),
+    esc(item.outcome || ""),
+    esc(Boolean(item.overlap)),
+    esc(item.submittedBy || ""),
+    esc(item.submittedAt || ""),
+    esc(item.decidedBy || ""),
+    esc(item.decidedAt || ""),
+    esc(item.onBehalfOf || ""),
+    esc(item.overrideReason || ""),
+    esc(item.reassignTo || ""),
+    esc(item.retireRequest?.changeRecordId || ""),
+    esc(item.comments || ""),
+  ]);
+
+  return "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n");
+}

@@ -25,6 +25,7 @@ import chooseCyData from "@/data/tenants/CMP_1009_CHOOSECY.json";
 import spaceZenData from "@/data/tenants/CMP_1015_SPACEZEN.json";
 import businessServicesData from "@/data/business-services.json";
 import stagingRecordsData from "@/data/staging-records.json";
+import { buildSeededCampaignsForTenant } from "@/lib/attestation/seed";
 import {
   INITIAL_CIS,
   INITIAL_RELATIONSHIPS,
@@ -309,8 +310,9 @@ export class CMDBService {
     return INITIAL_DATA_QUALITY_TASKS;
   }
 
-  static async fetchAttestationCampaigns(tenant?: string): Promise<AttestationCampaign[]> {
-    return INITIAL_ATTESTATION_CAMPAIGNS;
+  static async fetchAttestationCampaigns(tenant = "ZenDev Software Technologies"): Promise<AttestationCampaign[]> {
+    const dataset = this.getTenantDataset(tenant);
+    return buildSeededCampaignsForTenant(tenant, dataset);
   }
 
   static async fetchAuditHistory(tenant?: string): Promise<CIAuditHistory[]> {

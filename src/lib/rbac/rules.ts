@@ -35,7 +35,7 @@ export const SOD_RULES: SodRule[] = [
         (r) => r.toLowerCase().includes("administrator") || r.toLowerCase() === "cmdb_admin"
       );
 
-      if (hasAdmin && permission === PERMISSIONS.TASK_APPROVE) {
+      if (hasAdmin && (permission === PERMISSIONS.TASK_APPROVE || permission === PERMISSIONS.ATTESTATION_APPROVE)) {
         return {
           blocked: true,
           reason: "Administrators cannot approve data fixes (SoD rule: admin_cannot_approve). Approval must be granted by Data Steward or CI Owner.",
@@ -166,6 +166,32 @@ export const SOD_RULES: SodRule[] = [
             blocked: true,
             reason: "Rule authors cannot approve their own rule drafts (SoD rule: rule_author_cannot_approve). Approval must be granted by an independent CMDB Manager.",
             auditFlag: "SOD_RULE_AUTHOR_APPROVAL_BLOCKED",
+          };
+        }
+      }
+      return { blocked: false };
+    },
+  },
+
+  {
+    id: "attestation_submitter_cannot_approve",
+    name: "Attestation Submitter Self-Approval Prohibition",
+    description: "An owner who submitted a Changed or Retire attestation response cannot approve their own item.",
+    riskCategory: "Toxic Privilege Combination",
+    severity: "Critical",
+    evaluator: (user, permission, resource) => {
+      if (permission === PERMISSIONS.ATTESTATION_APPROVE && resource?.submittedBy) {
+        const clean = (s: string) => s.replace(/\s*\([^)]*\)\s*/g, "").trim().toLowerCase();
+        const sub = clean(String(resource.submittedBy));
+        if (
+          sub === clean(user.name) ||
+          sub === user.email.toLowerCase() ||
+          sub === user.id.toLowerCase()
+        ) {
+          return {
+            blocked: true,
+            reason: "Segregation of Duties: Submitter cannot approve their own attestation item.",
+            auditFlag: "SOD_ATTESTATION_SELF_APPROVAL_BLOCKED",
           };
         }
       }

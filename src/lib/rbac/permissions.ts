@@ -35,8 +35,10 @@ export const PERMISSIONS = {
   AUDIT_VIEW: "audit.view",
   DASHBOARD_VIEW: "dashboard.view",
 
-  // Attestation Management (Campaign creation & lifecycle)
+  // Attestation Management (Campaign creation, lifecycle, approvals, audit view)
   ATTESTATION_MANAGE: "attestation.manage",
+  ATTESTATION_APPROVE: "attestation.approve",
+  ATTESTATION_VIEW: "attestation.view",
 } as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -191,9 +193,25 @@ export const PERMISSION_CATALOG: Record<PermissionKey, PermissionDefinition> = {
     key: PERMISSIONS.ATTESTATION_MANAGE,
     label: "Manage Attestation Campaigns",
     category: "Governance & Quality",
-    description: "Create, configure, schedule, and publish governance attestation campaigns across teams.",
+    description: "Create, configure, schedule, close, and publish governance attestation campaigns across teams.",
     riskLevel: "High",
     requiresAudit: true,
+  },
+  [PERMISSIONS.ATTESTATION_APPROVE]: {
+    key: PERMISSIONS.ATTESTATION_APPROVE,
+    label: "Approve Attestation Changes & Retirements",
+    category: "Governance & Quality",
+    description: "Review and approve or reject owner-submitted CI updates and retirement requests (subject to Segregation of Duties).",
+    riskLevel: "High",
+    requiresAudit: true,
+  },
+  [PERMISSIONS.ATTESTATION_VIEW]: {
+    key: PERMISSIONS.ATTESTATION_VIEW,
+    label: "View & Export Attestation Evidence",
+    category: "Reporting & Audit",
+    description: "Inspect attestation campaign items, owner progress, audit history, and export compliance CSV evidence.",
+    riskLevel: "Low",
+    requiresAudit: false,
   },
 };
 

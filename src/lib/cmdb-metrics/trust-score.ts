@@ -224,3 +224,91 @@ export function calculateEstateTrustScore(
     asOfTimestamp: asOfDate.toISOString(),
   };
 }
+
+export const ATTESTATION_VALIDITY_DAYS = 90;
+
+/**
+ * Confirmed attestations remain valid for 90 days; after 90 days they expire
+ * and reduce freshness/ownership confidence until re-attested.
+ */
+export function isAttestationValid(
+  lastVerified?: string | null,
+  now: Date = new Date()
+): boolean {
+  if (!lastVerified) return false;
+  const ts = new Date(lastVerified).getTime();
+  if (isNaN(ts)) return false;
+  const ageDays = (now.getTime() - ts) / (1000 * 60 * 60 * 24);
+  return ageDays >= 0 && ageDays <= ATTESTATION_VALIDITY_DAYS;
+}
+
+/**
+ * Recalculates an individual CI's trustScore and scoreComponents after attestation
+ * or ownership updates without artificially forcing a 100% score.
+ */
+export function recalculateCITrustScore(
+  ci: CIItem,
+  now: Date = new Date()
+): { trustScore: number; scoreComponents: CIItem["scoreComponents"]; attestationExpired: boolean } {
+  const stale = isCIStale(ci.lastDiscovered, ci.ciClass).isStale;
+  const attestationValid = isAttestationValid(ci.lastVerified, now);
+  const owned = hasOwner(ci);
+  const hasSupport =
+    Boolean(ci.supportGroup) &&
+    ci.supportGroup.trim() !== "" &&
+    ci.supportGroup.toLowerCase() !== "unassigned";
+
+  // Freshness combines discovery recency with 90-day attestation validity
+  const baseFreshness = ci.scoreComponents?.freshness ?? (stale ? 55 : 90);
+  const freshness = attestationValid
+    ? Math.min(96, Math.max(baseFreshness, stale ? 70 : 88))
+    : Math.max(35, Math.min(baseFreshness, 68));
+
+  // Completeness reflects core fields (do not force 100 if identifiers/fields missing)
+  let populated = 0;
+  if (ci.name) populated++;
+  if (ci.ciClass) populated++;
+  if (ci.environment) populated++;
+  if (owned) populated++;
+  if (hasSupport) populated++;
+  if (ci.serialNumber || ci.identificationKeys?.cloudResourceId || ci.attributes?.ipAddress || ci.ip_address) {
+    populated++;
+  }
+  const completeness = ci.scoreComponents?.completeness ?? Math.round((populated / 6) * 100);
+
+  // Accuracy / consistency
+  const accuracy =
+    ci.scoreComponents?.accuracy ??
+    (ci.qualityFlags && ci.qualityFlags.length > 0 ? 74 : 90);
+  const reconciliation =
+    ci.scoreComponents?.reconciliation ??
+    (ci.qualityFlags?.includes("Duplicate Suspect") ? 65 : 92);
+
+  // Ownership pillar drops when owner/support missing or attestation > 90d expired
+  const ownerScore = !owned
+    ? 25
+    : !hasSupport
+    ? 60
+    : attestationValid
+    ? 95
+    : 72;
+
+  const weighted = Math.round(
+    freshness * 0.3 +
+      completeness * 0.25 +
+      ((accuracy + reconciliation) / 2) * 0.2 +
+      (ci.qualityFlags?.includes("Orphan CI") ? 65 : 88) * 0.15 +
+      ownerScore * 0.1
+  );
+
+  return {
+    trustScore: Math.max(20, Math.min(98, weighted)),
+    scoreComponents: {
+      completeness,
+      freshness,
+      accuracy,
+      reconciliation,
+    },
+    attestationExpired: !attestationValid,
+  };
+}

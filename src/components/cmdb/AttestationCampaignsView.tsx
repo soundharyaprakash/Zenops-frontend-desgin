@@ -6,11 +6,15 @@ import {
   Plus,
   Calendar,
   ShieldCheck,
-  Check,
-  X,
   Lock,
   Bell,
   Clock,
+  CheckCircle2,
+  ClipboardList,
+  Inbox,
+  Pencil,
+  Download,
+  XCircle,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
@@ -27,6 +31,17 @@ import {
   deriveCampaignOwnerProgress,
   sortOwnersByPendingDesc,
 } from "@/lib/cmdb/attestationOwners";
+import {
+  campaignStats,
+  canUserAttestItem,
+  computeEffectiveCampaignStatus,
+  formatAttestationCsv,
+  normalizePersonName,
+} from "@/lib/attestation/selectors";
+import { LaunchCampaignModal } from "./attestation/LaunchCampaignModal";
+import { AdminWorkspaceModal } from "./attestation/AdminWorkspaceModal";
+import { OwnerTasksWorkspace } from "./attestation/OwnerTasksWorkspace";
+import { ReviewResponsesPanel } from "./attestation/ReviewResponsesPanel";
 
 function getOwnerStatusStyles(status: OwnerAttestationProgress["status"]) {
   if (status === "done") {
@@ -56,12 +71,14 @@ function getOwnerStatusStyles(status: OwnerAttestationProgress["status"]) {
 interface OwnerProgressChipProps {
   owner: OwnerAttestationProgress;
   campaignId: string;
+  campaignActive: boolean;
   onSendReminder: (campaignId: string, owner: OwnerAttestationProgress) => void;
 }
 
 function OwnerProgressChip({
   owner,
   campaignId,
+  campaignActive,
   onSendReminder,
 }: OwnerProgressChipProps) {
   const [open, setOpen] = useState(false);
@@ -87,6 +104,8 @@ function OwnerProgressChip({
     cancelClose();
     setOpen(true);
   };
+
+  const remindAllowed = campaignActive && owner.pending > 0;
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -156,7 +175,7 @@ function OwnerProgressChip({
 
           <div className="space-y-1.5 p-2.5 rounded-lg bg-sunken/70 dark:bg-raised border border-border/60">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-text-secondary">CIs Certified vs Assigned</span>
+              <span className="text-text-secondary">Certified / Assigned</span>
               <span className="font-mono font-bold text-text-default tabular-nums">
                 {owner.certified} / {owner.assigned} ({pct}%)
               </span>
@@ -184,20 +203,22 @@ function OwnerProgressChip({
             <span className="text-[11px] text-text-muted">
               {owner.pending > 0
                 ? `${owner.pending} CI${owner.pending === 1 ? "" : "s"} pending`
-                : "All assigned CIs verified"}
+                : "No pending reviews"}
             </span>
-            <Button
-              type="button"
-              size="xs"
-              variant={owner.pending > 0 ? "primary" : "secondary"}
-              leftIcon={<Bell className="w-3 h-3" />}
-              onClick={() => {
-                onSendReminder(campaignId, owner);
-                setOpen(false);
-              }}
-            >
-              Send reminder
-            </Button>
+            {remindAllowed && (
+              <Button
+                type="button"
+                size="xs"
+                variant={owner.remindedWithin24h ? "outline" : "primary"}
+                leftIcon={<Bell className="w-3 h-3" />}
+                onClick={() => {
+                  onSendReminder(campaignId, owner);
+                  setOpen(false);
+                }}
+              >
+                {owner.remindedWithin24h ? "Sent today" : "Send reminder"}
+              </Button>
+            )}
           </div>
           <Popover.Arrow className="fill-surface dark:fill-overlay" />
         </Popover.Content>
@@ -210,6 +231,7 @@ interface AllOwnersPopoverProps {
   owners: OwnerAttestationProgress[];
   remainingCount: number;
   campaignId: string;
+  campaignActive: boolean;
   onSendReminder: (campaignId: string, owner: OwnerAttestationProgress) => void;
 }
 
@@ -217,6 +239,7 @@ function AllOwnersPopover({
   owners,
   remainingCount,
   campaignId,
+  campaignActive,
   onSendReminder,
 }: AllOwnersPopoverProps) {
   const sortedOwners = useMemo(() => sortOwnersByPendingDesc(owners), [owners]);
@@ -227,7 +250,7 @@ function AllOwnersPopover({
         <button
           type="button"
           className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-sunken hover:bg-selected text-text-secondary hover:text-primary border border-border text-xs font-semibold transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          aria-label={`Show all ${owners.length} participating owners`}
+          aria-label={`Show all ${owners.length} attestors`}
         >
           +{remainingCount} more
         </button>
@@ -243,7 +266,7 @@ function AllOwnersPopover({
           <div className="flex items-center justify-between pb-2 border-b border-border/70">
             <div>
               <p className="font-bold text-xs text-text-default">
-                All Participating Owners ({sortedOwners.length})
+                All Attestors ({sortedOwners.length})
               </p>
               <p className="text-[11px] text-text-muted">
                 Sorted by pending CIs (highest first)
@@ -287,13 +310,22 @@ function AllOwnersPopover({
                     >
                       {owner.certified}/{owner.assigned}
                     </span>
-                    {owner.pending > 0 && (
+                    {campaignActive && owner.pending > 0 && (
                       <button
                         type="button"
                         onClick={() => onSendReminder(campaignId, owner)}
-                        title={`Send reminder to ${owner.name}`}
+                        title={
+                          owner.remindedWithin24h
+                            ? `Reminder already sent today to ${owner.name}`
+                            : `Send reminder to ${owner.name}`
+                        }
                         aria-label={`Send reminder to ${owner.name}`}
-                        className="p-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary transition-colors"
+                        className={cn(
+                          "p-1.5 rounded-lg transition-colors",
+                          owner.remindedWithin24h
+                            ? "bg-sunken text-text-muted"
+                            : "bg-primary/10 hover:bg-primary/20 text-primary"
+                        )}
                       >
                         <Bell className="w-3.5 h-3.5" />
                       </button>
@@ -313,62 +345,100 @@ function AllOwnersPopover({
 export function AttestationCampaignsView() {
   const {
     attestationCampaigns,
+    attestationDelegations,
     cis,
-    certifyCampaignCI,
-    addAttestationCampaign,
+    relationships,
+    createAttestationCampaign,
+    updateDraftCampaign,
+    closeAttestationCampaign,
+    cancelAttestationCampaign,
     sendAttestationReminder,
-    showToast,
+    submitAttestationItem,
+    bulkConfirmAttestationItems,
+    amendAttestationItem,
+    decideAttestationItem,
+    reassignAttestationItem,
+    delegateAttestationItems,
     activeTenant,
     session,
     userRole,
   } = useCMDB();
 
-  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
-  const [isAddOpen, setIsAddOpen] = useState(false);
+  const currentUserName = useMemo(
+    () => normalizePersonName(session?.name) || (userRole ? String(userRole) : "CMDB Administrator"),
+    [session?.name, userRole]
+  );
 
-  // New campaign state
-  const [name, setName] = useState("");
-  const [scope, setScope] = useState("");
-  const [dueDate, setDueDate] = useState("2026-12-31");
-  const [owners] = useState("Sarah Jenkins, David Chen, Marcus Vance");
+  const [activeTab, setActiveTab] = useState<"campaigns" | "my-tasks" | "review">("campaigns");
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
+  const [isLaunchOpen, setIsLaunchOpen] = useState(false);
+  const [editingDraft, setEditingDraft] = useState<AttestationCampaign | null>(null);
+
+  // Close & Cancel campaign confirmation dialogs
+  const [closingCampaign, setClosingCampaign] = useState<AttestationCampaign | null>(null);
+  const [forceCloseSubmitted, setForceCloseSubmitted] = useState(false);
+  const [cancellingCampaign, setCancellingCampaign] = useState<AttestationCampaign | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
 
   const selectedCampaign = useMemo(
     () => attestationCampaigns.find((c) => c.id === selectedCampaignId) || null,
     [attestationCampaigns, selectedCampaignId]
   );
 
-  const handleCreateCampaign = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
+  const availableOwners = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          cis
+            .map((c) => normalizePersonName(c.owner))
+            .filter((o) => o && o.toLowerCase() !== "unassigned")
+        )
+      ),
+    [cis]
+  );
 
-    const newCamp: AttestationCampaign = {
-      id: `ATT-${Date.now().toString().slice(-4)}`,
-      name,
-      scope,
-      ownerList: owners.split(",").map((s) => s.trim()).filter(Boolean),
-      dueDate,
-      outcome: "Draft",
-      completionPercentage: 0,
-      totalCIs: 30,
-      certifiedCIs: 0,
-      rejectedCIs: 0,
-    };
-
-    addAttestationCampaign(newCamp);
-    setIsAddOpen(false);
-    showToast("success", "Attestation Campaign Launched", `Campaign "${name}" initialized.`);
-    setName("");
-    setScope("");
-  };
-
-  const handleCertify = (campaignId: string, ciId: string, verified: boolean) => {
-    certifyCampaignCI(campaignId, ciId, verified ? "Certified" : "Rejected");
-  };
+  // Badge counts for top tabs
+  const { myPendingCount, reviewPendingCount } = useMemo(() => {
+    let myPend = 0;
+    let revPend = 0;
+    for (const camp of attestationCampaigns) {
+      const eff = computeEffectiveCampaignStatus(camp);
+      if (eff === "Draft" || eff === "Cancelled") continue;
+      for (const item of camp.items || []) {
+        if (item.status === "Submitted") revPend++;
+        if (
+          (eff === "Active" || eff === "Closing") &&
+          item.status === "Pending"
+        ) {
+          const access = canUserAttestItem(item, currentUserName, attestationDelegations);
+          if (access.isOwner || access.isDelegate) myPend++;
+        }
+      }
+    }
+    return { myPendingCount: myPend, reviewPendingCount: revPend };
+  }, [attestationCampaigns, currentUserName, attestationDelegations]);
 
   const handleSendReminder = (campaignId: string, owner: OwnerAttestationProgress) => {
-    const actor = session?.name || (userRole ? `${userRole}` : "CMDB Administrator");
-    sendAttestationReminder(campaignId, owner.name, owner.pending, actor);
+    sendAttestationReminder(campaignId, owner.name, owner.pending, currentUserName);
   };
+
+  const handleExportCampaign = (camp: AttestationCampaign) => {
+    const csv = formatAttestationCsv(camp);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.setAttribute("download", `${camp.id.toLowerCase()}-attestation-evidence.csv`);
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const closingStats = useMemo(
+    () => (closingCampaign ? campaignStats(closingCampaign) : null),
+    [closingCampaign]
+  );
 
   return (
     <div className="space-y-6 pb-24 text-text-default">
@@ -388,7 +458,7 @@ export function AttestationCampaignsView() {
             </span>
           </div>
           <p className="text-xs text-text-secondary mt-1">
-            Periodic compliance verification where system owners certify accuracy, live status and operational accountability
+            Per-CI governance certification lifecycle with owner verification, Data Steward approvals, delegations, and immutable evidence trails
           </p>
         </div>
 
@@ -397,264 +467,534 @@ export function AttestationCampaignsView() {
             size="sm"
             variant="primary"
             leftIcon={<Plus className="w-4 h-4" />}
-            onClick={() => setIsAddOpen(true)}
+            onClick={() => {
+              setEditingDraft(null);
+              setIsLaunchOpen(true);
+            }}
           >
             Launch Campaign
           </Button>
         </Can>
       </div>
 
-      {/* Campaign Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {attestationCampaigns.map((camp) => {
-          const ownerProgress = deriveCampaignOwnerProgress(camp, cis);
-          const visibleOwners = ownerProgress.slice(0, 4);
-          const remainingCount = Math.max(0, ownerProgress.length - 4);
+      {/* Top-Level Workspace Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab("campaigns")}
+          className={cn(
+            "inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors",
+            activeTab === "campaigns"
+              ? "bg-primary text-white shadow-sm"
+              : "bg-sunken/70 text-text-secondary hover:text-text-default hover:bg-sunken"
+          )}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>Campaigns</span>
+          <span
+            className={cn(
+              "px-1.5 py-0.2 rounded-full text-[10px] font-mono",
+              activeTab === "campaigns" ? "bg-white/20 text-white" : "bg-surface text-text-muted"
+            )}
+          >
+            {attestationCampaigns.length}
+          </span>
+        </button>
 
-          return (
-            <Card
-              key={camp.id}
-              hoverEffect
-              className="bg-surface border-border flex flex-col justify-between"
+        <button
+          type="button"
+          onClick={() => setActiveTab("my-tasks")}
+          className={cn(
+            "inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors",
+            activeTab === "my-tasks"
+              ? "bg-primary text-white shadow-sm"
+              : "bg-sunken/70 text-text-secondary hover:text-text-default hover:bg-sunken"
+          )}
+        >
+          <ClipboardList className="w-3.5 h-3.5" />
+          <span>My Attestation Tasks</span>
+          {myPendingCount > 0 && (
+            <span
+              className={cn(
+                "px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold",
+                activeTab === "my-tasks"
+                  ? "bg-white text-primary"
+                  : "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+              )}
             >
-              <div>
-                <CardHeader className="pb-3 flex flex-row items-start justify-between">
-                  <div className="min-w-0 pr-2 space-y-0.5">
-                    <span className="font-mono text-[10px] text-text-muted font-bold">
-                      {camp.id}
-                    </span>
-                    <CardTitle className="text-xs font-bold truncate">
-                      {camp.name}
-                    </CardTitle>
-                  </div>
-                  <Lozenge
-                    appearance="bold"
-                    variant={
-                      camp.outcome === "Completed"
-                        ? "success"
-                        : camp.outcome === "In Progress"
-                        ? "info"
-                        : "neutral"
-                    }
-                  >
-                    {camp.outcome}
-                  </Lozenge>
-                </CardHeader>
+              {myPendingCount} pending
+            </span>
+          )}
+        </button>
 
-                <CardContent className="space-y-3.5 text-sm">
-                  <div>
-                    <span className="text-xs font-bold uppercase text-text-muted">
-                      Scope Description
-                    </span>
-                    <p className="text-text-secondary text-sm line-clamp-2 mt-0.5 leading-relaxed">
-                      {camp.scope}
-                    </p>
-                  </div>
-
-                  <div className="space-y-1.5 pt-1">
-                    <div className="flex justify-between font-medium text-xs">
-                      <span className="text-text-secondary">Completion</span>
-                      <span className="font-bold text-primary font-mono text-sm">
-                        {camp.completionPercentage}%
-                      </span>
-                    </div>
-                    <ProgressBar
-                      value={camp.completionPercentage}
-                      max={100}
-                      variant="brand"
-                      size="sm"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-border text-xs">
-                    <div>
-                      <span className="text-text-muted">Due Date</span>
-                      <p className="font-semibold text-text-default flex items-center gap-1.5 mt-0.5">
-                        <Calendar className="w-3.5 h-3.5 text-text-muted" />
-                        {camp.dueDate}
-                      </p>
-                    </div>
-                    <div>
-                      <span className="text-text-muted">Certified</span>
-                      <p className="font-semibold text-success font-mono mt-0.5">
-                        {camp.certifiedCIs} / {camp.totalCIs} CIs
-                      </p>
-                    </div>
-                  </div>
-
-                  <div>
-                    <span className="text-text-muted text-xs uppercase font-bold">
-                      Participating Owners
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                      {visibleOwners.map((owner) => (
-                        <OwnerProgressChip
-                          key={owner.name}
-                          owner={owner}
-                          campaignId={camp.id}
-                          onSendReminder={handleSendReminder}
-                        />
-                      ))}
-
-                      {remainingCount > 0 && (
-                        <AllOwnersPopover
-                          owners={ownerProgress}
-                          remainingCount={remainingCount}
-                          campaignId={camp.id}
-                          onSendReminder={handleSendReminder}
-                        />
-                      )}
-                    </div>
-                  </div>
-                </CardContent>
-              </div>
-
-              <div className="p-4 pt-0">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="w-full justify-center"
-                  leftIcon={<ShieldCheck className="w-4 h-4 text-primary" />}
-                  onClick={() => setSelectedCampaignId(camp.id)}
-                >
-                  Open Audit Workspace
-                </Button>
-              </div>
-            </Card>
-          );
-        })}
+        <button
+          type="button"
+          onClick={() => setActiveTab("review")}
+          className={cn(
+            "inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors",
+            activeTab === "review"
+              ? "bg-primary text-white shadow-sm"
+              : "bg-sunken/70 text-text-secondary hover:text-text-default hover:bg-sunken"
+          )}
+        >
+          <Inbox className="w-3.5 h-3.5" />
+          <span>Review Responses</span>
+          {reviewPendingCount > 0 && (
+            <span
+              className={cn(
+                "px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold",
+                activeTab === "review"
+                  ? "bg-white text-primary"
+                  : "bg-blue-500/20 text-blue-700 dark:text-blue-300"
+              )}
+            >
+              {reviewPendingCount}
+            </span>
+          )}
+        </button>
       </div>
 
-      {/* Audit Workspace Modal for Selected Campaign */}
-      {selectedCampaign && (
-        <Modal
-          isOpen={Boolean(selectedCampaign)}
-          onClose={() => setSelectedCampaignId(null)}
-          title={`Attestation Workspace: ${selectedCampaign.name}`}
-          description={`Scope: ${selectedCampaign.scope} • Target Deadline: ${selectedCampaign.dueDate}`}
-          size="lg"
-          footer={
-            <ModalFooter>
-              <Button size="sm" variant="outline" onClick={() => setSelectedCampaignId(null)}>
-                Close Workspace
-              </Button>
-            </ModalFooter>
-          }
-        >
-          <div className="flex items-center justify-between p-3.5 rounded-lg bg-sunken border border-border">
-            <div>
-              <span className="font-bold text-text-default text-sm">Campaign Progress</span>
-              <p className="text-xs text-text-muted">
-                {selectedCampaign.certifiedCIs} of {selectedCampaign.totalCIs} CIs verified by owners
-              </p>
-            </div>
-            <span className="font-mono font-bold text-base text-primary">
-              {selectedCampaign.completionPercentage}%
-            </span>
-          </div>
+      {/* TAB 1: CAMPAIGNS GRID */}
+      {activeTab === "campaigns" && (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          {attestationCampaigns.map((camp) => {
+            const effStatus = computeEffectiveCampaignStatus(camp);
+            const stats = campaignStats(camp);
+            const ownerProgressList = deriveCampaignOwnerProgress(camp, cis);
+            const visibleOwners = ownerProgressList.slice(0, 4);
+            const remainingCount = Math.max(0, ownerProgressList.length - 4);
+            const campaignActive = effStatus === "Active" || effStatus === "Closing";
+            const allCertified =
+              stats.total > 0 && stats.pendingCount === 0 && stats.certifiedCount === stats.total;
 
-          <div className="space-y-2">
-            <span className="font-bold text-xs uppercase tracking-wider text-text-muted block">
-              CIs Assigned for Verification
-            </span>
-            <div className="divide-y divide-border/60 border border-border rounded-lg max-h-60 overflow-y-auto">
-              {cis.slice(0, 5).map((ci) => (
-                <div key={ci.id} className="p-3 flex items-center justify-between hover:bg-sunken/40">
-                  <div>
-                    <span className="font-semibold text-text-default block text-sm">{ci.name}</span>
-                    <span className="text-xs font-mono text-text-muted">
-                      {ci.id} &bull; Owner: {ci.owner}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <Can
-                      permission={PERMISSIONS.CI_ATTEST}
-                      resource={{
-                        id: ci.id,
-                        ciClass: ci.ciClass,
-                        environment: ci.environment,
-                        ownerGroup: ci.supportGroup || ci.owner,
-                      }}
+            return (
+              <Card
+                key={camp.id}
+                hoverEffect
+                className="bg-surface border-border flex flex-col justify-between"
+              >
+                <div>
+                  <CardHeader className="pb-3 flex flex-row items-start justify-between gap-2">
+                    <div className="min-w-0 pr-2 space-y-0.5">
+                      <span className="font-mono text-[10px] text-text-muted font-bold">
+                        {camp.id}
+                      </span>
+                      <CardTitle className="text-sm font-bold leading-snug line-clamp-2">
+                        {camp.name}
+                      </CardTitle>
+                    </div>
+                    <Lozenge
+                      appearance="bold"
+                      variant={
+                        effStatus === "Closed"
+                          ? "success"
+                          : effStatus === "Closing"
+                          ? "warning"
+                          : effStatus === "Active"
+                          ? "info"
+                          : effStatus === "Cancelled"
+                          ? "danger"
+                          : "neutral"
+                      }
                     >
-                      <Button
-                        size="xs"
-                        variant="primary"
-                        leftIcon={<Check className="w-3 h-3" />}
-                        onClick={() => handleCertify(selectedCampaign.id, ci.id, true)}
-                      >
-                        Certify Live
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        leftIcon={<X className="w-3 h-3" />}
-                        onClick={() => handleCertify(selectedCampaign.id, ci.id, false)}
-                      >
-                        Flag Stale
-                      </Button>
-                    </Can>
-                  </div>
+                      {effStatus}
+                    </Lozenge>
+                  </CardHeader>
+
+                  <CardContent className="space-y-3.5 text-sm">
+                    <div>
+                      <span className="text-[11px] font-bold uppercase text-text-muted">
+                        Scope
+                      </span>
+                      <p className="text-text-secondary text-xs line-clamp-2 mt-0.5 leading-relaxed">
+                        {camp.scopeSummary}
+                      </p>
+                    </div>
+
+                    {/* Separate Completion % vs Certified % */}
+                    <div className="space-y-2 pt-1">
+                      <div>
+                        <div className="flex justify-between font-medium text-xs mb-1">
+                          <span className="text-text-secondary">
+                            Completion ({stats.completedCount}/{stats.total} reviewed)
+                          </span>
+                          <span className="font-bold text-primary font-mono">
+                            {stats.completionPct}%
+                          </span>
+                        </div>
+                        <ProgressBar
+                          value={stats.completionPct}
+                          max={100}
+                          variant="brand"
+                          size="sm"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs pt-0.5">
+                        <span className="text-text-secondary">Certified (Confirmed)</span>
+                        <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                          {stats.certifiedCount} / {stats.total} ({stats.certifiedPct}%)
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Mini Outcome Counts */}
+                    <div className="grid grid-cols-4 gap-1.5 p-2 rounded-lg bg-sunken/70 border border-border/60 text-center text-[11px]">
+                      <div>
+                        <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 block">
+                          {stats.confirmedCount}
+                        </span>
+                        <span className="text-text-muted text-[10px]">Confirmed</span>
+                      </div>
+                      <div>
+                        <span className="font-mono font-bold text-blue-600 dark:text-blue-400 block">
+                          {stats.changedCount}
+                        </span>
+                        <span className="text-text-muted text-[10px]">Changed</span>
+                      </div>
+                      <div>
+                        <span className="font-mono font-bold text-rose-600 dark:text-rose-400 block">
+                          {stats.retireCount}
+                        </span>
+                        <span className="text-text-muted text-[10px]">Retire</span>
+                      </div>
+                      <div>
+                        <span className="font-mono font-bold text-amber-600 dark:text-amber-400 block">
+                          {stats.pendingCount}
+                        </span>
+                        <span className="text-text-muted text-[10px]">Pending</span>
+                      </div>
+                    </div>
+
+                    {/* Due Date & Overdue Chip */}
+                    <div className="flex items-center justify-between pt-2 border-t border-border text-xs">
+                      <div className="flex items-center gap-1.5 text-text-default font-semibold">
+                        <Calendar className="w-3.5 h-3.5 text-text-muted" />
+                        <span>Due {camp.dueDate}</span>
+                      </div>
+                      {stats.overdueCount > 0 && (
+                        <Lozenge appearance="bold" variant="danger" size="xs">
+                          {stats.overdueCount} Overdue
+                        </Lozenge>
+                      )}
+                    </div>
+
+                    {/* Attestors Section */}
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-text-muted text-[11px] uppercase font-bold">
+                          Attestors
+                        </span>
+                        {camp.status === "Draft" ? (
+                          <span className="text-[11px] text-text-muted">Not launched</span>
+                        ) : allCertified ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                            <CheckCircle2 className="w-3 h-3" />
+                            All certified
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-text-muted font-mono">
+                            {ownerProgressList.length} attestors &bull; {stats.pendingCount} pending
+                          </span>
+                        )}
+                      </div>
+
+                      {ownerProgressList.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                          {visibleOwners.map((owner) => (
+                            <OwnerProgressChip
+                              key={owner.name}
+                              owner={owner}
+                              campaignId={camp.id}
+                              campaignActive={campaignActive}
+                              onSendReminder={handleSendReminder}
+                            />
+                          ))}
+
+                          {remainingCount > 0 && (
+                            <AllOwnersPopover
+                              owners={ownerProgressList}
+                              remainingCount={remainingCount}
+                              campaignId={camp.id}
+                              campaignActive={campaignActive}
+                              onSendReminder={handleSendReminder}
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </CardContent>
                 </div>
-              ))}
-            </div>
-          </div>
-        </Modal>
+
+                <div className="p-4 pt-0 flex items-center gap-2">
+                  {camp.status === "Draft" ? (
+                    <>
+                      <Can permission={PERMISSIONS.ATTESTATION_MANAGE}>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          className="flex-1 justify-center"
+                          leftIcon={<Pencil className="w-3.5 h-3.5" />}
+                          onClick={() => {
+                            setEditingDraft(camp);
+                            setIsLaunchOpen(true);
+                          }}
+                        >
+                          Edit &amp; Launch
+                        </Button>
+                      </Can>
+                      <Can permission={PERMISSIONS.ATTESTATION_MANAGE}>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setCancellingCampaign(camp);
+                            setCancelReason("");
+                          }}
+                          title="Cancel Draft"
+                        >
+                          <XCircle className="w-4 h-4 text-rose-500" />
+                        </Button>
+                      </Can>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="flex-1 justify-center"
+                        leftIcon={<ShieldCheck className="w-4 h-4 text-primary" />}
+                        onClick={() => setSelectedCampaignId(camp.id)}
+                      >
+                        Open Audit Workspace
+                      </Button>
+                      <Can permission={PERMISSIONS.ATTESTATION_VIEW}>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleExportCampaign(camp)}
+                          title="Export Campaign CSV"
+                          aria-label={`Export CSV for ${camp.name}`}
+                        >
+                          <Download className="w-4 h-4" />
+                        </Button>
+                      </Can>
+                    </>
+                  )}
+                </div>
+              </Card>
+            );
+          })}
+        </div>
       )}
 
-      {/* Launch Campaign Modal */}
+      {/* TAB 2: MY ATTESTATION TASKS */}
+      {activeTab === "my-tasks" && (
+        <OwnerTasksWorkspace
+          campaigns={attestationCampaigns}
+          cis={cis}
+          relationships={relationships}
+          delegations={attestationDelegations}
+          activeTenant={activeTenant}
+          currentUserName={currentUserName}
+          onSubmitItem={submitAttestationItem}
+          onBulkConfirm={bulkConfirmAttestationItems}
+          onAmendItem={amendAttestationItem}
+          onDelegate={(from, to, exp, reason) =>
+            delegateAttestationItems(from, to, exp, reason, currentUserName)
+          }
+        />
+      )}
+
+      {/* TAB 3: REVIEW RESPONSES (STEWARD APPROVALS) */}
+      {activeTab === "review" && (
+        <ReviewResponsesPanel
+          campaigns={attestationCampaigns}
+          cis={cis}
+          currentUserName={currentUserName}
+          onDecideItem={decideAttestationItem}
+          onReassignItem={reassignAttestationItem}
+        />
+      )}
+
+      {/* Admin Workspace Modal (25/page paginated items, filters, reassign, override, CSV) */}
+      <AdminWorkspaceModal
+        campaign={selectedCampaign}
+        onClose={() => setSelectedCampaignId(null)}
+        availableOwners={availableOwners}
+        currentActor={currentUserName}
+        onReassignItem={(cid, iid, newOwner, note) =>
+          reassignAttestationItem(cid, iid, newOwner, currentUserName, note)
+        }
+        onOverrideItem={(p) =>
+          submitAttestationItem({
+            campaignId: p.campaignId,
+            itemId: p.itemId,
+            outcome: p.outcome,
+            comments: p.reason,
+            reassignTo: p.reassignTo,
+            retireChangeRecordId: p.retireChangeRecordId,
+            actor: currentUserName,
+            isOverride: true,
+            overrideReason: p.reason,
+          })
+        }
+        onOpenCloseDialog={(camp) => {
+          setForceCloseSubmitted(false);
+          setClosingCampaign(camp);
+        }}
+        onOpenCancelDialog={(camp) => {
+          setCancelReason("");
+          setCancellingCampaign(camp);
+        }}
+      />
+
+      {/* Launch / Edit Draft Modal */}
+      <LaunchCampaignModal
+        isOpen={isLaunchOpen}
+        onClose={() => {
+          setIsLaunchOpen(false);
+          setEditingDraft(null);
+        }}
+        activeTenant={activeTenant}
+        cis={cis}
+        existingCampaigns={attestationCampaigns}
+        editingDraft={editingDraft}
+        onSubmitCampaign={(payload) => {
+          if (payload.draftId) {
+            return updateDraftCampaign(
+              payload.draftId,
+              {
+                name: payload.name,
+                scope: payload.scope,
+                dueDate: payload.dueDate,
+                graceDays: payload.graceDays,
+                recurrence: payload.recurrence,
+              },
+              payload.mode,
+              currentUserName
+            );
+          }
+          return createAttestationCampaign({
+            name: payload.name,
+            scope: payload.scope,
+            dueDate: payload.dueDate,
+            graceDays: payload.graceDays,
+            recurrence: payload.recurrence,
+            mode: payload.mode,
+            actor: currentUserName,
+          });
+        }}
+      />
+
+      {/* Close Campaign Confirmation Modal */}
       <Modal
-        isOpen={isAddOpen}
-        onClose={() => setIsAddOpen(false)}
-        title="Launch Attestation Campaign"
-        description="Schedule a recurring periodic attestation cycle for IT asset owners"
-        size="md"
+        isOpen={Boolean(closingCampaign)}
+        onClose={() => setClosingCampaign(null)}
+        title={`Close Campaign (${closingCampaign?.id || ""})`}
+        description="Finalize this attestation cycle and lock remaining pending CIs as Unattested."
+        size="sm"
         footer={
           <ModalFooter>
-            <Button size="xs" variant="outline" type="button" onClick={() => setIsAddOpen(false)}>
+            <Button size="xs" variant="outline" onClick={() => setClosingCampaign(null)}>
               Cancel
             </Button>
-            <Button size="xs" variant="primary" type="submit" form="create-campaign-form">
-              Launch Campaign
+            <Button
+              size="xs"
+              variant="primary"
+              disabled={
+                Boolean(closingStats && closingStats.submittedCount > 0 && !forceCloseSubmitted)
+              }
+              onClick={() => {
+                if (!closingCampaign) return;
+                const res = closeAttestationCampaign(closingCampaign.id, {
+                  forceCloseWithSubmitted: forceCloseSubmitted,
+                  actor: currentUserName,
+                });
+                if (res.success) {
+                  setClosingCampaign(null);
+                }
+              }}
+            >
+              Confirm Close Campaign
             </Button>
           </ModalFooter>
         }
       >
-        <form id="create-campaign-form" onSubmit={handleCreateCampaign} className="space-y-4 text-xs">
-          <div>
-            <label className="text-xs font-semibold text-text-default block mb-1">Campaign Title</label>
-            <input
-              type="text"
-              required
-              placeholder="e.g. Q4 2026 Tier-0 Production Attestation"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full bg-surface border border-border rounded p-2 text-xs text-text-default focus:ring-1 focus:ring-primary"
-            />
-          </div>
+        {closingCampaign && closingStats && (
+          <div className="space-y-3 text-xs">
+            <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 space-y-1">
+              <p className="font-bold">
+                {closingStats.pendingCount} Pending item(s) will become &ldquo;Unattested&rdquo;
+              </p>
+              <p>Unattested items are never treated as confirmed in compliance metrics.</p>
+            </div>
 
-          <div>
-            <label className="text-xs font-semibold text-text-default block mb-1">Scope</label>
-            <input
-              type="text"
-              required
-              placeholder="e.g. All Production Tier-1 CIs with Financial ledger dependencies"
-              value={scope}
-              onChange={(e) => setScope(e.target.value)}
-              className="w-full bg-surface border border-border rounded p-2 text-xs text-text-default focus:ring-1 focus:ring-primary"
-            />
+            {closingStats.submittedCount > 0 && (
+              <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 space-y-2">
+                <p className="font-semibold text-rose-700 dark:text-rose-300">
+                  {closingStats.submittedCount} Submitted response(s) are still awaiting steward approval.
+                </p>
+                <label className="flex items-center gap-2 cursor-pointer text-text-default">
+                  <input
+                    type="checkbox"
+                    checked={forceCloseSubmitted}
+                    onChange={(e) => setForceCloseSubmitted(e.target.checked)}
+                  />
+                  <span>Close anyway (leave awaiting approvals unclosed)</span>
+                </label>
+              </div>
+            )}
           </div>
+        )}
+      </Modal>
 
-          <div>
-            <label className="text-xs font-semibold text-text-default block mb-1">Due Date</label>
-            <input
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              className="w-full bg-surface border border-border rounded p-2 text-xs text-text-default focus:ring-1 focus:ring-primary"
-            />
-          </div>
-        </form>
+      {/* Cancel Campaign Modal (Reason Required) */}
+      <Modal
+        isOpen={Boolean(cancellingCampaign)}
+        onClose={() => setCancellingCampaign(null)}
+        title={`Cancel Campaign (${cancellingCampaign?.id || ""})`}
+        description="Cancellation halts further reviews and writes an immutable audit log entry."
+        size="sm"
+        footer={
+          <ModalFooter>
+            <Button size="xs" variant="outline" onClick={() => setCancellingCampaign(null)}>
+              Back
+            </Button>
+            <Button
+              size="xs"
+              variant="primary"
+              disabled={!cancelReason.trim()}
+              onClick={() => {
+                if (!cancellingCampaign) return;
+                const res = cancelAttestationCampaign(
+                  cancellingCampaign.id,
+                  cancelReason,
+                  currentUserName
+                );
+                if (res.success) {
+                  setCancellingCampaign(null);
+                  setSelectedCampaignId(null);
+                }
+              }}
+            >
+              Cancel Campaign
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <div className="space-y-2 text-xs">
+          <label className="font-semibold text-text-default block">
+            Cancellation Reason <span className="text-rose-500">*</span>
+          </label>
+          <textarea
+            rows={3}
+            placeholder="e.g. Superseded by Q1 enterprise scope consolidation..."
+            value={cancelReason}
+            onChange={(e) => setCancelReason(e.target.value)}
+            className="w-full bg-surface border border-border rounded-md p-2 text-xs text-text-default"
+          />
+        </div>
       </Modal>
     </div>
   );

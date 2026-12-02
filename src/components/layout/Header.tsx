@@ -27,6 +27,7 @@ import { Breadcrumbs, BreadcrumbItem } from "@/components/ui/Breadcrumbs";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { CommandPalette } from "./CommandPalette";
 import { useCMDB, AVAILABLE_TENANTS, UserRole } from "@/context/cmdb-context";
+import { campaignStats, computeEffectiveCampaignStatus } from "@/lib/attestation/selectors";
 import { cn } from "@/lib/utils";
 
 interface HeaderProps {
@@ -356,24 +357,35 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
                     </div>
                   ))}
 
-                  {attestationCampaigns.filter((c) => c.outcome === "In Progress").slice(0, 1).map((camp) => (
-                    <div key={camp.id} className="p-3 hover:bg-sunken/50 transition-colors">
-                      <div className="flex items-start gap-2">
-                        <CheckCircle className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-                        <div className="min-w-0 flex-1">
-                          <p className="font-semibold text-default truncate text-sm">{camp.name}</p>
-                          <p className="text-xs text-muted">{camp.completionPercentage}% certified</p>
-                          <Link
-                            href="/attestation-campaigns"
-                            onClick={() => setNotifOpen(false)}
-                            className="text-xs font-semibold text-primary hover:underline mt-1 inline-block"
-                          >
-                            Open Campaign →
-                          </Link>
+                  {attestationCampaigns
+                    .filter((c) => {
+                      const eff = computeEffectiveCampaignStatus(c);
+                      return eff === "Active" || eff === "Closing";
+                    })
+                    .slice(0, 1)
+                    .map((camp) => {
+                      const st = campaignStats(camp);
+                      return (
+                        <div key={camp.id} className="p-3 hover:bg-sunken/50 transition-colors">
+                          <div className="flex items-start gap-2">
+                            <CheckCircle className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                            <div className="min-w-0 flex-1">
+                              <p className="font-semibold text-default truncate text-sm">{camp.name}</p>
+                              <p className="text-xs text-muted">
+                                {st.certifiedPct}% certified ({st.completionPct}% reviewed)
+                              </p>
+                              <Link
+                                href="/attestation-campaigns"
+                                onClick={() => setNotifOpen(false)}
+                                className="text-xs font-semibold text-primary hover:underline mt-1 inline-block"
+                              >
+                                Open Campaign →
+                              </Link>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                  ))}
+                      );
+                    })}
                 </div>
 
                 <div className="p-2.5 border-t border-border bg-sunken/40 text-center">

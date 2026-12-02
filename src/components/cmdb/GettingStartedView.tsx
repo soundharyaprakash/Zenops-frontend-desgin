@@ -21,6 +21,7 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useCMDB } from "@/context/cmdb-context";
+import { campaignStats } from "@/lib/attestation/selectors";
 import { cn } from "@/lib/utils";
 
 export function GettingStartedView() {
@@ -32,7 +33,7 @@ export function GettingStartedView() {
   const hasRules = reconciliationRules.length > 0;
   const hasOwners = cis.filter((c) => c.owner && c.owner !== "Unassigned").length >= 5;
   const hasServices = true;
-  const hasAttestation = attestationCampaigns.some((c) => c.certifiedCIs > 0);
+  const hasAttestation = attestationCampaigns.some((c) => campaignStats(c).certifiedCount > 0);
 
   const steps = [
     {

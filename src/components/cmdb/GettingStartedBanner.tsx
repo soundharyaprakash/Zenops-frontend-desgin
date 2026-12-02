@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useCMDB } from "@/context/cmdb-context";
+import { campaignStats } from "@/lib/attestation/selectors";
 
 interface ChecklistStep {
   id: string;
@@ -56,7 +57,7 @@ export function GettingStartedBanner() {
   const hasRules = reconciliationRules.length > 0;
   const hasOwners = cis.filter((c) => c.owner && c.owner !== "Unassigned").length >= 5;
   const hasServices = true; // Seeded business services
-  const hasAttestation = attestationCampaigns.some((c) => c.certifiedCIs > 0);
+  const hasAttestation = attestationCampaigns.some((c) => campaignStats(c).certifiedCount > 0);
 
   const steps: ChecklistStep[] = [
     {

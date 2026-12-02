@@ -99,6 +99,7 @@ interface CMDBContextType {
   dataQualityTasks: DataQualityTask[];
   attestationCampaigns: AttestationCampaign[];
   attestationDelegations: OwnerDelegation[];
+  isLoaded: boolean;
   isAttestationLoaded: boolean;
   auditHistory: CIAuditHistory[];
   metrics: DashboardMetrics;
@@ -346,17 +347,16 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   // Load from localStorage or CMDBService on tenant change
   useEffect(() => {
     let isCurrent = true;
+    setIsLoaded(false);
     const tenantKey = `${STORAGE_KEY_PREFIX}cis_${activeTenant.replace(/\s+/g, "_")}`;
+    const seedVersionKey = `${tenantKey}_seed_v`;
     try {
       const stored = localStorage.getItem(tenantKey);
       if (stored) {
         const parsed: CIItem[] = JSON.parse(stored);
-        // Generic hydration: for any stored CI whose revenuePerHour is undefined,
-        // fill it from INITIAL_CIS if the same ID exists there.
-        // Never overwrite a value the user has already set.
         const initialMap = new Map<string, CIItem>(INITIAL_CIS.map((c) => [c.id, c]));
         let hasChanges = false;
-        const hydrated = parsed.map((ci) => {
+        let hydrated = parsed.map((ci) => {
           const init = initialMap.get(ci.id);
           if (!init) return ci;
           let updated = ci;
@@ -370,6 +370,30 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           }
           return updated;
         });
+
+        // One-time sync of any newly seeded CIs missing from stale localStorage caches
+        const seedVersion = localStorage.getItem(seedVersionKey);
+        if (seedVersion !== "2") {
+          CMDBService.fetchCIs(activeTenant).then((seededCIs) => {
+            if (!isCurrent) return;
+            const existingIds = new Set(hydrated.map((c) => c.id));
+            const missingSeeded = (seededCIs || []).filter((c) => !existingIds.has(c.id));
+            const nextList = missingSeeded.length > 0 ? [...hydrated, ...missingSeeded] : hydrated;
+            try {
+              if (missingSeeded.length > 0) {
+                localStorage.setItem(tenantKey, JSON.stringify(nextList));
+              }
+              localStorage.setItem(seedVersionKey, "2");
+            } catch {
+              // ignore storage quota errors
+            }
+            setCis(nextList);
+            setIsLoaded(true);
+          });
+          return () => {
+            isCurrent = false;
+          };
+        }
 
         if (hasChanges) {
           try {
@@ -389,6 +413,11 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     CMDBService.fetchCIs(activeTenant).then((tenantCIs) => {
       if (isCurrent && tenantCIs) {
+        try {
+          localStorage.setItem(seedVersionKey, "2");
+        } catch {
+          // ignore
+        }
         setCis(tenantCIs);
         setIsLoaded(true);
       }
@@ -424,6 +453,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   // Load attestation campaigns & delegations strictly per activeTenant (v2)
   useEffect(() => {
     let isCurrent = true;
+    setLoadedAttTenant(null);
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
     const attKey = `${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`;
     const delKey = `${STORAGE_KEY_PREFIX}att_delegations_v2_${tenantSlug}`;
@@ -2706,6 +2736,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         dataQualityTasks,
         attestationCampaigns,
         attestationDelegations,
+        isLoaded,
         isAttestationLoaded: isLoaded && loadedAttTenant === activeTenant,
         auditHistory,
         metrics,

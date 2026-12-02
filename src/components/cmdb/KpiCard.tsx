@@ -159,7 +159,7 @@ export function KpiCard({
       </div>
 
       <div className="mt-3 pt-2.5 border-t border-border/50 flex items-center justify-between text-xs text-text-secondary gap-2 flex-wrap">
-        {subtitle && <span className="truncate font-medium min-w-0">{subtitle}</span>}
+        {subtitle && <span className="font-medium min-w-0 break-words leading-snug">{subtitle}</span>}
         {trend && (
           <span
             className={cn(

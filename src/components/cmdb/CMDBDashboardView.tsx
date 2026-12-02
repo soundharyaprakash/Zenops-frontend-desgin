@@ -66,6 +66,8 @@ export function CMDBDashboardView() {
     dataQualityTasks,
     attestationCampaigns,
     auditHistory,
+    isLoaded,
+    isAttestationLoaded,
     userRole,
     activeTenant,
     selectedEnvironment,
@@ -336,8 +338,8 @@ export function CMDBDashboardView() {
           {/* Tile 1: Total CIs (Remove Target: 100%, show Discovery coverage: X% of estate - Priority 3, Item 10) */}
           <KpiCard
             title="Total CIs"
-            value={dashboardData.totalCIs}
-            subtitle="Indexed assets"
+            value={isLoaded ? dashboardData.totalCIs : "—"}
+            subtitle={isLoaded ? "Indexed assets" : "Loading tenant dataset..."}
             icon={Boxes}
             targetLabel="Seen by >=1 source (last 14 d): 95%"
             accentColor="primary"
@@ -448,15 +450,19 @@ export function CMDBDashboardView() {
             {/* New Metric 2: Quarterly Attestation Coverage */}
             <KpiCard
               title="Quarterly Attestation Coverage"
-              value={`${dashboardData.attestationMetrics.quarterlyCoveragePct}%`}
-              subtitle={`${dashboardData.attestationMetrics.confirmedThisQuarterCount} of ${dashboardData.attestationMetrics.inScopeCIsCount} in-scope CIs`}
+              value={isAttestationLoaded ? `${dashboardData.attestationMetrics.quarterlyCoveragePct}%` : "—"}
+              subtitle={
+                isAttestationLoaded
+                  ? `${dashboardData.attestationMetrics.confirmedThisQuarterCount} of ${dashboardData.attestationMetrics.inScopeCIsCount} in-scope CIs`
+                  : "Loading campaign scope..."
+              }
               icon={CheckCircle}
               target="90%+"
               accentColor="success"
-              progressPercent={dashboardData.attestationMetrics.quarterlyCoveragePct}
+              progressPercent={isAttestationLoaded ? dashboardData.attestationMetrics.quarterlyCoveragePct : 0}
               onClick={() => router.push("/attestation-campaigns")}
               infoHint={{
-                concept: "Percentage of active in-scope CIs confirmed live within the valid 90-day quarterly attestation window.",
+                concept: "Percentage of distinct in-scope CIs confirmed Approved in the current calendar quarter.",
                 whyItMatters: "Measures true compliance coverage rather than raw campaign closure rate.",
                 target: "90%+ quarterly coverage",
               }}
@@ -525,48 +531,67 @@ export function CMDBDashboardView() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
-          <KpiCard
-            title="Active Campaigns"
-            value={dashboardData.attestationMetrics.activeCampaignsCount}
-            subtitle={`${dashboardData.attestationMetrics.closingCampaignsCount} in grace window • ${dashboardData.attestationMetrics.draftCampaignsCount} draft`}
-            icon={ShieldCheck}
-            accentColor="primary"
-            onClick={() => router.push("/attestation-campaigns")}
-          />
+        {!isAttestationLoaded ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4" aria-label="Loading attestation governance metrics">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <Card key={idx} className="p-4 sm:p-5 animate-pulse space-y-3 bg-surface border-border">
+                <div className="flex items-start justify-between">
+                  <div className="space-y-2 flex-1">
+                    <div className="h-3.5 w-28 rounded bg-sunken" />
+                    <div className="h-7 w-16 rounded bg-sunken" />
+                  </div>
+                  <div className="w-9 h-9 rounded-md bg-sunken" />
+                </div>
+                <div className="pt-2.5 border-t border-border/50">
+                  <div className="h-3 w-36 rounded bg-sunken" />
+                </div>
+              </Card>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+            <KpiCard
+              title="Active Campaigns"
+              value={dashboardData.attestationMetrics.activeCampaignsCount}
+              subtitle={`${dashboardData.attestationMetrics.closingCampaignsCount} closing (grace period) · ${dashboardData.attestationMetrics.draftCampaignsCount} draft`}
+              icon={ShieldCheck}
+              accentColor="primary"
+              onClick={() => router.push("/attestation-campaigns")}
+            />
 
-          <KpiCard
-            title="Attestation Completion"
-            value={`${dashboardData.attestationMetrics.completionPct}%`}
-            subtitle={`Confirmed ${dashboardData.attestationMetrics.confirmedCount} • Changed ${dashboardData.attestationMetrics.changedCount} • Retire ${dashboardData.attestationMetrics.retireRequestCount}`}
-            icon={RefreshCw}
-            target="90%+"
-            accentColor={dashboardData.attestationMetrics.completionPct >= 80 ? "success" : "warning"}
-            progressPercent={dashboardData.attestationMetrics.completionPct}
-            onClick={() => router.push("/attestation-campaigns")}
-          />
+            <KpiCard
+              title="Attestation Completion"
+              value={`${dashboardData.attestationMetrics.completionPct}%`}
+              subtitle={`Confirmed ${dashboardData.attestationMetrics.confirmedCount} · Changed ${dashboardData.attestationMetrics.changedCount} · Retire ${dashboardData.attestationMetrics.retireRequestCount} · Reassign ${dashboardData.attestationMetrics.reassignCount}`}
+              icon={RefreshCw}
+              target="90%+"
+              accentColor={dashboardData.attestationMetrics.completionPct >= 80 ? "success" : "warning"}
+              progressPercent={dashboardData.attestationMetrics.completionPct}
+              onClick={() => router.push("/attestation-campaigns")}
+            />
 
-          <KpiCard
-            title="Pending & Overdue"
-            value={dashboardData.attestationMetrics.pendingCount}
-            subtitle={`${dashboardData.attestationMetrics.overdueCount} overdue past deadline`}
-            icon={AlertTriangle}
-            target="0 overdue"
-            accentColor={dashboardData.attestationMetrics.overdueCount > 0 ? "danger" : "success"}
-            onClick={() => router.push("/attestation-campaigns")}
-          />
+            <KpiCard
+              title="Pending & Overdue"
+              value={dashboardData.attestationMetrics.overdueCount}
+              subtitle={`of ${dashboardData.attestationMetrics.pendingCount} pending`}
+              icon={AlertTriangle}
+              target="0"
+              accentColor={dashboardData.attestationMetrics.overdueCount > 0 ? "danger" : "success"}
+              onClick={() => router.push("/attestation-campaigns")}
+            />
 
-          <KpiCard
-            title="Quarterly Coverage"
-            value={`${dashboardData.attestationMetrics.quarterlyCoveragePct}%`}
-            subtitle={`${dashboardData.attestationMetrics.confirmedThisQuarterCount} / ${dashboardData.attestationMetrics.inScopeCIsCount} in-scope CIs confirmed`}
-            icon={CheckCircle}
-            target="90%+"
-            accentColor="teal"
-            progressPercent={dashboardData.attestationMetrics.quarterlyCoveragePct}
-            onClick={() => router.push("/attestation-campaigns")}
-          />
-        </div>
+            <KpiCard
+              title="Quarterly Coverage"
+              value={`${dashboardData.attestationMetrics.quarterlyCoveragePct}%`}
+              subtitle={`${dashboardData.attestationMetrics.confirmedThisQuarterCount} / ${dashboardData.attestationMetrics.inScopeCIsCount} in-scope CIs confirmed`}
+              icon={CheckCircle}
+              target="90%+"
+              accentColor="teal"
+              progressPercent={dashboardData.attestationMetrics.quarterlyCoveragePct}
+              onClick={() => router.push("/attestation-campaigns")}
+            />
+          </div>
+        )}
       </div>
 
       {/* ----------------------------------------------------------------------- */}

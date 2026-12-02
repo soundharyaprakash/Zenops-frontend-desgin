@@ -46,11 +46,11 @@ export function AttestationKpiStrip({
         title="Active campaigns"
         sentenceCaseTitle
         value={metrics.activeCampaignsCount}
-        subtitle={`${metrics.closingCampaignsCount} closing · ${metrics.draftCampaignsCount} draft`}
+        subtitle={`${metrics.closingCampaignsCount} closing (grace period) · ${metrics.draftCampaignsCount} draft`}
         icon={ShieldCheck}
         accentColor="primary"
         infoHint={{
-          concept: "Number of attestation campaigns currently open for owner certification or in their grace window.",
+          concept: "Number of attestation campaigns currently open for owner certification or closing (grace period).",
           whyItMatters: "Tracks live compliance governance cycles scoped to this tenant.",
         }}
       />
@@ -59,7 +59,7 @@ export function AttestationKpiStrip({
         title="Pending reviews"
         sentenceCaseTitle
         value={metrics.pendingCount}
-        subtitle={`Across active campaigns · ${activeTenant}`}
+        subtitle="Across active campaigns"
         icon={Clock}
         accentColor={metrics.pendingCount > 0 ? "warning" : "success"}
         infoHint={{
@@ -74,6 +74,7 @@ export function AttestationKpiStrip({
         value={metrics.overdueCount}
         subtitle={hasOverdue ? "Pending items past campaign due date" : "All deadlines on track"}
         icon={AlertTriangle}
+        target="0"
         accentColor={hasOverdue ? "danger" : "neutral"}
         cardClassName={hasOverdue ? "bg-danger-bg/50 border-danger/30" : undefined}
         valueClassName={hasOverdue ? "text-danger group-hover:text-danger" : "text-text-muted"}

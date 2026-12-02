@@ -6,19 +6,19 @@ import {
   DataQualityTask,
   AttestationCampaign,
   CIAuditHistory,
-} from "@/types/cmdb";
+} from "../../types/cmdb";
 import {
   HEALTH_BANDS,
   getHealthBand,
   getTargetStatus,
   getCanonicalServiceRecords,
-} from "@/lib/services/serviceRecord";
+} from "../services/serviceRecord";
 import {
   getCanonicalDiscoverySources,
   DiscoverySourceRecord,
-} from "@/lib/discovery/sourceRecord";
-import { computeEstateDiscoveryCoverage } from "@/lib/discovery/sourceSelectors";
-import { isCIStale, hasOwner } from "@/lib/cmdb-metrics";
+} from "../discovery/sourceRecord";
+import { computeEstateDiscoveryCoverage } from "../discovery/sourceSelectors";
+import { isCIStale, hasOwner } from "../cmdb-metrics";
 import {
   dashboardAttestationMetrics,
   type DashboardAttestationMetrics,

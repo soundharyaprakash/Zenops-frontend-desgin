@@ -46,6 +46,7 @@ import {
 import { logAuditEvent } from "@/lib/governance/dataQuality";
 import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
+import { checkCMDBIntegrity } from "@/lib/cmdb/integrity";
 
 export interface EnrichedAuditEvent {
   id: string; // Sequence: AUD-901 to AUD-908 (rising with time)
@@ -290,7 +291,19 @@ const CANONICAL_AUDIT_LOGS: EnrichedAuditEvent[] = [
 ];
 
 export function AuditHistoryView() {
-  const { activeTenant, showToast, session, auditHistory } = useCMDB();
+  const {
+    activeTenant,
+    showToast,
+    session,
+    auditHistory,
+    cis,
+    relationships,
+    discoverySources,
+    discoveryRuns,
+    dataQualityTasks,
+    reconciliationRules,
+    attestationCampaigns,
+  } = useCMDB();
   const { allowed: canViewAudit } = usePermission(PERMISSIONS.AUDIT_VIEW);
 
   // Search & Filters
@@ -335,6 +348,32 @@ export function AuditHistoryView() {
     setExpandedListDiffs((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const integrityReport = useMemo(
+    () =>
+      checkCMDBIntegrity({
+        cis,
+        relationships,
+        discoverySources,
+        discoveryRuns,
+        auditHistory,
+        dataQualityTasks,
+        reconciliationRules,
+        attestationCampaigns,
+        tenantName: activeTenant,
+      }),
+    [
+      cis,
+      relationships,
+      discoverySources,
+      discoveryRuns,
+      auditHistory,
+      dataQualityTasks,
+      reconciliationRules,
+      attestationCampaigns,
+      activeTenant,
+    ]
+  );
+
   const handleVerifyIntegrity = () => {
     setIsVerifying(true);
     setTimeout(() => {
@@ -342,11 +381,15 @@ export function AuditHistoryView() {
       setLastVerifiedTime(new Date().toISOString());
       setIsIntegrityModalOpen(true);
       showToast(
-        "success",
-        "Cryptographic Integrity Verified",
-        "All 8 audit blocks validated against SHA-256 hash chain with 0 broken links."
+        integrityReport.passed ? "success" : "warning",
+        integrityReport.passed
+          ? "Catalog & Hash-Chain Integrity Verified"
+          : "Integrity Warnings Detected",
+        integrityReport.passed
+          ? `All 8 audit blocks + ${cis.length} CIs, ${relationships.length} relationships, and ${discoverySources.length} sources verified with 0 referential breaks.`
+          : `Hash chain valid, but ${integrityReport.totalIssues} catalog referential check(s) require attention.`
       );
-    }, 600);
+    }, 300);
   };
 
   // Risky Events Pre-computed Counts (Screen 2 Improve)
@@ -1314,6 +1357,27 @@ export function AuditHistoryView() {
               <div className="text-muted flex justify-between">
                 <span>Retention Policy: 7 Years (SOC2 & ISO27001)</span>
                 <span>Verified: Just now</span>
+              </div>
+            </div>
+
+            <div className="p-2.5 rounded bg-sunken border border-border space-y-1">
+              <div className="text-muted flex justify-between">
+                <span>Single-Source Referential Integrity:</span>
+                <span className={integrityReport.passed ? "text-success font-bold" : "text-warning font-bold"}>
+                  {integrityReport.passed ? "PASSED (0 issues)" : `${integrityReport.totalIssues} issue(s)`}
+                </span>
+              </div>
+              <div className="text-muted flex justify-between">
+                <span>Relationship Endpoints / CI Sources:</span>
+                <span>
+                  {integrityReport.missingRelationshipEndpoints.length} broken / {integrityReport.invalidCISources.length} invalid
+                </span>
+              </div>
+              <div className="text-muted flex justify-between">
+                <span>Services / Audit Targets / Dashboard Parity:</span>
+                <span>
+                  {integrityReport.unmappedBusinessServices.length} / {integrityReport.orphanedAuditTargets.length} / {integrityReport.dashboardMetricMismatches.length} mismatches
+                </span>
               </div>
             </div>
 

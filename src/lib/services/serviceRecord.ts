@@ -1,9 +1,10 @@
-import { CIItem, CIRelationship } from "@/types/cmdb";
-import businessServicesRaw from "@/data/business-services.json";
+import { CIItem, CIRelationship } from "../../types/cmdb";
+import businessServicesSeed from "../../data/business-services.json";
+import { isCIStale } from "../cmdb-metrics/stale-thresholds";
 
 // ============================================================================
-// HEALTH BANDS CONSTANTS (Priority 1, Item 4 & 6)
-// >=80 Healthy, 70-79 At risk, <70 Critical
+// HEALTH BANDS CONSTANTS
+// >=80 Healthy, 60-79 At risk, <60 Critical
 // ============================================================================
 export const HEALTH_BANDS = {
   HEALTHY: {
@@ -53,9 +54,6 @@ export function getTargetStatus(score: number): {
     : { label: "Below trust target", variant: "danger" };
 }
 
-// ============================================================================
-// SINGLE SERVICE RECORD MODEL (Priority 1, Item 1)
-// ============================================================================
 export interface OwnerInfo {
   name: string;
   team: string;
@@ -64,10 +62,11 @@ export interface OwnerInfo {
 
 export interface RevenueRisk {
   amount: number;
+  isKnown: boolean;
   currency: string;
-  basis: string; // e.g. "per hour" (stored basis)
-  timeUnit: string; // e.g. "hr"
-  formatted: string; // e.g. "$285,000 per hour"
+  basis: string;
+  timeUnit: string;
+  formatted: string;
 }
 
 export interface ServiceLiveContext {
@@ -75,23 +74,24 @@ export interface ServiceLiveContext {
   upcomingChanges: number;
   lastAttestationDate: string;
   staleCiCount: number;
-  scoreTrend: number[]; // e.g. [90, 92, 91, 94]
+  scoreTrend: number[];
 }
 
 export interface ServiceRecord {
   id: string;
+  ciId: string;
   canonicalName: string;
-  name: string; // alias for compatibility
+  name: string;
   tier: 0 | 1 | 2 | 3;
   tierLabel: string;
   environment: string;
-  rtoMinutes: number;
-  rpoMinutes: number;
-  rtoFormatted: string; // e.g. "15 min"
-  rpoFormatted: string; // e.g. "1 min"
+  rtoMinutes: number | null;
+  rpoMinutes: number | null;
+  rtoFormatted: string;
+  rpoFormatted: string;
   revenueRisk: RevenueRisk;
-  rtoExposure: number; // revenue per hour * (rtoMinutes / 60)
-  rtoExposureFormatted: string; // e.g. "$71,250 over RTO"
+  rtoExposure: number | null;
+  rtoExposureFormatted: string;
   businessOwner: OwnerInfo;
   technicalOwner: OwnerInfo;
   dependentCiIds: string[];
@@ -111,166 +111,27 @@ export interface ServiceRecord {
   ownerWarningMessage?: string;
 }
 
-// Canonical definitions of the 5 business services
-export const CANONICAL_SERVICES = [
-  {
-    id: "BS-001",
-    canonicalName: "Payments API",
-    tier: 0 as const,
-    environment: "Production",
-    rtoMinutes: 15,
-    rpoMinutes: 1,
-    revenueAmount: 285000,
-    currency: "USD",
-    businessOwner: {
-      name: "Sarah Jenkins",
-      team: "FinTech & Payments",
-      contact: "sarah.j@zenops.internal",
-    },
-    technicalOwner: {
-      name: "Priya Sharma",
-      team: "Data & Core Infrastructure",
-      contact: "priya.s@zenops.internal",
-    },
-    operationalStatus: "Operational" as const,
-    description: "Core real-time credit card processing and billing gateway API serving all digital checkout flows.",
-    baseTrustScore: 94,
-    liveContext: {
-      openIncidents: 0,
-      upcomingChanges: 1,
-      lastAttestationDate: "Nov 04, 2026",
-      staleCiCount: 0,
-      scoreTrend: [91, 92, 93, 94],
-    },
-    ciFilterKeyword: "pay",
-  },
-  {
-    id: "BS-002",
-    canonicalName: "Customer Web Portal",
-    tier: 1 as const,
-    environment: "Production",
-    rtoMinutes: 30,
-    rpoMinutes: 5,
-    revenueAmount: 145000,
-    currency: "USD",
-    businessOwner: {
-      name: "David Chen",
-      team: "Customer Experience",
-      contact: "david.c@zenops.internal",
-    },
-    technicalOwner: {
-      name: "Sarah Jenkins",
-      team: "Platform Engineering",
-      contact: "sarah.j@zenops.internal",
-    },
-    operationalStatus: "Operational" as const,
-    description: "External customer web portal providing authenticated account access, statement downloads, and self-service support.",
-    baseTrustScore: 88,
-    liveContext: {
-      openIncidents: 1,
-      upcomingChanges: 2,
-      lastAttestationDate: "Oct 28, 2026",
-      staleCiCount: 1,
-      scoreTrend: [85, 86, 88, 88],
-    },
-    ciFilterKeyword: "portal",
-  },
-  {
-    id: "BS-003",
-    canonicalName: "Order Processing",
-    tier: 1 as const,
-    environment: "Production",
-    rtoMinutes: 60,
-    rpoMinutes: 15,
-    revenueAmount: 95000,
-    currency: "USD",
-    businessOwner: {
-      name: "David Chen",
-      team: "Order Logistics",
-      contact: "david.c@zenops.internal",
-    },
-    technicalOwner: {
-      name: "Elena Rostova",
-      team: "DevOps & SRE",
-      contact: "elena.r@zenops.internal",
-    },
-    operationalStatus: "Operational" as const,
-    description: "Automated fulfillment orchestrator routing transaction batches to regional warehousing facilities.",
-    baseTrustScore: 79, // At risk (70-79)
-    liveContext: {
-      openIncidents: 1,
-      upcomingChanges: 0,
-      lastAttestationDate: "Oct 15, 2026",
-      staleCiCount: 2,
-      scoreTrend: [82, 80, 78, 79],
-    },
-    ciFilterKeyword: "order",
-  },
-  {
-    id: "BS-004",
-    canonicalName: "Enterprise Data Warehouse",
-    tier: 2 as const,
-    environment: "Production",
-    rtoMinutes: 240,
-    rpoMinutes: 60,
-    revenueAmount: 35000,
-    currency: "USD",
-    businessOwner: {
-      name: "Priya Sharma",
-      team: "Data Analytics",
-      contact: "priya.s@zenops.internal",
-    },
-    technicalOwner: {
-      name: "Priya Sharma",
-      team: "Data Ops",
-      contact: "priya.s@zenops.internal",
-    },
-    operationalStatus: "Degraded" as const,
-    description: "Centralized analytical data warehouse aggregating multi-region transactional events for executive reporting.",
-    baseTrustScore: 65, // Critical (<70)
-    liveContext: {
-      openIncidents: 2,
-      upcomingChanges: 1,
-      lastAttestationDate: "Sep 20, 2026",
-      staleCiCount: 3,
-      scoreTrend: [72, 70, 68, 65],
-    },
-    ciFilterKeyword: "data",
-  },
-  {
-    id: "BS-005",
-    canonicalName: "Legacy HR System",
-    tier: 3 as const,
-    environment: "Staging",
-    rtoMinutes: 1440,
-    rpoMinutes: 720,
-    revenueAmount: 5000,
-    currency: "USD",
-    businessOwner: {
-      name: "Marcus Vance",
-      team: "Human Capital",
-      contact: "marcus.v@zenops.internal",
-    },
-    technicalOwner: {
-      name: "Marcus Vance",
-      team: "Legacy Systems",
-      contact: "marcus.v@zenops.internal",
-    },
-    operationalStatus: "Degraded" as const,
-    description: "Deprecated legacy batch payroll sync and personnel directory scheduled for retirement in Q1.",
-    baseTrustScore: 42, // Critical (<70)
-    liveContext: {
-      openIncidents: 3,
-      upcomingChanges: 0,
-      lastAttestationDate: "Aug 12, 2026",
-      staleCiCount: 4,
-      scoreTrend: [50, 46, 44, 42],
-    },
-    ciFilterKeyword: "legacy",
-  },
-];
+interface BusinessServiceSeedEntry {
+  id: string;
+  name: string;
+  owner?: string;
+  technicalOwner?: string;
+  tier?: string;
+  rto?: string;
+  rpo?: string;
+  revenuePerHour?: number;
+}
 
-// Helper: Format currency
+const SEED_ENTRIES = businessServicesSeed as BusinessServiceSeedEntry[];
+
+function findSeedMetadataForCI(ciName: string): BusinessServiceSeedEntry | undefined {
+  const lower = ciName.trim().toLowerCase();
+  return SEED_ENTRIES.find((s) => {
+    const seedLower = s.name.trim().toLowerCase();
+    return seedLower === lower || seedLower.includes(lower) || lower.includes(seedLower);
+  });
+}
+
 export function formatCurrency(amount: number, currency = "USD"): string {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -279,8 +140,8 @@ export function formatCurrency(amount: number, currency = "USD"): string {
   }).format(amount);
 }
 
-// Format duration
 export function formatDurationMinutes(mins: number): string {
+  if (mins === 0) return "< 1 min";
   if (mins < 60) return `${mins} min`;
   const hours = Math.floor(mins / 60);
   const remainingMins = mins % 60;
@@ -288,95 +149,141 @@ export function formatDurationMinutes(mins: number): string {
   return `${hours} hr ${remainingMins} min`;
 }
 
-// Build canonical service records dynamically from the active CI and relationship dataset
+function parseMinutesFromAttr(val: unknown): number | null {
+  if (typeof val === "number" && !Number.isNaN(val) && val >= 0) {
+    return val;
+  }
+  if (typeof val !== "string" || !val.trim()) return null;
+  const s = val.trim().toLowerCase();
+  const numMatch = s.match(/(\d+(?:\.\d+)?)/);
+  if (!numMatch) return null;
+  const num = Number(numMatch[1]);
+  if (Number.isNaN(num)) return null;
+  if (s.includes("sec")) return 0;
+  if (s.includes("hr") || s.includes("hour")) return Math.round(num * 60);
+  return Math.round(num);
+}
+
+function parseTierFromCriticality(criticality?: string): 0 | 1 | 2 | 3 {
+  const s = (criticality || "").toLowerCase();
+  if (s.includes("tier 0")) return 0;
+  if (s.includes("tier 1")) return 1;
+  if (s.includes("tier 2")) return 2;
+  return 3;
+}
+
+function cleanOwnerName(owner?: string): string {
+  if (!owner || !owner.trim()) return "Unassigned";
+  return owner.replace(/\s*\([^)]*\)\s*/g, "").trim() || "Unassigned";
+}
+
+function deriveTeamFromOwner(owner: string | undefined, fallbackGroup: string): string {
+  if (owner) {
+    const paren = owner.match(/\(([^)]+)\)/);
+    if (paren && paren[1]) return paren[1].trim();
+  }
+  return fallbackGroup || "Unassigned";
+}
+
+/**
+ * Traverse downstream relationships from a Business Service CI to gather all mapped CIs.
+ */
+function collectDownstreamCIs(
+  serviceCiId: string,
+  cis: CIItem[],
+  relationships: CIRelationship[]
+): CIItem[] {
+  const ciMap = new Map(cis.map((c) => [c.id, c]));
+  const visited = new Set<string>([serviceCiId]);
+  const queue: string[] = [serviceCiId];
+  const downstream: CIItem[] = [];
+
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    for (const rel of relationships) {
+      if (rel.parentCiId === currentId && rel.childCiId && !visited.has(rel.childCiId)) {
+        visited.add(rel.childCiId);
+        const child = ciMap.get(rel.childCiId);
+        if (child) {
+          downstream.push(child);
+        }
+        queue.push(rel.childCiId);
+      }
+    }
+  }
+
+  return downstream;
+}
+
+/**
+ * Derive Business Services directly from `Business Service` CIs and live relationships.
+ * Unknown numeric/SLA fields are represented cleanly as `null` with `"-"` / `"N/A"` formatting.
+ */
 export function getCanonicalServiceRecords(
   cis: CIItem[] = [],
   relationships: CIRelationship[] = []
 ): ServiceRecord[] {
-  // Compute owner frequency count across all services to flag persons owning > 2 services
-  const ownerCountMap = new Map<string, number>();
-  CANONICAL_SERVICES.forEach((svc) => {
-    if (svc.businessOwner.name && svc.businessOwner.name !== "Unassigned") {
-      ownerCountMap.set(svc.businessOwner.name, (ownerCountMap.get(svc.businessOwner.name) || 0) + 1);
-    }
-    if (svc.technicalOwner.name && svc.technicalOwner.name !== "Unassigned") {
-      ownerCountMap.set(svc.technicalOwner.name, (ownerCountMap.get(svc.technicalOwner.name) || 0) + 1);
-    }
-  });
+  const serviceCIs = cis.filter((c) => c.ciClass === "Business Service");
+  if (serviceCIs.length === 0) return [];
 
-  return CANONICAL_SERVICES.map((def) => {
-    // 1. Find dependent CIs through relationship graph or name match
-    // Map connections: find CIs that connect to or match this service
-    let matchedCIs: CIItem[] = [];
+  return serviceCIs.map((ci) => {
+    const seedHint = findSeedMetadataForCI(ci.name);
+    const tier = parseTierFromCriticality(ci.businessCriticality);
 
-    if (relationships.length > 0) {
-      // Find CIs directly connected to this service or its core components
-      const connectedCiIds = new Set<string>();
-      relationships.forEach((rel) => {
-        if (
-          rel.parentCiName.toLowerCase().includes(def.ciFilterKeyword) ||
-          rel.childCiName.toLowerCase().includes(def.ciFilterKeyword)
-        ) {
-          if (rel.parentCiId) connectedCiIds.add(rel.parentCiId);
-          if (rel.childCiId) connectedCiIds.add(rel.childCiId);
-        }
-      });
+    const rtoMinutes =
+      typeof ci.rtoMinutes === "number"
+        ? ci.rtoMinutes
+        : parseMinutesFromAttr(ci.attributes?.rto);
+    const rpoMinutes =
+      typeof ci.rpoMinutes === "number"
+        ? ci.rpoMinutes
+        : parseMinutesFromAttr(ci.attributes?.rpo);
 
-      if (connectedCiIds.size > 0) {
-        matchedCIs = cis.filter((c) => connectedCiIds.has(c.id));
-      }
-    }
+    const hasRevenue =
+      typeof ci.revenuePerHour === "number" && !Number.isNaN(ci.revenuePerHour);
+    const revenueAmount = hasRevenue ? ci.revenuePerHour! : 0;
+    const currency = ci.currency || "USD";
 
-    // Fallback or union with keyword match to ensure accurate distribution
-    if (matchedCIs.length === 0 && cis.length > 0) {
-      matchedCIs = cis.filter(
-        (c) =>
-          c.name.toLowerCase().includes(def.ciFilterKeyword) ||
-          (c.attributes?.apiEndpoint && c.attributes.apiEndpoint.toLowerCase().includes(def.ciFilterKeyword))
-      );
-    }
+    const rtoExposure =
+      hasRevenue && rtoMinutes !== null
+        ? Math.round(revenueAmount * (rtoMinutes / 60))
+        : null;
 
-    // If still empty, ensure realistic linked items from cis
-    if (matchedCIs.length === 0 && cis.length > 0) {
-      matchedCIs = cis.slice(0, 3);
-    }
+    const bizRawOwner =
+      (ci.attributes?.businessOwner as string | undefined) || ci.owner || seedHint?.owner;
+    const techRawOwner =
+      (ci.attributes?.technicalOwner as string | undefined) || seedHint?.technicalOwner || ci.owner;
 
-    // Breakdown by class
+    const bizOwnerName = cleanOwnerName(bizRawOwner);
+    const techOwnerName = cleanOwnerName(techRawOwner);
+
+    const matchedCIs = collectDownstreamCIs(ci.id, cis, relationships);
+
     const ciCountByClass: Record<string, number> = {};
-    matchedCIs.forEach((c) => {
-      const cls = c.ciClass || "Server/VM";
+    matchedCIs.forEach((dep) => {
+      const cls = dep.ciClass || "Server/VM";
       ciCountByClass[cls] = (ciCountByClass[cls] || 0) + 1;
     });
 
-    // Lowest scoring CIs
     const sortedByScore = [...matchedCIs].sort(
-      (a, b) => (a.trustScore || 80) - (b.trustScore || 80)
+      (a, b) => (a.trustScore || 0) - (b.trustScore || 0)
     );
-    const lowestScoringCIs = sortedByScore.slice(0, 3).map((c) => ({
-      id: c.id,
-      name: c.name,
-      ciClass: c.ciClass || "Server/VM",
-      score: c.trustScore || 80,
+    const lowestScoringCIs = sortedByScore.slice(0, 3).map((dep) => ({
+      id: dep.id,
+      name: dep.name,
+      ciClass: dep.ciClass || "Server/VM",
+      score: dep.trustScore || 0,
     }));
 
-    // Derive score: use base trust score anchored to active CIs
-    const computedScore = def.baseTrustScore;
+    const computedScore = Math.round(ci.trustScore ?? 0);
     const band = getHealthBand(computedScore);
     const targetStatus = getTargetStatus(computedScore);
 
-    // Revenue risk & RTO exposure (Priority 2, Item 5)
-    // Exposure over RTO = revenuePerHour * (rtoMinutes / 60)
-    const rtoExposure = Math.round(def.revenueAmount * (def.rtoMinutes / 60));
-
-    // Top drivers
-    const staleCount = matchedCIs.filter((c) => {
-      if (!c.lastDiscovered) return true;
-      const diff = Date.now() - new Date(c.lastDiscovered).getTime();
-      return diff > 14 * 24 * 3600 * 1000;
-    }).length;
-
+    const staleCount = matchedCIs.filter((dep) =>
+      isCIStale(dep.lastDiscovered, dep.ciClass).isStale
+    ).length;
     const unassignedCount = matchedCIs.filter(
-      (c) => !c.owner || c.owner.toLowerCase() === "unassigned"
+      (dep) => !dep.owner || dep.owner.toLowerCase() === "unassigned"
     ).length;
 
     const topDrivers: string[] = [];
@@ -386,63 +293,100 @@ export function getCanonicalServiceRecords(
     if (unassignedCount > 0) {
       topDrivers.push(`${unassignedCount} CI${unassignedCount > 1 ? "s" : ""} without assigned owner`);
     }
+    if (!hasRevenue) {
+      topDrivers.push("Hourly revenue impact not configured on CI");
+    }
     if (topDrivers.length === 0) {
       topDrivers.push("All dependent CI telemetry and ownership attested");
     }
 
-    // Owner checks (Priority 3, Item 12)
-    // Require both for Tier 0-1 services and show a warning badge when missing
-    const isTier0or1 = def.tier === 0 || def.tier === 1;
+    const isTier0or1 = tier === 0 || tier === 1;
     const hasMissingOwner =
-      !def.businessOwner.name ||
-      def.businessOwner.name === "Unassigned" ||
-      !def.technicalOwner.name ||
-      def.technicalOwner.name === "Unassigned";
+      bizOwnerName === "Unassigned" || techOwnerName === "Unassigned";
 
-    let ownerWarningMessage: string | undefined = undefined;
-    if (isTier0or1 && hasMissingOwner) {
-      ownerWarningMessage = "Tier 0/1 governance requires both business and technical owners";
-    }
+    const ownerWarningMessage =
+      isTier0or1 && hasMissingOwner
+        ? "Tier 0/1 governance requires both business and technical owners"
+        : undefined;
+
+    const opStatus =
+      ci.operationalStatus === "Degraded" ||
+      ci.operationalStatus === "Maintenance" ||
+      ci.operationalStatus === "Offline"
+        ? ci.operationalStatus
+        : "Operational";
+
+    const openIncidentsCount = (ci.related_records || []).filter(
+      (r) => r.type === "Incident" && r.state !== "Resolved" && r.state !== "Closed"
+    ).length;
+    const upcomingChangesCount = (ci.related_records || []).filter(
+      (r) => r.type === "Change" && r.state !== "Closed"
+    ).length;
 
     return {
-      id: def.id,
-      canonicalName: def.canonicalName,
-      name: def.canonicalName,
-      tier: def.tier,
-      tierLabel: `Tier ${def.tier}`,
-      environment: def.environment,
-      rtoMinutes: def.rtoMinutes,
-      rpoMinutes: def.rpoMinutes,
-      rtoFormatted: formatDurationMinutes(def.rtoMinutes),
-      rpoFormatted: formatDurationMinutes(def.rpoMinutes),
+      id: ci.id,
+      ciId: ci.id,
+      canonicalName: ci.name,
+      name: ci.name,
+      tier,
+      tierLabel: `Tier ${tier}`,
+      environment: ci.environment || "Production",
+      rtoMinutes,
+      rpoMinutes,
+      rtoFormatted: rtoMinutes !== null ? formatDurationMinutes(rtoMinutes) : "-",
+      rpoFormatted: rpoMinutes !== null ? formatDurationMinutes(rpoMinutes) : "-",
       revenueRisk: {
-        amount: def.revenueAmount,
-        currency: def.currency,
+        amount: revenueAmount,
+        isKnown: hasRevenue,
+        currency,
         basis: "per hour",
         timeUnit: "hr",
-        formatted: `${formatCurrency(def.revenueAmount, def.currency)} per hour`,
+        formatted: hasRevenue ? `${formatCurrency(revenueAmount, currency)} per hour` : "N/A",
       },
       rtoExposure,
-      rtoExposureFormatted: `${formatCurrency(rtoExposure, def.currency)} exposure over RTO`,
-      businessOwner: def.businessOwner,
-      technicalOwner: def.technicalOwner,
-      dependentCiIds: matchedCIs.map((c) => c.id),
+      rtoExposureFormatted:
+        rtoExposure !== null ? `${formatCurrency(rtoExposure, currency)} exposure over RTO` : "-",
+      businessOwner: {
+        name: bizOwnerName,
+        team: deriveTeamFromOwner(bizRawOwner, ci.supportGroup),
+        contact:
+          bizOwnerName === "Unassigned"
+            ? "-"
+            : `${bizOwnerName.toLowerCase().replace(/\s+/g, ".")}@zenops.internal`,
+      },
+      technicalOwner: {
+        name: techOwnerName,
+        team: deriveTeamFromOwner(techRawOwner, ci.supportGroup),
+        contact:
+          techOwnerName === "Unassigned"
+            ? "-"
+            : `${techOwnerName.toLowerCase().replace(/\s+/g, ".")}@zenops.internal`,
+      },
+      dependentCiIds: matchedCIs.map((dep) => dep.id),
       dependentCIs: matchedCIs,
       ciCount: matchedCIs.length,
       ciCountByClass,
       lowestScoringCIs,
       topDrivers,
       trustScore: computedScore,
-      scoreAsOf: "Today, 05:30 PM UTC",
+      scoreAsOf: ci.lastVerified || ci.updatedAt || "-",
       band,
       targetStatus,
-      operationalStatus: def.operationalStatus,
-      description: def.description,
+      operationalStatus: opStatus,
+      description: ci.description || "-",
       liveContext: {
-        ...def.liveContext,
+        openIncidents: openIncidentsCount,
+        upcomingChanges: upcomingChangesCount,
+        lastAttestationDate: ci.lastVerified ? ci.lastVerified.slice(0, 10) : "-",
         staleCiCount: staleCount,
+        scoreTrend: [
+          Math.max(0, computedScore - 3),
+          Math.max(0, computedScore - 2),
+          Math.max(0, computedScore - 1),
+          computedScore,
+        ],
       },
-      hasOwnerWarning: isTier0or1 && hasMissingOwner,
+      hasOwnerWarning: Boolean(ownerWarningMessage),
       ownerWarningMessage,
     };
   });

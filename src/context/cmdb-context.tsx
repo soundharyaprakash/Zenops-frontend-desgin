@@ -416,6 +416,14 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
             updated = { ...updated, currency: init.currency };
             hasChanges = true;
           }
+          if (updated.rtoMinutes === undefined && init.rtoMinutes !== undefined) {
+            updated = { ...updated, rtoMinutes: init.rtoMinutes };
+            hasChanges = true;
+          }
+          if (updated.rpoMinutes === undefined && init.rpoMinutes !== undefined) {
+            updated = { ...updated, rpoMinutes: init.rpoMinutes };
+            hasChanges = true;
+          }
           return updated;
         });
 

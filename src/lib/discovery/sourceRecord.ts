@@ -1,4 +1,4 @@
-import { formatDateTime } from "@/utils";
+import { formatDateTime } from "../../utils";
 import type {
   CIItem,
   DataQualityTask,

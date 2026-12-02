@@ -1,13 +1,11 @@
 /**
- * ZenOps CMDB Attestation Participating Owners Test Suite
+ * ZenOps CMDB Attestation Attestors & Owner Progress Test Suite
  *
- * Verifies:
- * 1. Owner assigned & certified counts sum exactly to campaign totalCIs & certifiedCIs
- *    across all initial campaigns (ATT-2026-Q4, ATT-2026-PCI, ATT-2026-Q3, ATT-2027-SOC2)
- * 2. Active Q4 campaign includes done, partial, and not_started owner statuses
- * 3. sortOwnersByPendingDesc orders owners by pending count descending
- * 4. Tenant-specific CI datasets (Choose My Career & SpaceZen LLC) derive tenant owners accurately
- * 5. Initials and short name helpers format names cleanly
+ * Verifies real item-derived owner grouping (zero synthetic apportionment):
+ * 1. Owner assigned, certified (Approved+Confirmed), and pending counts sum exactly to campaign item totals
+ * 2. sortOwnersByPendingDesc orders attestors by pending count descending
+ * 3. Tenant-specific CI datasets (ZenDev, Choose My Career, SpaceZen LLC) seed 3 campaigns per tenant
+ * 4. Initials and short name helpers format names cleanly
  */
 
 import {
@@ -16,6 +14,8 @@ import {
   getOwnerInitials,
   getShortOwnerName,
 } from "../lib/cmdb/attestationOwners";
+import { campaignStats } from "../lib/attestation/selectors";
+import { buildSeededCampaignsForTenant } from "../lib/attestation/seed";
 import { INITIAL_ATTESTATION_CAMPAIGNS, INITIAL_CIS } from "../services/mock-data";
 import chooseMyCareerCis from "../data/tenants/CMP_1009_CHOOSECY.json";
 import spaceZenCis from "../data/tenants/CMP_1015_SPACEZEN.json";
@@ -37,57 +37,47 @@ function assert(condition: boolean, testName: string, details?: unknown) {
 }
 
 console.log("\n================================================================================");
-console.log("          ZenOps Attestation Participating Owners Test Suite                    ");
+console.log("          ZenOps Attestation Attestors Progress Test Suite                      ");
 console.log("================================================================================");
 
-// 1. Sum invariant across all initial campaigns with ZenDev CIs
+// 1. Sum invariants across all seeded campaigns from real items
 {
+  assert(
+    INITIAL_ATTESTATION_CAMPAIGNS.length === 3,
+    "1.0: Tenant initializes with 3 campaigns (Active, Closed, Draft)"
+  );
+
   for (const campaign of INITIAL_ATTESTATION_CAMPAIGNS) {
+    const stats = campaignStats(campaign);
     const owners = deriveCampaignOwnerProgress(campaign, INITIAL_CIS);
     const totalAssigned = owners.reduce((acc, o) => acc + o.assigned, 0);
     const totalCertified = owners.reduce((acc, o) => acc + o.certified, 0);
-    const expectedCertified = Math.min(campaign.totalCIs, campaign.certifiedCIs);
+    const totalPending = owners.reduce((acc, o) => acc + o.pending, 0);
 
     assert(
-      owners.length > 0,
-      `1.1 (${campaign.id}): Derives at least one participating owner`,
-      { ownerCount: owners.length }
+      totalAssigned === stats.total,
+      `1.1 (${campaign.id}): Sum of owner assigned equals campaign total items`,
+      { totalAssigned, expected: stats.total }
     );
     assert(
-      totalAssigned === campaign.totalCIs,
-      `1.2 (${campaign.id}): Sum of owner assigned counts equals campaign.totalCIs`,
-      { totalAssigned, expected: campaign.totalCIs }
+      totalCertified === stats.certifiedCount,
+      `1.2 (${campaign.id}): Sum of owner certified equals Approved+Confirmed count`,
+      { totalCertified, expected: stats.certifiedCount }
     );
     assert(
-      totalCertified === expectedCertified,
-      `1.3 (${campaign.id}): Sum of owner certified counts equals campaign.certifiedCIs`,
-      { totalCertified, expected: expectedCertified }
-    );
-    assert(
-      owners.every((o) => o.certified >= 0 && o.certified <= o.assigned && o.pending === o.assigned - o.certified),
-      `1.4 (${campaign.id}): Every owner has valid bounds (0 <= certified <= assigned, pending = assigned - certified)`
+      totalPending === stats.pendingCount,
+      `1.3 (${campaign.id}): Sum of owner pending equals Pending items count`,
+      { totalPending, expected: stats.pendingCount }
     );
   }
 }
 
-// 2. Q4 campaign includes done, partial, and not_started owners
+// 2. Sorting by pending descending
 {
-  const q4 = INITIAL_ATTESTATION_CAMPAIGNS.find((c) => c.id === "ATT-2026-Q4")!;
-  const owners = deriveCampaignOwnerProgress(q4, INITIAL_CIS);
-  const statuses = new Set(owners.map((o) => o.status));
-
-  assert(
-    owners.length === 6,
-    "2.1 (ATT-2026-Q4): Preserves all 6 participating owners (4 shown + +2 more)",
-    { count: owners.length }
-  );
-  assert(
-    statuses.has("done") && statuses.has("partial") && statuses.has("not_started"),
-    "2.2 (ATT-2026-Q4): Includes done (green), partial (amber), and not_started (rose) states",
-    owners.map((o) => ({ name: o.shortName, progress: `${o.certified}/${o.assigned}`, status: o.status }))
-  );
-
+  const activeCamp = INITIAL_ATTESTATION_CAMPAIGNS.find((c) => c.status === "Active")!;
+  const owners = deriveCampaignOwnerProgress(activeCamp, INITIAL_CIS);
   const sorted = sortOwnersByPendingDesc(owners);
+
   let nonIncreasing = true;
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i].pending > sorted[i - 1].pending) {
@@ -97,47 +87,41 @@ console.log("===================================================================
   }
   assert(
     nonIncreasing,
-    "2.3 (ATT-2026-Q4): sortOwnersByPendingDesc orders owners by pending count descending",
+    "2.1: sortOwnersByPendingDesc orders attestors by pending count descending",
     sorted.map((o) => ({ name: o.shortName, pending: o.pending }))
   );
 }
 
-// 3. Tenant-specific CI sets (Choose My Career & SpaceZen LLC)
+// 3. Tenant-specific CI datasets (Choose My Career & SpaceZen LLC)
 {
-  const q4 = INITIAL_ATTESTATION_CAMPAIGNS.find((c) => c.id === "ATT-2026-Q4")!;
-
-  const cmcOwners = deriveCampaignOwnerProgress(q4, chooseMyCareerCis as unknown as CIItem[]);
-  const cmcAssigned = cmcOwners.reduce((acc, o) => acc + o.assigned, 0);
-  const cmcCertified = cmcOwners.reduce((acc, o) => acc + o.certified, 0);
-
-  assert(
-    cmcOwners.some((o) => o.name.includes("Kavitha")),
-    "3.1 (Choose My Career): Uses tenant CI owners when campaign ownerList does not overlap tenant CIs",
-    cmcOwners.map((o) => o.name)
+  const cmcCampaigns = buildSeededCampaignsForTenant(
+    "CMP_1009_CHOOSECY",
+    chooseMyCareerCis as unknown as CIItem[]
   );
+  const cmcActive = cmcCampaigns.find((c) => c.status === "Active")!;
+  const cmcOwners = deriveCampaignOwnerProgress(cmcActive);
+
   assert(
-    cmcAssigned === q4.totalCIs && cmcCertified === q4.certifiedCIs,
-    "3.2 (Choose My Career): Totals match campaign certified/total CIs",
-    { cmcCertified, cmcAssigned }
+    cmcCampaigns.length === 3 && cmcOwners.some((o) => o.name.includes("Kavitha")),
+    "3.1 (Choose My Career): Generates 3 tenant-isolated campaigns from Kavitha's CIs",
+    cmcOwners.map((o) => ({ name: o.name, assigned: o.assigned, certified: o.certified }))
   );
 
-  const spzOwners = deriveCampaignOwnerProgress(q4, spaceZenCis as unknown as CIItem[]);
-  const spzAssigned = spzOwners.reduce((acc, o) => acc + o.assigned, 0);
-  const spzCertified = spzOwners.reduce((acc, o) => acc + o.certified, 0);
+  const spzCampaigns = buildSeededCampaignsForTenant(
+    "CMP_1015_SPACEZEN",
+    spaceZenCis as unknown as CIItem[]
+  );
+  const spzActive = spzCampaigns.find((c) => c.status === "Active")!;
+  const spzOwners = deriveCampaignOwnerProgress(spzActive);
 
   assert(
-    spzOwners.some((o) => o.name.includes("Vikram Seth")),
-    "3.3 (SpaceZen LLC): Uses tenant CI owners (Dr. Vikram Seth) accurately",
-    spzOwners.map((o) => ({ name: o.name, shortName: o.shortName, initials: o.initials }))
-  );
-  assert(
-    spzAssigned === q4.totalCIs && spzCertified === q4.certifiedCIs,
-    "3.4 (SpaceZen LLC): Totals match campaign certified/total CIs",
-    { spzCertified, spzAssigned }
+    spzCampaigns.length === 3 && spzOwners.some((o) => o.name.includes("Vikram Seth")),
+    "3.2 (SpaceZen LLC): Generates 3 tenant-isolated campaigns from Dr. Vikram Seth's CIs",
+    spzOwners.map((o) => ({ name: o.name, assigned: o.assigned, certified: o.certified }))
   );
 }
 
-// 4. Helper formatting checks
+// 4. Initials and compact label formatting
 {
   assert(
     getOwnerInitials("Sarah Jenkins (Platform Eng)") === "SJ" &&

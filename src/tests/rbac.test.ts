@@ -902,6 +902,59 @@ export function runRbacTests(): { total: number; passed: number; failed: number;
     `Alerts before: ${alertCountBefore}, after: ${alertsAfter.length}, Alert Title: ${adminAlert?.title}, Severity: ${adminAlert?.severity}`
   );
 
+  // -------------------------------------------------------------------------
+  // Scenario 27: Data Steward holds ATTESTATION_APPROVE; Admin blocked by SoD
+  // -------------------------------------------------------------------------
+  const stewardAttestApprove = can(stewardUser, PERMISSIONS.ATTESTATION_APPROVE, {
+    id: "ATC-2026-001-CI-1001",
+    tenantId: "tenant-acme",
+    submittedBy: "David Chen",
+  });
+  const adminAttestApprove = can(adminUser, PERMISSIONS.ATTESTATION_APPROVE, {
+    id: "ATC-2026-001-CI-1001",
+    tenantId: "tenant-acme",
+    submittedBy: "David Chen",
+  });
+  record(
+    27,
+    "Data Steward approves attestation items while CMDB Admin is blocked by SoD (admin_cannot_approve)",
+    stewardAttestApprove.allowed === true && adminAttestApprove.allowed === false,
+    `Steward allowed: ${stewardAttestApprove.allowed}, Admin allowed: ${adminAttestApprove.allowed}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 28: Submitter cannot approve own attestation item (SoD)
+  // -------------------------------------------------------------------------
+  const selfApproveAttest = can(stewardUser, PERMISSIONS.ATTESTATION_APPROVE, {
+    id: "ATC-2026-001-CI-1002",
+    tenantId: "tenant-acme",
+    submittedBy: stewardUser.name,
+  });
+  record(
+    28,
+    "Submitter cannot approve own attestation item (SoD: attestation_submitter_cannot_approve)",
+    selfApproveAttest.allowed === false &&
+      Boolean(selfApproveAttest.auditFlag === "SOD_ATTESTATION_SELF_APPROVAL_BLOCKED"),
+    `Allowed: ${selfApproveAttest.allowed}, Reason: ${selfApproveAttest.reason}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 29: Auditor holds ATTESTATION_VIEW (read-only + export) but cannot manage/attest/approve
+  // -------------------------------------------------------------------------
+  const audView = can(auditorUser, PERMISSIONS.ATTESTATION_VIEW);
+  const audManage = can(auditorUser, PERMISSIONS.ATTESTATION_MANAGE);
+  const audAttest = can(auditorUser, PERMISSIONS.CI_ATTEST, sampleCI);
+  const audApprove = can(auditorUser, PERMISSIONS.ATTESTATION_APPROVE);
+  record(
+    29,
+    "Auditor has ATTESTATION_VIEW (read-only/export) and is denied manage/attest/approve",
+    audView.allowed === true &&
+      audManage.allowed === false &&
+      audAttest.allowed === false &&
+      audApprove.allowed === false,
+    `View: ${audView.allowed}, Manage: ${audManage.allowed}, Attest: ${audAttest.allowed}, Approve: ${audApprove.allowed}`
+  );
+
   const passed = results.filter((r) => r.passed).length;
   const failed = results.filter((r) => !r.passed).length;
 

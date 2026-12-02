@@ -955,6 +955,161 @@ export function runRbacTests(): { total: number; passed: number; failed: number;
     `View: ${audView.allowed}, Manage: ${audManage.allowed}, Attest: ${audAttest.allowed}, Approve: ${audApprove.allowed}`
   );
 
+  // -------------------------------------------------------------------------
+  // Scenario 30: Matrix vs runtime consistency — ci.attest never auto-granted
+  // -------------------------------------------------------------------------
+  const allRolesMap = getAllRoles();
+  const nonOwnerAdminWithGroupAndService: UserContext = {
+    ...adminUser,
+    groups: ["CMDB-Admins", "DBA-Admins", "SRE-Team"],
+    services: ["Payment Processing"],
+  };
+  const nonOwnerStewardWithGroupAndService: UserContext = {
+    ...stewardUser,
+    groups: ["CMDB-Stewards", "DBA-Admins"],
+    services: ["Payment Processing"],
+  };
+  const matchingOwnedCI: ResourceContext = {
+    ...sampleCI,
+    owner: adminUser.name,
+    ownerGroup: "SRE-Team",
+    service: "Payment Processing",
+  };
+  const rolesWithoutMatrixAttest = [
+    nonOwnerAdminWithGroupAndService,
+    managerUser,
+    nonOwnerStewardWithGroupAndService,
+    auditorUser,
+  ];
+  const matrixAttestMismatch = rolesWithoutMatrixAttest.some((u) => {
+    const roleKey = Object.keys(allRolesMap).find(
+      (k) => allRolesMap[k].name === u.role || k === u.role
+    );
+    const inMatrix = roleKey ? allRolesMap[roleKey].permissions.includes(PERMISSIONS.CI_ATTEST) : false;
+    const runtimeNoRes = can(u, PERMISSIONS.CI_ATTEST).allowed;
+    const runtimeWithRes = can(u, PERMISSIONS.CI_ATTEST, matchingOwnedCI).allowed;
+    return inMatrix !== runtimeNoRes || inMatrix !== runtimeWithRes;
+  });
+  const nonAttestAutoGrantPreserved = can(nonOwnerAdminWithGroupAndService, PERMISSIONS.CI_EDIT, matchingOwnedCI).allowed;
+
+  record(
+    30,
+    "Permission Matrix matches runtime for ci.attest across non-owner roles even with owner groups/services",
+    !matrixAttestMismatch && nonAttestAutoGrantPreserved,
+    `Mismatch: ${matrixAttestMismatch}, Non-attest auto-grant ci.edit preserved: ${nonAttestAutoGrantPreserved}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 31: Role permission tightening (owners lack view; steward lacks manage)
+  // -------------------------------------------------------------------------
+  const svcOwnerUser: UserContext = {
+    id: "usr-so-sec31",
+    name: "Liam Tanaka",
+    email: "service.owner@gmail.com",
+    role: "Service Owner",
+    tenantId: "tenant-acme",
+    services: ["Payment Processing"],
+  };
+  const ownerNoView = !can(dbaCiOwner, PERMISSIONS.ATTESTATION_VIEW).allowed;
+  const svcOwnerNoView = !can(svcOwnerUser, PERMISSIONS.ATTESTATION_VIEW).allowed;
+  const stewardNoManage = !can(stewardUser, PERMISSIONS.ATTESTATION_MANAGE).allowed;
+  const stewardKeepsApproveAndView =
+    can(stewardUser, PERMISSIONS.ATTESTATION_APPROVE).allowed &&
+    can(stewardUser, PERMISSIONS.ATTESTATION_VIEW).allowed;
+
+  record(
+    31,
+    "CI/Service Owners have no attestation.view; Data Steward keeps approve+view without attestation.manage",
+    ownerNoView && svcOwnerNoView && stewardNoManage && stewardKeepsApproveAndView,
+    `ci_owner !view=${ownerNoView}, service_owner !view=${svcOwnerNoView}, steward !manage=${stewardNoManage}, steward approve+view=${stewardKeepsApproveAndView}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 32: Support Group Manager role & scoped fallback ci.attest
+  // -------------------------------------------------------------------------
+  const sgmUser: UserContext = {
+    id: "usr-sgm-sec32",
+    name: "Claire Bennett",
+    email: "support.manager@gmail.com",
+    role: "Support Group Manager",
+    tenantId: "tenant-acme",
+    groups: ["Database Administration (DBA)"],
+  };
+  const sgmRoleDef = allRolesMap["support_group_manager"];
+  const sgmInGroupCI: ResourceContext = {
+    id: "ci-dba-sgm",
+    name: "prod-pg-01",
+    tenantId: "tenant-acme",
+    ownerGroup: "Database Administration (DBA)",
+    owner: "Claire Bennett",
+  };
+  const sgmOutGroupCI: ResourceContext = {
+    id: "ci-net-sgm",
+    name: "core-fw-01",
+    tenantId: "tenant-acme",
+    ownerGroup: "Network & Security Operations",
+    owner: "Robert Taylor",
+  };
+  const sgmOtherTenantCI: ResourceContext = {
+    ...sgmInGroupCI,
+    tenantId: "tenant-other",
+  };
+  const sgmChecks =
+    Boolean(sgmRoleDef) &&
+    sgmRoleDef.scopeRule.type === SCOPE_POLICIES.OWNED_BY_ME.type &&
+    can(sgmUser, PERMISSIONS.CI_ATTEST, sgmInGroupCI).allowed === true &&
+    can(sgmUser, PERMISSIONS.CI_ATTEST, sgmOutGroupCI).allowed === false &&
+    can(sgmUser, PERMISSIONS.CI_ATTEST, sgmOtherTenantCI).notFound === true &&
+    can(sgmUser, PERMISSIONS.ATTESTATION_VIEW).allowed === false &&
+    can(sgmUser, PERMISSIONS.ATTESTATION_MANAGE).allowed === false &&
+    can(sgmUser, PERMISSIONS.ATTESTATION_APPROVE).allowed === false;
+
+  record(
+    32,
+    "Support Group Manager role holds OWNED_BY_ME + tenant-scoped ci.attest and no manage/approve/view",
+    sgmChecks,
+    `Role present: ${Boolean(sgmRoleDef)}, InGroup allowed: ${can(sgmUser, PERMISSIONS.CI_ATTEST, sgmInGroupCI).allowed}, OutGroup blocked: ${!can(sgmUser, PERMISSIONS.CI_ATTEST, sgmOutGroupCI).allowed}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 33: Scoped ci.attest for CI Owner, Service Owner, and Active Delegate
+  // -------------------------------------------------------------------------
+  const delegatedCI: ResourceContext = {
+    id: "ci-del-01",
+    name: "payment-worker-01",
+    tenantId: "tenant-acme",
+    ownerGroup: "Network-Engineering",
+    owner: "Other Person",
+    service: "Unrelated Service",
+    delegatedTo: dbaCiOwner.name,
+  };
+  const serviceMatchedCI: ResourceContext = {
+    id: "ci-svc-01",
+    name: "pay-gateway-node",
+    tenantId: "tenant-acme",
+    service: "Payment Processing",
+    owner: "Liam Tanaka",
+  };
+  const serviceMismatchedCI: ResourceContext = {
+    id: "ci-svc-02",
+    name: "crm-node",
+    tenantId: "tenant-acme",
+    service: "Legacy CRM",
+    owner: "Other Owner",
+  };
+  const s33Passed =
+    can(dbaCiOwner, PERMISSIONS.CI_ATTEST, networkCI).allowed === false &&
+    can(dbaCiOwner, PERMISSIONS.CI_ATTEST, delegatedCI).allowed === true &&
+    can(svcOwnerUser, PERMISSIONS.CI_ATTEST, serviceMatchedCI).allowed === true &&
+    can(svcOwnerUser, PERMISSIONS.CI_ATTEST, serviceMismatchedCI).allowed === false;
+
+  record(
+    33,
+    "Scoped ci.attest enforces ownerGroup/owner/service boundaries and allows active delegate",
+    s33Passed,
+    `CI Owner foreign blocked: ${!can(dbaCiOwner, PERMISSIONS.CI_ATTEST, networkCI).allowed}, Delegate allowed: ${can(dbaCiOwner, PERMISSIONS.CI_ATTEST, delegatedCI).allowed}, Service match: ${can(svcOwnerUser, PERMISSIONS.CI_ATTEST, serviceMatchedCI).allowed}`
+  );
+
   const passed = results.filter((r) => r.passed).length;
   const failed = results.filter((r) => !r.passed).length;
 

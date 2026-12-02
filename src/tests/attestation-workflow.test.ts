@@ -12,13 +12,17 @@
  */
 
 import {
+  buildAttestationItemResource,
+  buildSessionUserContext,
   campaignStats,
   canUserAttestItem,
   computeEffectiveCampaignStatus,
   dashboardAttestationMetrics,
+  DEFAULT_SUPPORT_GROUP_MANAGER,
   generateCampaignItems,
   getCampaignUrgencyInfo,
   getProgressSegments,
+  getVisibleAttestationTabs,
   isItemOverdue,
   isReminderRateLimited,
   matchScopeCIs,
@@ -28,6 +32,7 @@ import {
   validateChangedSubmission,
   validateRetireSubmission,
 } from "../lib/attestation/selectors";
+import { authorizeAttestationAction, authorizeDelegationAction } from "../lib/attestation/guards";
 import { buildSeededCampaignsForTenant } from "../lib/attestation/seed";
 import { isAttestationValid, recalculateCITrustScore } from "../lib/cmdb-metrics/trust-score";
 import { can } from "../lib/rbac/policy";
@@ -105,9 +110,10 @@ console.log("===================================================================
   assert(
     resolveItemOwner(ciOwned).ownerSource === "ci_owner" &&
       resolveItemOwner(ciSupportFallback).ownerSource === "support_group_manager" &&
+      resolveItemOwner(ciSupportFallback).owner === DEFAULT_SUPPORT_GROUP_MANAGER &&
       resolveItemOwner(ciAdminFallback).ownerSource === "cmdb_admin" &&
       resolveItemOwner(ciAdminFallback).owner === "CMDB Administrator",
-    "2.1: Owner resolution follows ci_owner -> support_group_manager -> cmdb_admin fallback chain"
+    "2.1: Owner resolution follows ci_owner -> support_group_manager (Claire Bennett) -> cmdb_admin fallback chain"
   );
 
   const existingActive: AttestationCampaign = {
@@ -560,6 +566,203 @@ console.log("===================================================================
   assert(
     sortedOwners[0].name === "OverdueOwner" && sortedOwners[1].name === "NonOverdueHighPending",
     "8.3: sortOwnersByOverdueThenPendingDesc prioritizes overdue attestors ahead of higher non-overdue pending counts"
+  );
+}
+
+// 9. UI Tab Visibility & Access Control across all Attestation Roles
+{
+  const tabsForRole = (role: string, groups: string[] = [], services: string[] = []) => {
+    const userCtx = buildSessionUserContext({
+      userId: `u-${role}`,
+      name: `Test ${role}`,
+      email: `${role.toLowerCase().replace(/\s+/g, ".")}@zenops.local`,
+      role,
+      tenantId: "CMP_1001_ZENDEV",
+      groups,
+      services,
+    })!;
+    return getVisibleAttestationTabs({
+      canView: can(userCtx, PERMISSIONS.ATTESTATION_VIEW).allowed,
+      canManage: can(userCtx, PERMISSIONS.ATTESTATION_MANAGE).allowed,
+      canApprove: can(userCtx, PERMISSIONS.ATTESTATION_APPROVE).allowed,
+      canAttest: can(userCtx, PERMISSIONS.CI_ATTEST).allowed,
+    });
+  };
+
+  assert(
+    JSON.stringify(tabsForRole("CMDB Administrator")) === JSON.stringify(["campaigns", "my-tasks", "history"]) &&
+      JSON.stringify(tabsForRole("CMDB Manager")) === JSON.stringify(["campaigns", "my-tasks", "review", "history"]) &&
+      JSON.stringify(tabsForRole("Data Steward")) === JSON.stringify(["campaigns", "my-tasks", "review", "history"]) &&
+      JSON.stringify(tabsForRole("Auditor")) === JSON.stringify(["campaigns", "my-tasks", "history"]) &&
+      JSON.stringify(tabsForRole("CI Owner", ["Database-Admins"])) === JSON.stringify(["my-tasks"]) &&
+      JSON.stringify(tabsForRole("Service Owner", [], ["Payment Processing"])) === JSON.stringify(["my-tasks"]) &&
+      JSON.stringify(tabsForRole("Support Group Manager", ["Database Administration (DBA)"])) === JSON.stringify(["my-tasks"]) &&
+      JSON.stringify(tabsForRole("Service Desk Agent")) === JSON.stringify([]) &&
+      JSON.stringify(tabsForRole("Executive / Report Viewer")) === JSON.stringify([]),
+    "9.1: getVisibleAttestationTabs matches RBAC grants across all attestation and non-attestation roles"
+  );
+}
+
+// 10. Context Guards: Defense in Depth, Denied Audit Payloads, and No Fallback When Session Missing
+{
+  const nullAuth = authorizeAttestationAction({
+    session: null,
+    activeTenant: "ZenDev Software Technologies",
+    permission: PERMISSIONS.ATTESTATION_MANAGE,
+    targetId: "ATC-TEST",
+    targetName: "Test Campaign",
+  });
+  assert(
+    nullAuth.allowed === false &&
+      nullAuth.missingSession === true &&
+      nullAuth.deniedAudit === undefined &&
+      !buildSessionUserContext(null),
+    "10.1: Missing session blocks mutations with no CMDB Administrator fallback and emits zero audit payload"
+  );
+
+  const ciOwnerSession = {
+    userId: "USR-1006",
+    name: "Elena Rostova",
+    email: "ci.owner@gmail.com",
+    role: "CI Owner",
+    tenantId: "CMP_1001_ZENDEV",
+    groups: ["Database-Admins"],
+  };
+  const ownerCreate = authorizeAttestationAction({
+    session: ciOwnerSession,
+    permission: PERMISSIONS.ATTESTATION_MANAGE,
+    targetId: "ATC-NEW",
+    targetName: "Unauthorized Launch",
+  });
+  const ownerExport = authorizeAttestationAction({
+    session: ciOwnerSession,
+    permission: PERMISSIONS.ATTESTATION_VIEW,
+    targetId: "ATC-001",
+    targetName: "Export Attempt",
+  });
+  const ownerAdminDelegation = authorizeDelegationAction({
+    session: ciOwnerSession,
+    fromOwner: "David Chen",
+  });
+  const ownerSelfDelegation = authorizeDelegationAction({
+    session: ciOwnerSession,
+    fromOwner: "Elena Rostova",
+  });
+
+  assert(
+    !ownerCreate.allowed &&
+      Boolean(ownerCreate.deniedAudit) &&
+      !ownerExport.allowed &&
+      Boolean(ownerExport.deniedAudit) &&
+      !ownerAdminDelegation.allowed &&
+      Boolean(ownerAdminDelegation.deniedAudit) &&
+      ownerSelfDelegation.allowed,
+    "10.2: CI Owner denied manage/export/admin-delegation with deniedAudit payloads, allowed self-delegation"
+  );
+
+  const stewardSession = {
+    userId: "USR-1003",
+    name: "Priya Sharma",
+    email: "priya.sharma@gmail.com",
+    role: "Data Steward",
+    tenantId: "CMP_1001_ZENDEV",
+    groups: ["CMDB-Stewards"],
+  };
+  const stewardCreate = authorizeAttestationAction({
+    session: stewardSession,
+    permission: PERMISSIONS.ATTESTATION_MANAGE,
+    targetId: "ATC-NEW",
+    targetName: "Steward Launch Attempt",
+  });
+  const stewardApprove = authorizeAttestationAction({
+    session: stewardSession,
+    permission: PERMISSIONS.ATTESTATION_APPROVE,
+    resource: { tenantId: "CMP_1001_ZENDEV" },
+    targetId: "ATC-001",
+    targetName: "Steward Approval",
+  });
+  assert(
+    !stewardCreate.allowed && Boolean(stewardCreate.deniedAudit) && stewardApprove.allowed,
+    "10.3: Data Steward is denied attestation.manage (with deniedAudit) and allowed attestation.approve"
+  );
+
+  const sgmSession = {
+    userId: "USR-1014",
+    name: "Claire Bennett",
+    email: "support.manager@gmail.com",
+    role: "Support Group Manager",
+    tenantId: "CMP_1001_ZENDEV",
+    groups: ["Database Administration (DBA)"],
+  };
+  const sgmCampaign: AttestationCampaign = {
+    id: "ATC-2026-SGM",
+    name: "Support Group Fallback Campaign",
+    scope: { tenantId: "CMP_1001_ZENDEV", ciClasses: [], environments: [], excludeLifecycle: [] },
+    scopeSummary: "All",
+    status: "Active",
+    dueDate: "2026-12-31",
+    graceDays: 7,
+    createdBy: "Sarah Jenkins",
+    createdAt: "2026-11-01T00:00:00Z",
+    recurrence: "None",
+    items: [],
+  };
+  const sgmItem: AttestationItem = {
+    id: "ITEM-SGM-1",
+    campaignId: sgmCampaign.id,
+    ciId: "CI-SGM-1",
+    ciName: "unowned-db-01",
+    assignedOwner: "Claire Bennett",
+    ownerSource: "support_group_manager",
+    status: "Pending",
+    outcome: null,
+    history: [],
+  };
+  const sgmCi: CIItem = {
+    ...INITIAL_CIS[0],
+    id: "CI-SGM-1",
+    name: "unowned-db-01",
+    owner: "Unassigned",
+    supportGroup: "Database Administration (DBA)",
+  };
+  const sgmResource = buildAttestationItemResource(sgmItem, sgmCi, sgmCampaign, "Claire Bennett", []);
+  const sgmAuth = authorizeAttestationAction({
+    session: sgmSession,
+    permission: PERMISSIONS.CI_ATTEST,
+    resource: sgmResource,
+    targetId: sgmCampaign.id,
+    targetName: sgmItem.ciName,
+  });
+
+  const adminSession = {
+    userId: "USR-1001",
+    name: "Sarah Jenkins",
+    email: "sarah.jenkins@gmail.com",
+    role: "CMDB Administrator",
+    tenantId: "CMP_1001_ZENDEV",
+    groups: ["CMDB-Admins"],
+  };
+  const adminFallbackNonOverride = authorizeAttestationAction({
+    session: adminSession,
+    permission: PERMISSIONS.CI_ATTEST,
+    resource: { tenantId: "CMP_1001_ZENDEV", owner: "Sarah Jenkins", ownerGroup: "CMDB-Admins" },
+    targetId: "ATC-001",
+    targetName: "Admin Direct Attest Attempt",
+  });
+  const adminOverride = authorizeAttestationAction({
+    session: adminSession,
+    permission: PERMISSIONS.ATTESTATION_MANAGE,
+    resource: { tenantId: "CMP_1001_ZENDEV" },
+    targetId: "ATC-001",
+    targetName: "Admin Audited Override",
+  });
+
+  assert(
+    sgmAuth.allowed &&
+      !adminFallbackNonOverride.allowed &&
+      Boolean(adminFallbackNonOverride.deniedAudit) &&
+      adminOverride.allowed,
+    "10.4: Support Group Manager can attest fallback CI in scope; CMDB Admin blocked on ci.attest and uses audited Override (attestation.manage)"
   );
 }
 

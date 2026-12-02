@@ -11,6 +11,7 @@
 import {
   deriveCampaignOwnerProgress,
   sortOwnersByPendingDesc,
+  sortOwnersByOverdueThenPendingDesc,
   getOwnerInitials,
   getShortOwnerName,
 } from "../lib/cmdb/attestationOwners";
@@ -89,6 +90,13 @@ console.log("===================================================================
     nonIncreasing,
     "2.1: sortOwnersByPendingDesc orders attestors by pending count descending",
     sorted.map((o) => ({ name: o.shortName, pending: o.pending }))
+  );
+
+  const overdueSorted = sortOwnersByOverdueThenPendingDesc(owners);
+  assert(
+    overdueSorted.length === owners.length &&
+      overdueSorted.every((o) => typeof o.contextLine === "string" && o.contextLine.length > 0),
+    "2.2: sortOwnersByOverdueThenPendingDesc preserves all attestors with populated contextLine"
   );
 }
 

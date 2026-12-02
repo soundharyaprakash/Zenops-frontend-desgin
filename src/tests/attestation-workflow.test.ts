@@ -17,11 +17,14 @@ import {
   computeEffectiveCampaignStatus,
   dashboardAttestationMetrics,
   generateCampaignItems,
+  getCampaignUrgencyInfo,
+  getProgressSegments,
   isItemOverdue,
   isReminderRateLimited,
   matchScopeCIs,
   ownerProgress,
   resolveItemOwner,
+  sortOwnersByOverdueThenPendingDesc,
   validateChangedSubmission,
   validateRetireSubmission,
 } from "../lib/attestation/selectors";
@@ -439,6 +442,124 @@ console.log("===================================================================
     s.total === 3200 && o.length === 40 && elapsedMs < 250,
     "7.3: Selectors derive stats & owner progress for 3,200 items in <250ms",
     { elapsedMs, total: s.total, owners: o.length }
+  );
+}
+
+// 8. UI redesign selectors: segmented bar incl. Unattested, urgency chips, overdue-first attestor sort
+{
+  const now = new Date("2026-12-02T12:00:00Z");
+
+  // 8.1 Closed campaign segments include Confirmed, Changed, Retire, and Unattested totaling 100%
+  const closedCamp: AttestationCampaign = {
+    id: "ATC-2026-700",
+    name: "Closed Segments Check",
+    scope: { tenantId: "CMP_1001_ZENDEV", ciClasses: [], environments: [], excludeLifecycle: [] },
+    scopeSummary: "Closed",
+    status: "Closed",
+    dueDate: "2026-11-15",
+    closedAt: "2026-11-20T00:00:00Z",
+    graceDays: 7,
+    createdBy: "Admin",
+    createdAt: "2026-10-15T00:00:00Z",
+    items: [
+      { id: "c1", campaignId: "ATC-2026-700", ciId: "CI-1", ciName: "a", assignedOwner: "Sarah", ownerSource: "ci_owner", status: "Approved", outcome: "Confirmed", history: [] },
+      { id: "c2", campaignId: "ATC-2026-700", ciId: "CI-2", ciName: "b", assignedOwner: "Sarah", ownerSource: "ci_owner", status: "Approved", outcome: "Changed", history: [] },
+      { id: "c3", campaignId: "ATC-2026-700", ciId: "CI-3", ciName: "c", assignedOwner: "David", ownerSource: "ci_owner", status: "Approved", outcome: "Retire", history: [] },
+      { id: "c4", campaignId: "ATC-2026-700", ciId: "CI-4", ciName: "d", assignedOwner: "David", ownerSource: "ci_owner", status: "Unattested", outcome: null, history: [] },
+    ],
+  };
+  const closedStats = campaignStats(closedCamp, now);
+  const segs = getProgressSegments(closedStats, true).filter((s) => s.count > 0);
+  const segSumPct = segs.reduce((sum, s) => sum + s.pct, 0);
+
+  assert(
+    closedStats.completionPct === 100 &&
+      closedStats.certifiedPct === 25 &&
+      segs.some((s) => s.key === "unattested" && s.count === 1) &&
+      Math.round(segSumPct) === 100,
+    "8.1: Closed campaign segments include Unattested alongside Confirmed/Changed/Retire and sum to 100%",
+    segs.map((s) => ({ key: s.key, count: s.count, pct: s.pct }))
+  );
+
+  // 8.2 Urgency chips: Due in N days (<=7 amber, >7 neutral), Overdue by N days (danger), hidden Closed/Cancelled
+  const baseScope = { tenantId: "CMP_1001_ZENDEV", ciClasses: [], environments: [], excludeLifecycle: [] };
+  const dueSoon = getCampaignUrgencyInfo(
+    { ...closedCamp, status: "Active", dueDate: "2026-12-07" },
+    now
+  );
+  const dueLater = getCampaignUrgencyInfo(
+    { ...closedCamp, status: "Active", dueDate: "2026-12-20" },
+    now
+  );
+  const pastDue = getCampaignUrgencyInfo(
+    { ...closedCamp, status: "Active", dueDate: "2026-11-28" },
+    now
+  );
+  const closedUrgency = getCampaignUrgencyInfo(closedCamp, now);
+  const cancelledUrgency = getCampaignUrgencyInfo(
+    { ...closedCamp, status: "Cancelled", dueDate: "2026-11-28" },
+    now
+  );
+
+  assert(
+    dueSoon.show &&
+      dueSoon.label === "Due in 5 days" &&
+      dueSoon.tone === "warning" &&
+      dueLater.show &&
+      dueLater.label === "Due in 18 days" &&
+      dueLater.tone === "neutral" &&
+      pastDue.show &&
+      pastDue.label === "Overdue by 4 days" &&
+      pastDue.tone === "danger" &&
+      !closedUrgency.show &&
+      !cancelledUrgency.show,
+    "8.2: getCampaignUrgencyInfo renders Due in N days (warning <=7d / neutral >7d), Overdue by N days (danger), and hides Closed/Cancelled",
+    { dueSoon, dueLater, pastDue }
+  );
+
+  // 8.3 Attestor sort: overdue first, then pending descending
+  const sortedOwners = sortOwnersByOverdueThenPendingDesc([
+    {
+      name: "NonOverdueHighPending",
+      shortName: "NonOverdue",
+      initials: "NH",
+      roleLabel: "Technical Owner",
+      assigned: 10,
+      completed: 2,
+      certified: 2,
+      pending: 8,
+      overdue: 0,
+      retireCount: 0,
+      status: "partial",
+      lastActivity: "In review",
+      contextLine: "last active 2 days ago",
+      remindedWithin24h: false,
+      canRemind: true,
+      matchingCiIds: [],
+    },
+    {
+      name: "OverdueOwner",
+      shortName: "Overdue",
+      initials: "OO",
+      roleLabel: "Business Owner",
+      assigned: 5,
+      completed: 3,
+      certified: 3,
+      pending: 2,
+      overdue: 2,
+      retireCount: 1,
+      status: "partial",
+      lastActivity: "In review",
+      contextLine: "1 retire request",
+      remindedWithin24h: false,
+      canRemind: true,
+      matchingCiIds: [],
+    },
+  ]);
+
+  assert(
+    sortedOwners[0].name === "OverdueOwner" && sortedOwners[1].name === "NonOverdueHighPending",
+    "8.3: sortOwnersByOverdueThenPendingDesc prioritizes overdue attestors ahead of higher non-overdue pending counts"
   );
 }
 

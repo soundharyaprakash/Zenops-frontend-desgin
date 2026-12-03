@@ -7,6 +7,7 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { AttestationCampaign } from "@/types/cmdb";
 import { cn } from "@/lib/utils";
 import { Can } from "@/components/rbac/Can";
@@ -54,6 +55,18 @@ export function AttestationCampaignsView() {
     activeTenant,
     session,
   } = useCMDB();
+  const { filteredCIsByLocation, filteredCIIdSet, isLocationFilterActive } = useLocationFilter();
+
+  const scopedCampaigns = useMemo(
+    () =>
+      isLocationFilterActive
+        ? attestationCampaigns.map((camp) => ({
+            ...camp,
+            items: (camp.items || []).filter((item) => filteredCIIdSet.has(item.ciId)),
+          }))
+        : attestationCampaigns,
+    [attestationCampaigns, isLocationFilterActive, filteredCIIdSet]
+  );
 
   const { allowed: rawAttestView } = usePermission(PERMISSIONS.ATTESTATION_VIEW);
   const { allowed: rawAttestManage } = usePermission(PERMISSIONS.ATTESTATION_MANAGE);
@@ -105,27 +118,27 @@ export function AttestationCampaignsView() {
   }, [activeTab, visibleTabs]);
 
   const selectedCampaign = useMemo(
-    () => attestationCampaigns.find((c) => c.id === selectedCampaignId) || null,
-    [attestationCampaigns, selectedCampaignId]
+    () => scopedCampaigns.find((c) => c.id === selectedCampaignId) || null,
+    [scopedCampaigns, selectedCampaignId]
   );
 
   const availableOwners = useMemo(
     () =>
       Array.from(
         new Set(
-          cis
+          filteredCIsByLocation
             .map((c) => normalizePersonName(c.owner))
             .filter((o) => o && o.toLowerCase() !== "unassigned")
         )
       ),
-    [cis]
+    [filteredCIsByLocation]
   );
 
   // Split Active/Closing/Draft campaigns vs Closed/Cancelled (History tab)
   const { activeAndDraftCampaigns, archivedCampaigns } = useMemo(() => {
     const activeOrDraft: AttestationCampaign[] = [];
     const archived: AttestationCampaign[] = [];
-    for (const camp of attestationCampaigns) {
+    for (const camp of scopedCampaigns) {
       const eff = computeEffectiveCampaignStatus(camp);
       if (eff === "Closed" || eff === "Cancelled") {
         archived.push(camp);
@@ -134,19 +147,19 @@ export function AttestationCampaignsView() {
       }
     }
     return { activeAndDraftCampaigns: activeOrDraft, archivedCampaigns: archived };
-  }, [attestationCampaigns]);
+  }, [scopedCampaigns]);
 
-  // Tenant-scoped dashboard metrics for KPI strip
+  // Tenant & location-scoped dashboard metrics for KPI strip
   const attestationKpis = useMemo(
-    () => dashboardAttestationMetrics(attestationCampaigns, cis, activeTenant),
-    [attestationCampaigns, cis, activeTenant]
+    () => dashboardAttestationMetrics(scopedCampaigns, filteredCIsByLocation, activeTenant),
+    [scopedCampaigns, filteredCIsByLocation, activeTenant]
   );
 
   // Selector-derived tab badges
   const { myPendingCount, reviewPendingCount } = useMemo(() => {
     let myPend = 0;
     let revPend = 0;
-    for (const camp of attestationCampaigns) {
+    for (const camp of scopedCampaigns) {
       const eff = computeEffectiveCampaignStatus(camp);
       if (eff === "Draft" || eff === "Cancelled") continue;
       for (const item of camp.items || []) {
@@ -158,7 +171,7 @@ export function AttestationCampaignsView() {
       }
     }
     return { myPendingCount: myPend, reviewPendingCount: revPend };
-  }, [attestationCampaigns, currentUserName, attestationDelegations]);
+  }, [scopedCampaigns, currentUserName, attestationDelegations]);
 
   const handleSendReminder = (campaignId: string, owner: OwnerAttestationProgress) => {
     sendAttestationReminder(campaignId, owner.name, owner.pending, currentUserName);
@@ -439,7 +452,7 @@ export function AttestationCampaignsView() {
                 <CampaignCard
                   key={camp.id}
                   campaign={camp}
-                  cis={cis}
+                  cis={filteredCIsByLocation}
                   onOpenWorkspace={(id) => setSelectedCampaignId(id)}
                   onExportCsv={handleExportCampaign}
                   onCloseCampaign={(c) => {
@@ -462,8 +475,8 @@ export function AttestationCampaignsView() {
       {/* TAB 2: MY ATTESTATION TASKS */}
       {activeTab === "my-tasks" && visibleTabs.includes("my-tasks") && (
         <OwnerTasksWorkspace
-          campaigns={attestationCampaigns}
-          cis={cis}
+          campaigns={scopedCampaigns}
+          cis={filteredCIsByLocation}
           relationships={relationships}
           delegations={attestationDelegations}
           activeTenant={activeTenant}
@@ -480,8 +493,8 @@ export function AttestationCampaignsView() {
       {/* TAB 3: REVIEW RESPONSES (ATTESTATION_APPROVE ONLY) */}
       {activeTab === "review" && visibleTabs.includes("review") && (
         <ReviewResponsesPanel
-          campaigns={attestationCampaigns}
-          cis={cis}
+          campaigns={scopedCampaigns}
+          cis={filteredCIsByLocation}
           currentUserName={currentUserName}
           onDecideItem={decideAttestationItem}
           onReassignItem={reassignAttestationItem}

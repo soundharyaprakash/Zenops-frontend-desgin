@@ -10,7 +10,8 @@ import { CopilotLauncher } from "@/components/copilot/CopilotLauncher";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { AuthService } from "@/services/auth-service";
-import { AlertCircle, LogIn } from "lucide-react";
+import { useLocationFilter } from "@/lib/location/location-context";
+import { AlertCircle, LogIn, MapPin, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface AppLayoutProps {
@@ -34,6 +35,20 @@ export function AppLayout({ children }: AppLayoutProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [dismissedLocationKey, setDismissedLocationKey] = useState<string | null>(null);
+
+  const {
+    selectedLocationIds,
+    selectedLocationLabels,
+    isLocationFilterActive,
+    clearLocationFilter,
+  } = useLocationFilter();
+
+  const currentLocationKey = selectedLocationIds.join(",");
+  const showLocationBanner =
+    isLocationFilterActive &&
+    selectedLocationLabels.length > 0 &&
+    dismissedLocationKey !== currentLocationKey;
 
   const isAuthRoute = AUTH_PATHS.some(
     (path) => pathname === path || pathname?.startsWith(path + "/")
@@ -93,6 +108,44 @@ export function AppLayout({ children }: AppLayoutProps) {
           collapsed={collapsed}
           onOpenMobileSidebar={() => setMobileOpen(true)}
         />
+
+        {/* Active Global Location Filter Strip */}
+        {showLocationBanner && (
+          <div
+            role="status"
+            aria-label="Active location filter"
+            className="w-full px-3.5 sm:px-5 lg:px-6 py-1.5 border-b border-border bg-primary/[0.04] dark:bg-primary/[0.08] flex items-center justify-between gap-3 text-xs"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <MapPin className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+              <span className="text-muted font-medium flex-shrink-0">Location:</span>
+              <span
+                className="font-semibold text-foreground truncate"
+                title={selectedLocationLabels.map((l) => l.fullPath).join(" • ")}
+              >
+                {selectedLocationLabels.map((l) => l.label).join(", ")}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                type="button"
+                onClick={clearLocationFilter}
+                className="px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] font-semibold text-primary hover:bg-primary/10 transition-colors"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedLocationKey(currentLocationKey)}
+                className="p-0.5 rounded-[var(--radius-sm)] text-muted hover:text-foreground hover:bg-subtle transition-colors"
+                title="Dismiss strip"
+                aria-label="Dismiss location filter strip"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Page Content Viewport */}
         <main className="flex-1 p-3.5 sm:p-5 lg:p-6 pb-24 sm:pb-24 lg:pb-6 min-w-0 overflow-x-hidden">

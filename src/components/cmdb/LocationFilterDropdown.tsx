@@ -24,6 +24,7 @@ interface LocationFilterDropdownProps {
   tree: TenantLocationTree;
   selectedIds: string[];
   onChange: (nextIds: string[]) => void;
+  variant?: "filter" | "header";
 }
 
 interface TreeNavItem {
@@ -76,6 +77,7 @@ export function LocationFilterDropdown({
   tree,
   selectedIds,
   onChange,
+  variant = "filter",
 }: LocationFilterDropdownProps) {
   const [open, setOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -258,56 +260,115 @@ export function LocationFilterDropdown({
     }
   };
 
-  // Trigger label formatting
-  const triggerLabel = useMemo(() => {
-    if (selectedIds.length === 0) return "All Locations";
+  // Trigger label + full path tooltip formatting
+  const { triggerLabel, triggerTooltip } = useMemo(() => {
+    if (selectedIds.length === 0) {
+      return {
+        triggerLabel: "All Locations",
+        triggerTooltip: "Filter workspace by CI Location",
+      };
+    }
     if (selectedIds.length === 1) {
       const onlyId = selectedIds[0];
-      if (onlyId === "unassigned") return "Unassigned";
-      return tree.leavesById.get(onlyId)?.name || onlyId;
+      if (onlyId === "unassigned") {
+        return { triggerLabel: "Unassigned", triggerTooltip: "Unassigned location" };
+      }
+      const leaf = tree.leavesById.get(onlyId);
+      return {
+        triggerLabel: leaf?.name || onlyId,
+        triggerTooltip: leaf?.fullPath || leaf?.name || onlyId,
+      };
     }
-    return `${selectedIds.length} Locations`;
+    const paths = selectedIds
+      .map((id) =>
+        id === "unassigned" ? "Unassigned" : tree.leavesById.get(id)?.fullPath || id
+      )
+      .join(", ");
+    return {
+      triggerLabel: `${selectedIds.length} Locations`,
+      triggerTooltip: paths,
+    };
   }, [selectedIds, tree.leavesById]);
 
   let navCursor = -1;
+  const isHeader = variant === "header";
+  const isActive = selectedIds.length > 0;
 
   return (
     <Popover.Root open={open} onOpenChange={handleOpenChange}>
       <Popover.Trigger asChild>
-        <button
-          type="button"
-          aria-label="Filter by Location"
-          aria-expanded={open}
-          className={cn(
-            "w-full relative flex items-center justify-between gap-2 bg-surface text-default text-sm rounded-input border px-3 py-2 transition-colors",
-            "focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 shadow-subtle dark:shadow-none cursor-pointer",
-            selectedIds.length > 0
-              ? "border-primary/60 text-text-default font-medium"
-              : "border-border hover:border-border-strong"
-          )}
-        >
-          <span className="flex items-center gap-1.5 min-w-0 truncate">
-            <MapPin
+        {isHeader ? (
+          <button
+            type="button"
+            aria-label={`Location switcher (${triggerLabel})`}
+            aria-expanded={open}
+            title={triggerTooltip}
+            className={cn(
+              "relative flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-button text-sm font-semibold transition-colors border",
+              isActive
+                ? "bg-primary/10 text-primary border-primary/30 hover:bg-primary/15"
+                : "text-secondary hover:text-default hover:bg-sunken border-transparent hover:border-border"
+            )}
+          >
+            <span className="relative flex items-center">
+              <MapPin className="w-4 h-4 text-primary shrink-0" />
+              {isActive && (
+                <span
+                  aria-hidden="true"
+                  className="hidden md:block absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-primary ring-2 ring-[var(--surface)]"
+                />
+              )}
+              {isActive && (
+                <span className="md:hidden ml-1 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-primary text-white text-[10px] font-bold leading-none">
+                  {selectedIds.length}
+                </span>
+              )}
+            </span>
+            <span className="hidden md:inline truncate max-w-[130px]">{triggerLabel}</span>
+            <ChevronDown
               className={cn(
-                "w-3.5 h-3.5 flex-shrink-0",
-                selectedIds.length > 0 ? "text-primary" : "text-muted"
+                "hidden md:inline w-3.5 h-3.5 text-muted shrink-0 transition-transform duration-150",
+                open && "rotate-180"
               )}
             />
-            <span className="truncate">{triggerLabel}</span>
-          </span>
-          <ChevronDown
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label="Filter by Location"
+            aria-expanded={open}
+            title={triggerTooltip}
             className={cn(
-              "w-3.5 h-3.5 text-muted flex-shrink-0 transition-transform duration-150",
-              open && "rotate-180"
+              "w-full relative flex items-center justify-between gap-2 bg-surface text-default text-sm rounded-input border px-3 py-2 transition-colors",
+              "focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 shadow-subtle dark:shadow-none cursor-pointer",
+              isActive
+                ? "border-primary/60 text-text-default font-medium"
+                : "border-border hover:border-border-strong"
             )}
-          />
-        </button>
+          >
+            <span className="flex items-center gap-1.5 min-w-0 truncate">
+              <MapPin
+                className={cn(
+                  "w-3.5 h-3.5 flex-shrink-0",
+                  isActive ? "text-primary" : "text-muted"
+                )}
+              />
+              <span className="truncate">{triggerLabel}</span>
+            </span>
+            <ChevronDown
+              className={cn(
+                "w-3.5 h-3.5 text-muted flex-shrink-0 transition-transform duration-150",
+                open && "rotate-180"
+              )}
+            />
+          </button>
+        )}
       </Popover.Trigger>
 
       <Popover.Portal>
         <Popover.Content
           side="bottom"
-          align="start"
+          align={isHeader ? "end" : "start"}
           sideOffset={6}
           collisionPadding={16}
           onKeyDown={handleTreeKeyDown}

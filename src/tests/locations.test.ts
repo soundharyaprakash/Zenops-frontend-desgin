@@ -16,6 +16,7 @@ import {
   ZENDEV_LOCATIONS,
 } from "../lib/cmdb/locations";
 import { INITIAL_CIS } from "../services/mock-data";
+import { getDashboardMetrics } from "../lib/dashboard/metrics";
 import { CIItem } from "../types/cmdb";
 
 let passed = 0;
@@ -146,6 +147,69 @@ assert(
     indiaGroupCount: indiaGroup!.count,
     matchedCount: indiaMatches.length,
     unassignedCount: treeWithUnassigned.unassignedCount,
+  }
+);
+
+// ---------------------------------------------------------------------------
+// 6. Global Location Filter integrates with getDashboardMetrics (AND logic)
+// ---------------------------------------------------------------------------
+const mumbaiId = ZENDEV_LOCATIONS.MUMBAI_DC1.id;
+const awsId = ZENDEV_LOCATIONS.AWS_AP_SOUTH_1.id;
+const mumbaiCIs = zenDevCombined.filter((c) => matchesLocationFilter(c, [mumbaiId]));
+const mumbaiProdCIs = mumbaiCIs.filter((c) => c.environment === "Production");
+const multiLocCIs = zenDevCombined.filter((c) => matchesLocationFilter(c, [mumbaiId, awsId]));
+
+const allMetrics = getDashboardMetrics(zenDevCombined, [], [], [], [], [], "All", "ZenDev Software Technologies");
+const mumbaiMetrics = getDashboardMetrics(
+  zenDevCombined,
+  [],
+  [],
+  [],
+  [],
+  [],
+  "All",
+  "ZenDev Software Technologies",
+  [],
+  [mumbaiId]
+);
+const mumbaiProdMetrics = getDashboardMetrics(
+  zenDevCombined,
+  [],
+  [],
+  [],
+  [],
+  [],
+  "Production",
+  "ZenDev Software Technologies",
+  [],
+  [mumbaiId]
+);
+const multiLocMetrics = getDashboardMetrics(
+  zenDevCombined,
+  [],
+  [],
+  [],
+  [],
+  [],
+  "All",
+  "ZenDev Software Technologies",
+  [],
+  [mumbaiId, awsId]
+);
+
+assert(
+  allMetrics.totalCIs === zenDevCombined.length &&
+    mumbaiMetrics.totalCIs === mumbaiCIs.length &&
+    mumbaiMetrics.totalCIs > 0 &&
+    mumbaiMetrics.totalCIs < allMetrics.totalCIs &&
+    mumbaiProdMetrics.totalCIs === mumbaiProdCIs.length &&
+    multiLocMetrics.totalCIs === multiLocCIs.length,
+  "1.6 Global locationFilterIds filter getDashboardMetrics cleanly and combine via AND with environmentFilter",
+  {
+    allTotal: allMetrics.totalCIs,
+    mumbaiTotal: mumbaiMetrics.totalCIs,
+    mumbaiProdTotal: mumbaiProdMetrics.totalCIs,
+    multiLocTotal: multiLocMetrics.totalCIs,
   }
 );
 

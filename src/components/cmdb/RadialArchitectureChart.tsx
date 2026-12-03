@@ -6,11 +6,13 @@ import { Boxes, Layers, Server, Cloud, Database, Cpu, ArrowUpRight } from "lucid
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { useCMDB } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { cn } from "@/lib/utils";
 import { getDashboardMetrics } from "@/lib/dashboard/metrics";
 
 export function RadialArchitectureChart() {
-  const { cis, relationships, discoverySources, dataQualityTasks, attestationCampaigns, auditHistory, selectedEnvironment, activeTenant } = useCMDB();
+  const { cis, relationships, discoverySources, discoveryRuns, dataQualityTasks, attestationCampaigns, auditHistory, selectedEnvironment, activeTenant } = useCMDB();
+  const { selectedLocationIds } = useLocationFilter();
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   // Compute metrics from single shared selector
@@ -23,9 +25,11 @@ export function RadialArchitectureChart() {
       attestationCampaigns,
       auditHistory,
       selectedEnvironment,
-      activeTenant
+      activeTenant,
+      discoveryRuns,
+      selectedLocationIds
     );
-  }, [cis, relationships, discoverySources, dataQualityTasks, attestationCampaigns, auditHistory, selectedEnvironment, activeTenant]);
+  }, [cis, relationships, discoverySources, discoveryRuns, dataQualityTasks, attestationCampaigns, auditHistory, selectedEnvironment, activeTenant, selectedLocationIds]);
 
   const totalCIs = metrics.totalCIs;
 

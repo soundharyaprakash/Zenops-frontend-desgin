@@ -21,6 +21,7 @@ import { CIListTable } from "@/components/cmdb/CIListTable";
 import { CIRetireModal } from "@/components/cmdb/CIRetireModal";
 import { CIBulkUploadModal } from "@/components/cmdb/CIBulkUploadModal";
 import { useCMDB } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { CIItem } from "@/types/cmdb";
 import { cn } from "@/lib/utils";
 import { usePermission } from "@/components/rbac/usePermission";
@@ -29,11 +30,9 @@ import { AccessDenied } from "@/components/rbac/AccessDenied";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import {
   buildLocationHierarchyForCIs,
-  getLocationDisplayName,
   getLocationFullPath,
   getLocationSearchText,
   matchesLocationFilter,
-  validateLocationIdsForTenant,
 } from "@/lib/cmdb/locations";
 
 const initialFilters: CIFilterState = {
@@ -43,11 +42,17 @@ const initialFilters: CIFilterState = {
   operationalStatus: "",
   criticality: "",
   trustScoreMin: "",
-  locations: [],
 };
 
 export function CIInventoryView() {
   const { cis, isLoaded, showToast, activeTenant, selectedEnvironment } = useCMDB();
+  const {
+    selectedLocationIds,
+    setSelectedLocationIds,
+    toggleLocationId,
+    clearLocationFilter,
+    filteredCIsByLocation,
+  } = useLocationFilter();
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
   const [filters, setFilters] = useState<CIFilterState>(initialFilters);
   const [activeSavedView, setActiveSavedView] = useState<string>("all");
@@ -89,12 +94,6 @@ export function CIInventoryView() {
             typeof parsed.operationalStatus === "string" ? parsed.operationalStatus : "",
           criticality: typeof parsed.criticality === "string" ? parsed.criticality : "",
           trustScoreMin: typeof parsed.trustScoreMin === "string" ? parsed.trustScoreMin : "",
-          locations: Array.isArray(parsed.locations)
-            ? validateLocationIdsForTenant(
-                parsed.locations.filter((x): x is string => typeof x === "string"),
-                cis
-              )
-            : [],
         };
       }
     } catch {
@@ -107,24 +106,13 @@ export function CIInventoryView() {
       if (clsParam) {
         nextFilters.ciClass = clsParam;
       }
-      const locParam = params.get("location");
-      if (locParam !== null) {
-        const requestedIds = locParam
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        nextFilters.locations = validateLocationIdsForTenant(requestedIds, cis);
-        if (nextFilters.locations.length > 0) {
-          setShowAdvancedFilters(true);
-        }
-      }
     }
 
     hydratedTenantRef.current = activeTenant;
     setFilters(nextFilters);
   }, [activeTenant, isLoaded, cis]);
 
-  // Persist per-tenant filters and sync validated location filter IDs to URL query params
+  // Persist per-tenant non-location filters (global LocationProvider manages location state & ?location= URL)
   useEffect(() => {
     if (hydratedTenantRef.current !== activeTenant || typeof window === "undefined") return;
 
@@ -135,16 +123,7 @@ export function CIInventoryView() {
     } catch {
       // ignore storage quota errors
     }
-
-    const url = new URL(window.location.href);
-    const validLocs = validateLocationIdsForTenant(filters.locations, cis);
-    if (validLocs.length > 0) {
-      url.searchParams.set("location", validLocs.join(","));
-    } else {
-      url.searchParams.delete("location");
-    }
-    window.history.replaceState({}, "", url.toString());
-  }, [filters, activeTenant, cis]);
+  }, [filters, activeTenant]);
 
   // ---------------------------------------------------------------------------
   // SAVED FILTER TABS (Section 4.A.2 Requirements)
@@ -290,9 +269,9 @@ export function CIInventoryView() {
   const locationFilteredCIs = useMemo(
     () =>
       cisMatchingNonLocationFilters.filter((ci) =>
-        matchesLocationFilter(ci, filters.locations)
+        matchesLocationFilter(ci, selectedLocationIds)
       ),
-    [cisMatchingNonLocationFilters, filters.locations]
+    [cisMatchingNonLocationFilters, selectedLocationIds]
   );
 
   if (!canViewCI) {
@@ -409,7 +388,7 @@ export function CIInventoryView() {
               Configuration Items
             </h1>
             <Lozenge appearance="subtle" variant="info" size="sm">
-              {locationFilteredCIs.length} of {cis.length} CIs
+              {locationFilteredCIs.length} of {filteredCIsByLocation.length} CIs
             </Lozenge>
             <span className="inline-flex items-center gap-1.5 text-xs text-text-muted bg-sunken px-2.5 py-0.5 rounded border border-border/60">
               <Lock className="w-3.5 h-3.5 text-text-muted" />
@@ -528,7 +507,7 @@ export function CIInventoryView() {
             filters.operationalStatus ||
             filters.criticality ||
             filters.trustScoreMin ||
-            filters.locations.length > 0 ||
+            selectedLocationIds.length > 0 ||
             activeSavedView !== "all") && (
             <Button
               variant="subtle"
@@ -536,6 +515,7 @@ export function CIInventoryView() {
               leftIcon={<RotateCcw className="w-3 h-3" />}
               onClick={() => {
                 setFilters(initialFilters);
+                clearLocationFilter();
                 setActiveSavedView("all");
               }}
             >
@@ -550,13 +530,16 @@ export function CIInventoryView() {
         <CIFilters
           filters={filters}
           locationTree={locationTree}
+          selectedLocations={selectedLocationIds}
+          onLocationsChange={setSelectedLocationIds}
           onChange={setFilters}
           onReset={() => {
             setFilters(initialFilters);
+            clearLocationFilter();
             setActiveSavedView("all");
           }}
           totalFiltered={locationFilteredCIs.length}
-          totalAll={cis.length}
+          totalAll={filteredCIsByLocation.length}
         />
       )}
 
@@ -567,7 +550,7 @@ export function CIInventoryView() {
         filters.operationalStatus ||
         filters.criticality ||
         filters.trustScoreMin ||
-        filters.locations.length > 0) && (
+        selectedLocationIds.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 px-0.5 text-xs">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mr-1 flex items-center gap-1">
             <Filter className="w-3 h-3" /> Active:
@@ -623,7 +606,7 @@ export function CIInventoryView() {
               <X className="w-3 h-3 text-text-muted" />
             </button>
           )}
-          {filters.locations.map((locId) => {
+          {selectedLocationIds.map((locId) => {
             const label =
               locId === "unassigned"
                 ? "Unassigned"
@@ -632,12 +615,7 @@ export function CIInventoryView() {
               <button
                 key={locId}
                 type="button"
-                onClick={() =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    locations: prev.locations.filter((id) => id !== locId),
-                  }))
-                }
+                onClick={() => toggleLocationId(locId)}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 border border-primary/30 text-primary font-medium hover:bg-primary/15 transition-colors"
               >
                 <span>Location: {label}</span>
@@ -650,6 +628,7 @@ export function CIInventoryView() {
             type="button"
             onClick={() => {
               setFilters(initialFilters);
+              clearLocationFilter();
               setActiveSavedView("all");
             }}
             className="text-xs font-semibold text-primary hover:underline ml-1"
@@ -664,9 +643,10 @@ export function CIInventoryView() {
       {/* ----------------------------------------------------------------------- */}
       <CIListTable
         items={locationFilteredCIs}
-        hasLocationFilter={filters.locations.length > 0}
+        hasLocationFilter={selectedLocationIds.length > 0}
         onClearFilters={() => {
           setFilters(initialFilters);
+          clearLocationFilter();
           setActiveSavedView("all");
         }}
         onRetireCI={(ci) => setRetireTarget(ci)}

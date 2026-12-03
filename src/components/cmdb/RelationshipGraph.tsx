@@ -68,6 +68,7 @@ import { Modal, ModalHeader, ModalFooter } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { useCMDB, detectDependencyCycle, getNormalizedDependencies } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { getNodeRelationships, NodeNeighborRelationship, formatRevenuePerHour } from "@/lib/relationships/impact-logic";
 import { N8nGraphCanvas } from "./graph/N8nGraphCanvas";
 import { computeHighestImpactCi } from "./graph/graph-layout";
@@ -147,19 +148,37 @@ export function RelationshipGraph() {
     canEdit,
     showToast,
   } = useCMDB();
+  const {
+    filteredCIsByLocation: scopedCis,
+    filteredCIIdSet,
+    isLocationFilterActive,
+  } = useLocationFilter();
+
+  const scopedRelationships = useMemo(
+    () =>
+      isLocationFilterActive
+        ? relationships.filter(
+            (r) => filteredCIIdSet.has(r.parentCiId) && filteredCIIdSet.has(r.childCiId)
+          )
+        : relationships,
+    [relationships, isLocationFilterActive, filteredCIIdSet]
+  );
 
   // Initial State: Compute highest dependency score on page load (Requirement 3: Do NOT hardcode CI-1002)
   const initialComputedCiId = useMemo(() => {
-    return computeHighestImpactCi(cis, getImpactAnalysis);
-  }, [cis, getImpactAnalysis]);
+    return computeHighestImpactCi(scopedCis, getImpactAnalysis);
+  }, [scopedCis, getImpactAnalysis]);
 
   const [selectedCiId, setSelectedCiId] = useState<string>(initialComputedCiId || "CI-1002");
 
   useEffect(() => {
-    if (initialComputedCiId && (!selectedCiId || selectedCiId === "CI-1002")) {
+    if (
+      initialComputedCiId &&
+      (!selectedCiId || selectedCiId === "CI-1002" || !scopedCis.some((c) => c.id === selectedCiId))
+    ) {
       setSelectedCiId(initialComputedCiId);
     }
-  }, [initialComputedCiId]);
+  }, [initialComputedCiId, scopedCis, selectedCiId]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [filterType, setFilterType] = useState<string>("");
   const [filterClass, setFilterClass] = useState<string>("");
@@ -188,7 +207,7 @@ export function RelationshipGraph() {
     const t3: CIItem[] = [];
     const t4: CIItem[] = [];
 
-    cis.forEach((c) => {
+    scopedCis.forEach((c) => {
       const tier = getTierNumber(c.ciClass);
       if (tier === 0) t0.push(c);
       else if (tier === 1) t1.push(c);
@@ -211,7 +230,7 @@ export function RelationshipGraph() {
       { label: "Tier 3 - Databases & Storage", items: t3 },
       { label: "Tier 4 - Network & Security", items: t4 },
     ];
-  }, [cis]);
+  }, [scopedCis]);
 
   // Add Edge Form State
   const [parentCiId, setParentCiId] = useState(cis[0]?.id || "");
@@ -257,16 +276,16 @@ export function RelationshipGraph() {
 
   // Filtered Relationships
   const filteredRelationships = useMemo(() => {
-    if (!filterType) return relationships;
-    if (filterType === "manual") return relationships.filter((r) => r.source === "manual" || !r.source);
-    if (filterType === "discovered") return relationships.filter((r) => r.source === "discovered");
-    if (filterType === "pending-review") return relationships.filter((r) => r.status === "pending-review" || r.status === "pending");
-    if (filterType === "stale") return relationships.filter((r) => isEdgeStale(r));
-    return relationships.filter((r) => r.relationshipType === filterType);
-  }, [relationships, filterType]);
+    if (!filterType) return scopedRelationships;
+    if (filterType === "manual") return scopedRelationships.filter((r) => r.source === "manual" || !r.source);
+    if (filterType === "discovered") return scopedRelationships.filter((r) => r.source === "discovered");
+    if (filterType === "pending-review") return scopedRelationships.filter((r) => r.status === "pending-review" || r.status === "pending");
+    if (filterType === "stale") return scopedRelationships.filter((r) => isEdgeStale(r));
+    return scopedRelationships.filter((r) => r.relationshipType === filterType);
+  }, [scopedRelationships, filterType]);
 
   // Selected CI & Impact Analysis Result (BFS Traversal)
-  const selectedCi = useMemo(() => cis.find((c) => c.id === selectedCiId), [cis, selectedCiId]);
+  const selectedCi = useMemo(() => scopedCis.find((c) => c.id === selectedCiId), [scopedCis, selectedCiId]);
 
   // Dual Impact Analysis: Upstream (Change Impact) & Downstream (Root Cause)
   const upstreamImpact = useMemo(() => {
@@ -356,6 +375,7 @@ export function RelationshipGraph() {
   // Filter matching
   const matchesFilter = useCallback(
     (ci: CIItem) => {
+      if (isLocationFilterActive && !filteredCIIdSet.has(ci.id)) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchesName = ci.name.toLowerCase().includes(q);
@@ -380,47 +400,47 @@ export function RelationshipGraph() {
       }
       return true;
     },
-    [searchQuery, filterClass, filterCriticality, filterTier]
+    [searchQuery, filterClass, filterCriticality, filterTier, isLocationFilterActive, filteredCIIdSet]
   );
 
   // Group CIs into 5 Architectural Tiers
   const tier0CIs = useMemo(
     () =>
-      cis.filter(
+      scopedCis.filter(
         (c) =>
           (c.ciClass === "Business Service" || c.ciClass === "Service Offering") && matchesFilter(c)
       ),
-    [cis, matchesFilter]
+    [scopedCis, matchesFilter]
   );
 
   const tier1CIs = useMemo(
     () =>
-      cis.filter(
+      scopedCis.filter(
         (c) =>
           (c.ciClass === "Application" || c.ciClass === "SaaS Subscription") && matchesFilter(c)
       ),
-    [cis, matchesFilter]
+    [scopedCis, matchesFilter]
   );
 
   const tier2CIs = useMemo(
     () =>
-      cis.filter(
+      scopedCis.filter(
         (c) => (c.ciClass === "Container/Pod" || c.ciClass === "Server/VM") && matchesFilter(c)
       ),
-    [cis, matchesFilter]
+    [scopedCis, matchesFilter]
   );
 
   const tier3CIs = useMemo(
     () =>
-      cis.filter(
+      scopedCis.filter(
         (c) => (c.ciClass === "Database" || c.id === "CI-1006") && matchesFilter(c)
       ),
-    [cis, matchesFilter]
+    [scopedCis, matchesFilter]
   );
 
   const tier4CIs = useMemo(
     () =>
-      cis.filter(
+      scopedCis.filter(
         (c) =>
           (c.ciClass === "Network Device" ||
             (c.ciClass === "Cloud Resource" && c.id !== "CI-1006") ||
@@ -428,7 +448,7 @@ export function RelationshipGraph() {
             c.ciClass === "Storage") &&
           matchesFilter(c)
       ),
-    [cis, matchesFilter]
+    [scopedCis, matchesFilter]
   );
 
   const isFilterActive = activeFilterCount > 0;
@@ -1174,7 +1194,7 @@ export function RelationshipGraph() {
               {filteredRelationships.length} Mapped Edges
             </Lozenge>
             <Lozenge appearance="subtle" variant="neutral" size="xs">
-              {cis.length} Total CIs
+              {scopedCis.length} Total CIs
             </Lozenge>
           </div>
         </CardHeader>
@@ -1184,8 +1204,8 @@ export function RelationshipGraph() {
           <N8nGraphCanvas
             selectedCiId={selectedCiId}
             selectedEdgeId={selectedEdgeId}
-            cis={cis}
-            relationships={relationships}
+            cis={scopedCis}
+            relationships={scopedRelationships}
             graphMode={graphMode}
             focusMode={focusMode}
             focusDepth={focusDepth}

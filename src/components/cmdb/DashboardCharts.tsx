@@ -38,6 +38,7 @@ import {
   CANONICAL_REMEDIATION_TASKS,
 } from "@/lib/cmdb-metrics";
 import { getDashboardMetrics, HEALTH_BANDS } from "@/lib/dashboard/metrics";
+import { useLocationFilter } from "@/lib/location/location-context";
 
 export function DashboardCharts() {
   const {
@@ -53,6 +54,7 @@ export function DashboardCharts() {
     currentUser,
     triggerDiscoveryRun,
   } = useCMDB();
+  const { selectedLocationIds } = useLocationFilter();
 
   const [triggeringSource, setTriggeringSource] = useState<string | null>(null);
   const [taskViewMode, setTaskViewMode] = useState<"categories" | "priorityList">("categories");
@@ -71,7 +73,8 @@ export function DashboardCharts() {
       auditHistory,
       selectedEnvironment,
       activeTenant,
-      discoveryRuns
+      discoveryRuns,
+      selectedLocationIds
     );
   }, [
     cis,
@@ -83,6 +86,7 @@ export function DashboardCharts() {
     auditHistory,
     selectedEnvironment,
     activeTenant,
+    selectedLocationIds,
   ]);
 
   // Categories matching KPI tile counts 1:1 (Priority 1, Item 3)

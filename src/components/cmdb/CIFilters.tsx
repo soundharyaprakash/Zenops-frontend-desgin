@@ -16,12 +16,13 @@ export interface CIFilterState {
   operationalStatus: string;
   criticality: string;
   trustScoreMin: string;
-  locations: string[];
 }
 
 interface CIFiltersProps {
   filters: CIFilterState;
   locationTree: TenantLocationTree;
+  selectedLocations: string[];
+  onLocationsChange: (nextIds: string[]) => void;
   onChange: (filters: CIFilterState) => void;
   onReset: () => void;
   totalFiltered: number;
@@ -31,6 +32,8 @@ interface CIFiltersProps {
 export function CIFilters({
   filters,
   locationTree,
+  selectedLocations,
+  onLocationsChange,
   onChange,
   onReset,
   totalFiltered,
@@ -47,7 +50,7 @@ export function CIFilters({
     filters.operationalStatus !== "" ||
     filters.criticality !== "" ||
     filters.trustScoreMin !== "" ||
-    filters.locations.length > 0;
+    selectedLocations.length > 0;
 
   return (
     <div className="bg-surface rounded-lg border border-border p-3.5 shadow-subtle space-y-2.5 text-foreground">
@@ -122,12 +125,12 @@ export function CIFilters({
           </Select>
         </div>
 
-        {/* Tenant-Scoped Hierarchical Location Filter */}
+        {/* Tenant-Scoped Hierarchical Location Filter (synced with global LocationProvider) */}
         <div>
           <LocationFilterDropdown
             tree={locationTree}
-            selectedIds={filters.locations}
-            onChange={(nextLocations) => handleChange("locations", nextLocations)}
+            selectedIds={selectedLocations}
+            onChange={onLocationsChange}
           />
         </div>
       </div>

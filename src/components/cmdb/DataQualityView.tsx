@@ -42,6 +42,7 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { formatDateTime, cn } from "@/lib/utils";
 import { canApproveTask } from "@/lib/rbac-lite/canApproveTask";
 import {
@@ -81,6 +82,15 @@ export function DataQualityView() {
     userRole,
     cis,
   } = useCMDB();
+  const { filteredCIIdSet, isLocationFilterActive } = useLocationFilter();
+
+  const scopedDataQualityTasks = useMemo(
+    () =>
+      isLocationFilterActive
+        ? dataQualityTasks.filter((t) => filteredCIIdSet.has(t.ciId))
+        : dataQualityTasks,
+    [dataQualityTasks, isLocationFilterActive, filteredCIIdSet]
+  );
 
   // Navigation & Category Tab state (Priority 4, Item 17)
   const searchParams = useSearchParams();
@@ -246,7 +256,7 @@ export function DataQualityView() {
   // ---------------------------------------------------------------------------
 
   const filteredTasks = useMemo(() => {
-    return dataQualityTasks.filter((task) => {
+    return scopedDataQualityTasks.filter((task) => {
       // 1. View Scope: Open vs Resolved (Priority 4, Item 13)
       const isResolved =
         task.status === "Applied" ||
@@ -322,7 +332,7 @@ export function DataQualityView() {
       return true;
     });
   }, [
-    dataQualityTasks,
+    scopedDataQualityTasks,
     viewScope,
     activeTab,
     selectedCategory,
@@ -411,8 +421,8 @@ export function DataQualityView() {
   // 3. HEADER METRICS COMPUTATION (Priority 3, Items 10 & 11)
   // ---------------------------------------------------------------------------
 
-  // Open pending tasks
-  const pendingTasksList = dataQualityTasks.filter((t) => t.status === "Pending");
+  // Open pending tasks (location-scoped)
+  const pendingTasksList = scopedDataQualityTasks.filter((t) => t.status === "Pending");
   const pendingCount = pendingTasksList.length;
 
   // Critical open tasks
@@ -420,12 +430,12 @@ export function DataQualityView() {
   const criticalCount = criticalTasks.length;
 
   // Approved, not yet applied count (Priority 3, Item 10)
-  const approvedNotAppliedCount = dataQualityTasks.filter(
+  const approvedNotAppliedCount = scopedDataQualityTasks.filter(
     (t) => t.status === "Approved" || t.status === "Awaiting owner acceptance"
   ).length;
 
   // Score points recovered from applied tasks (Priority 3, Item 10)
-  const appliedTasksList = dataQualityTasks.filter((t) => t.status === "Applied");
+  const appliedTasksList = scopedDataQualityTasks.filter((t) => t.status === "Applied");
   const scorePointsRecovered = appliedTasksList.reduce(
     (sum, t) => sum + (t.scoreGain || calculateTaskScoreGain(t)),
     0
@@ -450,16 +460,16 @@ export function DataQualityView() {
     return { task: oldest, daysAgo: diffDays };
   }, [pendingTasksList]);
 
-  const dismissedTasksCount = dataQualityTasks.filter((t) => t.status === "Dismissed").length;
+  const dismissedTasksCount = scopedDataQualityTasks.filter((t) => t.status === "Dismissed").length;
   const autoResolvedSharePct =
-    dataQualityTasks.length > 0
+    scopedDataQualityTasks.length > 0
       ? Math.round((appliedTasksList.length / Math.max(1, appliedTasksList.length + dismissedTasksCount)) * 100)
       : 80;
 
   // Bulk Apply Safety Evaluation (Follow-up Item 3)
   const bulkEvaluation = useMemo(() => {
-    return evaluateBulkApply(dataQualityTasks, bulkThreshold, cis);
-  }, [dataQualityTasks, bulkThreshold, cis]);
+    return evaluateBulkApply(scopedDataQualityTasks, bulkThreshold, cis);
+  }, [scopedDataQualityTasks, bulkThreshold, cis]);
 
   // Helper for task age string
   const formatAge = (dateStr: string) => {
@@ -639,11 +649,11 @@ export function DataQualityView() {
         {/* Category Tabs: Exactly 5 canonical categories + All */}
         <div className="flex items-center gap-1 overflow-x-auto pb-1 max-w-full">
           {[
-            { id: "all" as const, label: "All Tasks", count: dataQualityTasks.length },
+            { id: "all" as const, label: "All Tasks", count: scopedDataQualityTasks.length },
             ...CANONICAL_CATEGORY_LIST.map((c) => ({
               id: c.id,
               label: c.canonicalName,
-              count: dataQualityTasks.filter((t) => c.issueTypes.includes(t.issueType)).length,
+              count: scopedDataQualityTasks.filter((t) => c.issueTypes.includes(t.issueType)).length,
             })),
           ].map((tab) => {
             const isActive = activeTab === tab.id;

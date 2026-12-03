@@ -6,6 +6,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Lozenge } from "@/components/ui/Lozenge";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { useCMDB } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { getDashboardMetrics } from "@/lib/dashboard/metrics";
 import { cn } from "@/lib/utils";
 
@@ -26,12 +27,14 @@ export function TelemetryTrendChart() {
     cis,
     relationships,
     discoverySources,
+    discoveryRuns,
     dataQualityTasks,
     attestationCampaigns,
     auditHistory,
     selectedEnvironment,
     activeTenant,
   } = useCMDB();
+  const { selectedLocationIds } = useLocationFilter();
 
   const [metricMode, setMetricMode] = useState<MetricMode>("trust");
   const [timeRange, setTimeRange] = useState<TimeRange>("30d");
@@ -47,17 +50,21 @@ export function TelemetryTrendChart() {
       attestationCampaigns,
       auditHistory,
       selectedEnvironment,
-      activeTenant
+      activeTenant,
+      discoveryRuns,
+      selectedLocationIds
     );
   }, [
     cis,
     relationships,
     discoverySources,
+    discoveryRuns,
     dataQualityTasks,
     attestationCampaigns,
     auditHistory,
     selectedEnvironment,
     activeTenant,
+    selectedLocationIds,
   ]);
 
   const currentWeightedTrust = dashboardData.weightedTrustScore;

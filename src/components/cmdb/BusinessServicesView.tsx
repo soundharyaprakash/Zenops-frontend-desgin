@@ -42,6 +42,7 @@ import { TrustScoreRing } from "@/components/ui/TrustScoreRing";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { cn } from "@/lib/utils";
 import { usePermission } from "@/components/rbac/usePermission";
 import { AccessDenied } from "@/components/rbac/AccessDenied";
@@ -55,12 +56,13 @@ import { HEALTH_BANDS } from "@/lib/dashboard/metrics";
 
 export function BusinessServicesView() {
   const { cis, relationships, activeTenant, showToast } = useCMDB();
+  const { filteredCIsByLocation } = useLocationFilter();
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
 
-  // Single source of truth: canonical service records
+  // Single source of truth: canonical service records scoped by global location filter
   const allServices = useMemo(() => {
-    return getCanonicalServiceRecords(cis, relationships);
-  }, [cis, relationships]);
+    return getCanonicalServiceRecords(filteredCIsByLocation, relationships);
+  }, [filteredCIsByLocation, relationships]);
 
   // Ownership frequency across all services to identify people owning >= 2 services (Item 4)
   const ownerCounts = useMemo(() => {

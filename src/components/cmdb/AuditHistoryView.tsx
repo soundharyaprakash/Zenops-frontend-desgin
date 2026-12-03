@@ -36,6 +36,7 @@ import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { formatDateTime, cn } from "@/lib/utils";
 import {
   ActorChip,
@@ -304,6 +305,7 @@ export function AuditHistoryView() {
     reconciliationRules,
     attestationCampaigns,
   } = useCMDB();
+  const { filteredCIIdSet, isLocationFilterActive } = useLocationFilter();
   const { allowed: canViewAudit } = usePermission(PERMISSIONS.AUDIT_VIEW);
 
   // Search & Filters
@@ -471,6 +473,11 @@ export function AuditHistoryView() {
   const filteredAudits = useMemo(() => {
     let list = [...combinedAuditLogs];
 
+    // Global location filter scope
+    if (isLocationFilterActive) {
+      list = list.filter((e) => filteredCIIdSet.has(e.ciId));
+    }
+
     // Event class filter (defaults to configuration mutations to hide computed noise)
     if (eventClassFilter !== "all") {
       list = list.filter((e) => e.eventClass === eventClassFilter);
@@ -541,6 +548,8 @@ export function AuditHistoryView() {
     crFilter,
     dateFilter,
     sortOrder,
+    isLocationFilterActive,
+    filteredCIIdSet,
   ]);
 
   // Paginated window

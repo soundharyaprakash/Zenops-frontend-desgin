@@ -19,6 +19,7 @@ import {
 } from "../discovery/sourceRecord";
 import { computeEstateDiscoveryCoverage } from "../discovery/sourceSelectors";
 import { isCIStale, hasOwner } from "../cmdb-metrics";
+import { matchesLocationFilter } from "../cmdb/locations";
 import {
   dashboardAttestationMetrics,
   type DashboardAttestationMetrics,
@@ -243,13 +244,26 @@ export function getDashboardMetrics(
   auditHistory: CIAuditHistory[] = [],
   environmentFilter: string = "All",
   tenantName: string = "",
-  discoveryRuns: DiscoveryRunRecord[] = []
+  discoveryRuns: DiscoveryRunRecord[] = [],
+  locationFilterIds: string[] = []
 ): DashboardMetricsResult {
-  // 1. Filter CIs by Environment
+  // 1. Filter CIs by Global Location first, then Environment (AND logic)
+  const locationScopedCIs =
+    locationFilterIds.length > 0
+      ? cis.filter((c) => matchesLocationFilter(c, locationFilterIds))
+      : cis;
+
   const filteredCIs =
     !environmentFilter || environmentFilter === "All"
-      ? cis
-      : cis.filter((c) => c.environment === environmentFilter);
+      ? locationScopedCIs
+      : locationScopedCIs.filter((c) => c.environment === environmentFilter);
+
+  const isGlobalScopeFiltered =
+    locationFilterIds.length > 0 || (Boolean(environmentFilter) && environmentFilter !== "All");
+  const filteredCIIdSet = new Set(filteredCIs.map((c) => c.id));
+  const scopedDataQualityTasks = isGlobalScopeFiltered
+    ? dataQualityTasks.filter((t) => filteredCIIdSet.has(t.ciId))
+    : dataQualityTasks;
 
   const total = Math.max(0, filteredCIs.length);
   const safeTotal = Math.max(1, total);
@@ -269,7 +283,7 @@ export function getDashboardMetrics(
   const missingOwnerPercent = Math.round((missingOwnerCount / safeTotal) * 100);
 
   // 5. Duplicate Suspects (Counted from DQ tasks or identified collisions)
-  const duplicateTasks = dataQualityTasks.filter(
+  const duplicateTasks = scopedDataQualityTasks.filter(
     (t) =>
       t.issueType === "Duplicate Suspect" &&
       t.status !== "Applied" &&
@@ -483,10 +497,16 @@ export function getDashboardMetrics(
     }));
   }
 
-  // 9. Attestation metrics derived from real per-CI items (tenant-wide Active/Closing scope)
+  // 9. Attestation metrics derived from real per-CI items (tenant & global-filter scoped)
+  const scopedAttestationCampaigns = isGlobalScopeFiltered
+    ? attestationCampaigns.map((c) => ({
+        ...c,
+        items: (c.items || []).filter((item) => filteredCIIdSet.has(item.ciId)),
+      }))
+    : attestationCampaigns;
   const attestationMetrics = dashboardAttestationMetrics(
-    attestationCampaigns,
-    cis,
+    scopedAttestationCampaigns,
+    filteredCIs,
     tenantName || undefined
   );
   const attestationCompletionPct = attestationMetrics.completionPct;
@@ -516,7 +536,7 @@ export function getDashboardMetrics(
     cis: filteredCIs,
     discoveryRuns,
     discoverySources,
-    dataQualityTasks,
+    dataQualityTasks: scopedDataQualityTasks,
   });
   const computedDiscoverySources: ComputedDiscoverySource[] = canonicalDiscovery.map((s) => ({
     id: s.id,
@@ -570,9 +590,9 @@ export function getDashboardMetrics(
     stale: staleCount,
     missingOwner: missingOwnerCount,
     duplicate: duplicateSuspectsCount,
-    conflicts: dataQualityTasks.filter((t) => t.issueType === "Attribute Conflict" && t.status !== "Applied" && t.status !== "Dismissed").length || 1,
-    compliance: dataQualityTasks.filter((t) => t.issueType === "Compliance Mismatch" && t.status !== "Applied" && t.status !== "Dismissed").length || 1,
-    unassignedSupport: filteredCIs.filter((c) => !c.supportGroup || c.supportGroup === "Unassigned").length || 2,
+    conflicts: scopedDataQualityTasks.filter((t) => t.issueType === "Attribute Conflict" && t.status !== "Applied" && t.status !== "Dismissed").length,
+    compliance: scopedDataQualityTasks.filter((t) => t.issueType === "Compliance Mismatch" && t.status !== "Applied" && t.status !== "Dismissed").length,
+    unassignedSupport: filteredCIs.filter((c) => !c.supportGroup || c.supportGroup === "Unassigned").length,
   };
 
   const remediationTasks: PrioritizedRemediationTask[] = [];
@@ -683,7 +703,10 @@ export function getDashboardMetrics(
   });
 
   // 15. Enriched Audit History (Priority 4, Item 19 & Priority 2, Item 7)
-  const enrichedAudits = (auditHistory || []).slice(0, 6).map((aud) => {
+  const scopedAudits = isGlobalScopeFiltered
+    ? (auditHistory || []).filter((aud) => filteredCIIdSet.has(aud.ciId))
+    : auditHistory || [];
+  const enrichedAudits = scopedAudits.slice(0, 6).map((aud) => {
     const ci = filteredCIs.find((c) => c.id === aud.ciId);
     return {
       id: aud.id,

@@ -27,6 +27,8 @@ import { Breadcrumbs, BreadcrumbItem } from "@/components/ui/Breadcrumbs";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { CommandPalette } from "./CommandPalette";
 import { useCMDB, AVAILABLE_TENANTS, UserRole } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
+import { LocationFilterDropdown } from "@/components/cmdb/LocationFilterDropdown";
 import { campaignStats, computeEffectiveCampaignStatus } from "@/lib/attestation/selectors";
 import { cn } from "@/lib/utils";
 
@@ -77,6 +79,12 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
     availableTenants,
     logout,
   } = useCMDB();
+
+  const {
+    locationTree,
+    selectedLocationIds,
+    setSelectedLocationIds,
+  } = useLocationFilter();
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [tenantOpen, setTenantOpen] = useState(false);
@@ -258,6 +266,14 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
               </div>
             )}
           </div>
+
+          {/* Global Location Switcher */}
+          <LocationFilterDropdown
+            variant="header"
+            tree={locationTree}
+            selectedIds={selectedLocationIds}
+            onChange={setSelectedLocationIds}
+          />
 
           {/* Environment Filter */}
           <div ref={envRef} className="relative hidden sm:block">

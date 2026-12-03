@@ -46,6 +46,7 @@ import {
   InfoHint,
 } from "@/components/ui";
 import { useCMDB } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { getLocationDisplayName } from "@/lib/cmdb/locations";
 import { formatDateTime } from "@/utils";
 import { usePermission } from "@/components/rbac/usePermission";
@@ -64,6 +65,7 @@ export function CMDBDashboardView() {
     cis,
     relationships,
     discoverySources,
+    discoveryRuns,
     dataQualityTasks,
     attestationCampaigns,
     auditHistory,
@@ -74,6 +76,7 @@ export function CMDBDashboardView() {
     selectedEnvironment,
     showToast,
   } = useCMDB();
+  const { selectedLocationIds, filteredCIsByLocation } = useLocationFilter();
 
   const [exporting, setExporting] = useState(false);
   const [showSecondaryMetrics, setShowSecondaryMetrics] = useState(false);
@@ -96,17 +99,21 @@ export function CMDBDashboardView() {
       attestationCampaigns,
       auditHistory,
       selectedEnvironment,
-      activeTenant
+      activeTenant,
+      discoveryRuns,
+      selectedLocationIds
     );
   }, [
     cis,
     relationships,
     discoverySources,
+    discoveryRuns,
     dataQualityTasks,
     attestationCampaigns,
     auditHistory,
     selectedEnvironment,
     activeTenant,
+    selectedLocationIds,
   ]);
 
   // Export as formatted CSV spreadsheet compatible with Microsoft Excel
@@ -145,7 +152,12 @@ export function CMDBDashboardView() {
           return `"${val}"`;
         };
 
-        const rows = cis.map((c) => [
+        const exportCIs =
+          selectedEnvironment && selectedEnvironment !== "All"
+            ? filteredCIsByLocation.filter((c) => c.environment === selectedEnvironment)
+            : filteredCIsByLocation;
+
+        const rows = exportCIs.map((c) => [
           escapeCSV(c.id),
           escapeCSV(c.name),
           escapeCSV(c.ciClass),
@@ -374,11 +386,11 @@ export function CMDBDashboardView() {
           {/* Tile 3: Stale CIs % (Click-through to filtered list, down arrow green - Priority 1, Item 3 & Priority 3, Item 11) */}
           <KpiCard
             title="Stale CIs"
-            value={`${Math.round((taskQueueMetrics.staleCount / Math.max(1, cis.length)) * 100)}%`}
-            subtitle={`${taskQueueMetrics.staleCount} CIs >14d quiet`}
+            value={`${dashboardData.stalePercent}%`}
+            subtitle={`${dashboardData.staleCount} CIs >14d quiet`}
             icon={Clock}
             target="< 5%"
-            accentColor={taskQueueMetrics.staleCount <= 2 ? "success" : "danger"}
+            accentColor={dashboardData.staleCount <= 2 ? "success" : "danger"}
             trend={{ value: "-1.1% vs last week", direction: "down", sentiment: "positive" }}
             onClick={() => router.push("/data-quality?tab=stale")}
             infoHint={{
@@ -391,11 +403,11 @@ export function CMDBDashboardView() {
           {/* Tile 4: Missing Owner (Click-through to filtered list, down arrow green - Priority 1, Item 3 & Priority 3, Item 11) */}
           <KpiCard
             title="Missing Owner"
-            value={`${Math.round((taskQueueMetrics.missingOwnerCount / Math.max(1, cis.length)) * 100)}%`}
-            subtitle={`${taskQueueMetrics.missingOwnerCount} unassigned CIs`}
+            value={`${dashboardData.missingOwnerPercent}%`}
+            subtitle={`${dashboardData.missingOwnerCount} unassigned CIs`}
             icon={UserCheck}
             target="< 5%"
-            accentColor={taskQueueMetrics.missingOwnerCount <= 2 ? "success" : "danger"}
+            accentColor={dashboardData.missingOwnerCount <= 2 ? "success" : "danger"}
             trend={{ value: "-4 resolved", direction: "down", sentiment: "positive" }}
             onClick={() => router.push("/data-quality?tab=missing-owner")}
             infoHint={{
@@ -408,15 +420,15 @@ export function CMDBDashboardView() {
           {/* Tile 5: Duplicate Suspects (Click-through to IRE Console - Priority 1, Item 3) */}
           <KpiCard
             title="Duplicate Suspects"
-            value={taskQueueMetrics.duplicateCount}
-            subtitle={`${Math.round((taskQueueMetrics.duplicateCount / Math.max(1, cis.length)) * 100)}% collision rate`}
+            value={dashboardData.duplicateSuspectsCount}
+            subtitle={`${dashboardData.duplicateRate}% collision rate`}
             icon={Copy}
             target="0"
-            accentColor={taskQueueMetrics.duplicateCount === 0 ? "success" : "danger"}
+            accentColor={dashboardData.duplicateSuspectsCount === 0 ? "success" : "danger"}
             trend={{
-              value: `${taskQueueMetrics.ireReviewQueueCount} pending review`,
+              value: `${dashboardData.duplicateSuspectsCount > 0 ? taskQueueMetrics.ireReviewQueueCount : 0} pending review`,
               direction: "neutral",
-              sentiment: taskQueueMetrics.duplicateCount === 0 ? "positive" : "negative",
+              sentiment: dashboardData.duplicateSuspectsCount === 0 ? "positive" : "negative",
             }}
             onClick={() => router.push("/reconciliation-rules?tab=queue")}
             infoHint={{

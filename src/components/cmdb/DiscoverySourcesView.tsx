@@ -56,6 +56,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { useCMDB } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { cn } from "@/lib/utils";
 import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
@@ -84,6 +85,7 @@ export function DiscoverySourcesView() {
     showToast,
     triggerDiscoveryRun,
   } = useCMDB();
+  const { filteredCIsByLocation } = useLocationFilter();
   const { allowed: canConfigure } = usePermission(PERMISSIONS.DISCOVERY_CONFIGURE);
 
   // Timezone toggle: UTC (default) vs Local (Priority 3, Item 14)
@@ -149,11 +151,11 @@ export function DiscoverySourcesView() {
     isTesting: false,
   });
 
-  // Re-evaluate live source counts and health from CIs + discoveryRuns + dataQualityTasks
+  // Re-evaluate live source counts and health from CIs + discoveryRuns + dataQualityTasks (location-scoped)
   const evaluatedSources = useMemo(() => {
     const nowMs = Date.now();
     const baseCanonical = getCanonicalDiscoverySources(nowMs, {
-      cis,
+      cis: filteredCIsByLocation,
       discoveryRuns,
       discoverySources,
       dataQualityTasks,
@@ -183,7 +185,7 @@ export function DiscoverySourcesView() {
         nextRunText: formatNextRunTime(s.nextRunAt, nowMs),
       };
     });
-  }, [cis, discoveryRuns, discoverySources, dataQualityTasks, customSources, sourceOverrides]);
+  }, [filteredCIsByLocation, discoveryRuns, discoverySources, dataQualityTasks, customSources, sourceOverrides]);
 
   // Aggregate Metrics (Priority 1, Item 3, 5, 6)
   const summaryKPIs = useMemo(() => {
@@ -197,7 +199,7 @@ export function DiscoverySourcesView() {
     const totalIngested = evaluatedSources.reduce((acc, s) => acc + s.cisDiscovered, 0);
 
     // Total unique CIs from active inventory (Item 6: N unique CIs from same selector as dashboard)
-    const uniqueCIs = Math.max(1, cis.length);
+    const uniqueCIs = filteredCIsByLocation.length;
 
     // Overlap rate = (ingested - unique) / ingested as %
     const overlapCount = Math.max(0, totalIngested - uniqueCIs);

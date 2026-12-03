@@ -19,6 +19,7 @@ import {
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { useCMDB } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { cn } from "@/lib/utils";
 import { getDashboardMetrics, HEALTH_BANDS } from "@/lib/dashboard/metrics";
 
@@ -29,12 +30,14 @@ export function TrustScoreAnalyticsCard() {
     cis,
     relationships,
     discoverySources,
+    discoveryRuns,
     dataQualityTasks,
     attestationCampaigns,
     auditHistory,
     selectedEnvironment,
     activeTenant,
   } = useCMDB();
+  const { selectedLocationIds } = useLocationFilter();
 
   // Priority 4, Item 15: Score distribution histogram as default view
   const [activeTab, setActiveTab] = useState<ViewTab>("histogram");
@@ -51,17 +54,21 @@ export function TrustScoreAnalyticsCard() {
       attestationCampaigns,
       auditHistory,
       selectedEnvironment,
-      activeTenant
+      activeTenant,
+      discoveryRuns,
+      selectedLocationIds
     );
   }, [
     cis,
     relationships,
     discoverySources,
+    discoveryRuns,
     dataQualityTasks,
     attestationCampaigns,
     auditHistory,
     selectedEnvironment,
     activeTenant,
+    selectedLocationIds,
   ]);
 
   const totalCIs = Math.max(1, dashboardData.totalCIs);

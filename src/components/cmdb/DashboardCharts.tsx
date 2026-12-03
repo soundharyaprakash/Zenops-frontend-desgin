@@ -38,7 +38,12 @@ import {
   getTaskQueueMetrics,
   CANONICAL_REMEDIATION_TASKS,
 } from "@/lib/cmdb-metrics";
-import { getDashboardMetrics, HEALTH_BANDS } from "@/lib/dashboard/metrics";
+import {
+  getDashboardMetrics,
+  HEALTH_BANDS,
+  TRUST_TARGET,
+  isBelowTarget,
+} from "@/lib/dashboard/metrics";
 import { useLocationFilter } from "@/lib/location/location-context";
 
 export function DashboardCharts() {
@@ -155,7 +160,7 @@ export function DashboardCharts() {
               title="Quality & Architectural Spread"
               concept="Breaks down overall CMDB health across 5 Trust Score tiers and displays catalog distribution across standard infrastructure classes."
               whyItMatters="High Trust Scores prevent blind-spot outages. A balanced class spread verifies discovery is comprehensive across compute, cloud, containers, and applications."
-              target="Target: 80%+ Weighted Trust Score; no critical service below 60"
+              target={`Target: ${TRUST_TARGET}%+ Weighted Trust Score; no critical service below ${HEALTH_BANDS.AT_RISK.min}`}
             />
           </div>
           <p className="text-xs text-text-muted hidden sm:block italic">
@@ -473,7 +478,7 @@ export function DashboardCharts() {
 
               <CardContent className="space-y-3.5">
                 {dashboardData.servicesHealth.map((svc) => {
-                  const isBelowTarget = svc.score < 80;
+                  const belowTarget = isBelowTarget(svc.score);
 
                   return (
                     <div key={svc.name} className="space-y-1.5">
@@ -495,7 +500,7 @@ export function DashboardCharts() {
                             {svc.band.label}
                           </Lozenge>
                           <Lozenge
-                            appearance={isBelowTarget ? "bold" : "subtle"}
+                            appearance={belowTarget ? "bold" : "subtle"}
                             variant={svc.targetStatus.variant}
                             size="xs"
                           >

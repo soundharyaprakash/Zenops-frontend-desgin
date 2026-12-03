@@ -1,0 +1,122 @@
+/**
+ * Single Source of Truth for Service & CMDB Health Bands and Trust Targets.
+ *
+ * Canonical thresholds:
+ * - Healthy:  >= 80 ("Target met")
+ * - At risk:  60–79 ("Below trust target")
+ * - Critical: < 60  ("Below trust target")
+ * - Trust target: 80%
+ */
+
+export const TRUST_TARGET = 80 as const;
+
+export const BAND_THRESHOLDS = {
+  HEALTHY_MIN: TRUST_TARGET,
+  AT_RISK_MIN: 60,
+  AT_RISK_MAX: TRUST_TARGET - 1,
+  CRITICAL_MAX: 59,
+} as const;
+
+export const HEALTH_BANDS = {
+  HEALTHY: {
+    key: "HEALTHY" as const,
+    min: BAND_THRESHOLDS.HEALTHY_MIN,
+    max: 100,
+    rangeLabel: `${BAND_THRESHOLDS.HEALTHY_MIN}–100`,
+    label: "Healthy" as const,
+    targetLabel: "Target met" as const,
+    color: "#1F845A",
+    textColor: "text-success",
+    bgColor: "bg-success",
+    lozengeVariant: "success" as const,
+  },
+  AT_RISK: {
+    key: "AT_RISK" as const,
+    min: BAND_THRESHOLDS.AT_RISK_MIN,
+    max: BAND_THRESHOLDS.AT_RISK_MAX,
+    rangeLabel: `${BAND_THRESHOLDS.AT_RISK_MIN}–${BAND_THRESHOLDS.AT_RISK_MAX}`,
+    label: "At risk" as const,
+    targetLabel: "Below trust target" as const,
+    color: "#F5CD47",
+    textColor: "text-warning",
+    bgColor: "bg-warning",
+    lozengeVariant: "warning" as const,
+  },
+  CRITICAL: {
+    key: "CRITICAL" as const,
+    min: 0,
+    max: BAND_THRESHOLDS.CRITICAL_MAX,
+    rangeLabel: `<${BAND_THRESHOLDS.AT_RISK_MIN}`,
+    label: "Critical" as const,
+    targetLabel: "Below trust target" as const,
+    color: "#C9372C",
+    textColor: "text-danger",
+    bgColor: "bg-danger",
+    lozengeVariant: "danger" as const,
+  },
+} as const;
+
+export type ServiceBand = (typeof HEALTH_BANDS)[keyof typeof HEALTH_BANDS];
+export type BandLabel = ServiceBand["label"];
+
+/**
+ * Resolve canonical health band for a 0–100 score.
+ */
+export function getBand(score: number): ServiceBand {
+  const s = Math.round(score);
+  if (s >= HEALTH_BANDS.HEALTHY.min) return HEALTH_BANDS.HEALTHY;
+  if (s >= HEALTH_BANDS.AT_RISK.min) return HEALTH_BANDS.AT_RISK;
+  return HEALTH_BANDS.CRITICAL;
+}
+
+/**
+ * Alias retained for cross-module compatibility.
+ */
+export const getHealthBand = getBand;
+
+/**
+ * Whether a score falls strictly below the canonical trust target (80).
+ */
+export function isBelowTarget(score: number): boolean {
+  return Math.round(score) < TRUST_TARGET;
+}
+
+/**
+ * Whether a score falls into the Critical band (< 60).
+ */
+export function isCriticalScore(score: number): boolean {
+  return Math.round(score) < HEALTH_BANDS.AT_RISK.min;
+}
+
+export function getTargetStatus(score: number): {
+  label: "Target met" | "Below trust target";
+  variant: "success" | "danger";
+} {
+  return isBelowTarget(score)
+    ? { label: "Below trust target", variant: "danger" }
+    : { label: "Target met", variant: "success" };
+}
+
+export const BAND_LEGEND_ITEMS = [
+  {
+    key: HEALTH_BANDS.HEALTHY.key,
+    label: `${HEALTH_BANDS.HEALTHY.label} (≥${HEALTH_BANDS.HEALTHY.min})`,
+    description: HEALTH_BANDS.HEALTHY.targetLabel,
+    color: HEALTH_BANDS.HEALTHY.color,
+    variant: HEALTH_BANDS.HEALTHY.lozengeVariant,
+  },
+  {
+    key: HEALTH_BANDS.AT_RISK.key,
+    label: `${HEALTH_BANDS.AT_RISK.label} (${HEALTH_BANDS.AT_RISK.min}–${HEALTH_BANDS.AT_RISK.max})`,
+    description: HEALTH_BANDS.AT_RISK.targetLabel,
+    color: HEALTH_BANDS.AT_RISK.color,
+    variant: HEALTH_BANDS.AT_RISK.lozengeVariant,
+  },
+  {
+    key: HEALTH_BANDS.CRITICAL.key,
+    label: `${HEALTH_BANDS.CRITICAL.label} (<${HEALTH_BANDS.AT_RISK.min})`,
+    description: HEALTH_BANDS.CRITICAL.targetLabel,
+    color: HEALTH_BANDS.CRITICAL.color,
+    variant: HEALTH_BANDS.CRITICAL.lozengeVariant,
+  },
+] as const;

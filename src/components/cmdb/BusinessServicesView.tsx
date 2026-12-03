@@ -52,7 +52,14 @@ import {
   getCanonicalServiceRecords,
   formatCurrency,
 } from "@/lib/services/serviceRecord";
-import { HEALTH_BANDS } from "@/lib/dashboard/metrics";
+import {
+  TRUST_TARGET,
+  HEALTH_BANDS,
+  getBand,
+  isBelowTarget,
+  isCriticalScore,
+  BAND_LEGEND_ITEMS,
+} from "@/lib/services/bands";
 
 export function BusinessServicesView() {
   const { cis, relationships, activeTenant, showToast } = useCMDB();
@@ -125,14 +132,14 @@ export function BusinessServicesView() {
     return Array.from(set).sort();
   }, [allServices]);
 
-  // Top Summary Strip Metrics (Item 1 & Item 3)
+  // Top Summary Strip Metrics (Single bands/target config)
   const summaryStrip = useMemo(() => {
     const totalCount = allServices.length;
-    const belowTargetCount = allServices.filter((s) => s.trustScore < 80).length;
-    const criticalCount = allServices.filter((s) => s.trustScore < 70).length;
+    const belowTargetCount = allServices.filter((s) => isBelowTarget(s.trustScore)).length;
+    const criticalCount = allServices.filter((s) => isCriticalScore(s.trustScore)).length;
     const totalRevRisk = allServices.reduce((sum, s) => sum + s.revenueRisk.amount, 0);
     const belowTargetRevRisk = allServices
-      .filter((s) => s.trustScore < 80)
+      .filter((s) => isBelowTarget(s.trustScore))
       .reduce((sum, s) => sum + s.revenueRisk.amount, 0);
 
     // Stored basis from service record (Item 3)
@@ -143,6 +150,7 @@ export function BusinessServicesView() {
     const avgScore = totalCount
       ? Number((allServices.reduce((sum, s) => sum + s.trustScore, 0) / totalCount).toFixed(1))
       : 0;
+    const avgBand = getBand(avgScore);
 
     return {
       totalCount,
@@ -155,6 +163,7 @@ export function BusinessServicesView() {
       timeBasis,
       timeUnit,
       avgScore,
+      avgBand,
     };
   }, [allServices]);
 
@@ -205,8 +214,8 @@ export function BusinessServicesView() {
           if (a.trustScore !== b.trustScore) {
             return a.trustScore - b.trustScore;
           }
-          const riskImpactA = a.revenueRisk.amount * (80 - a.trustScore);
-          const riskImpactB = b.revenueRisk.amount * (80 - b.trustScore);
+          const riskImpactA = a.revenueRisk.amount * (TRUST_TARGET - a.trustScore);
+          const riskImpactB = b.revenueRisk.amount * (TRUST_TARGET - b.trustScore);
           return riskImpactB - riskImpactA;
         }
         if (sortBy === "score") {
@@ -376,17 +385,17 @@ export function BusinessServicesView() {
             <div className="space-y-1 pt-0.5">
               <div className="flex items-baseline gap-2">
                 <span className="text-base sm:text-lg font-bold font-mono text-warning">
-                  Below target (&lt;80): {summaryStrip.belowTargetCount} of {summaryStrip.totalCount}
+                  Below target (&lt;{TRUST_TARGET}): {summaryStrip.belowTargetCount} of {summaryStrip.totalCount}
                 </span>
               </div>
               <div className="flex items-baseline gap-2">
                 <span className="text-sm font-semibold font-mono text-danger">
-                  Critical (&lt;70): {summaryStrip.criticalCount} of {summaryStrip.totalCount}
+                  Critical (&lt;{HEALTH_BANDS.AT_RISK.min}): {summaryStrip.criticalCount} of {summaryStrip.totalCount}
                 </span>
               </div>
             </div>
             <p className="text-[11px] text-text-secondary mt-0.5">
-              Enterprise trust target threshold: &ge;80% Healthy
+              Enterprise trust target threshold: &ge;{TRUST_TARGET}% {HEALTH_BANDS.HEALTHY.label}
             </p>
           </div>
           <div className="w-10 h-10 rounded-lg bg-warning/10 border border-warning/20 text-warning flex items-center justify-center flex-shrink-0">
@@ -446,20 +455,10 @@ export function BusinessServicesView() {
               </span>
               <Lozenge
                 appearance="bold"
-                variant={
-                  summaryStrip.avgScore >= 80
-                    ? "success"
-                    : summaryStrip.avgScore >= 70
-                    ? "warning"
-                    : "danger"
-                }
+                variant={summaryStrip.avgBand.lozengeVariant}
                 size="xs"
               >
-                {summaryStrip.avgScore >= 80
-                  ? "Healthy"
-                  : summaryStrip.avgScore >= 70
-                  ? "At risk"
-                  : "Critical"}
+                {summaryStrip.avgBand.label}
               </Lozenge>
             </div>
             <p className="text-[11px] text-text-secondary mt-0.5">
@@ -470,6 +469,29 @@ export function BusinessServicesView() {
             <Award className="w-5 h-5" />
           </div>
         </Card>
+      </div>
+
+      {/* Band Legend Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-sunken/70 border border-border/70 text-[11px] text-text-secondary">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px]">
+            Health Bands:
+          </span>
+          {BAND_LEGEND_ITEMS.map((item) => (
+            <span key={item.key} className="inline-flex items-center gap-1.5">
+              <span
+                className="w-2 h-2 rounded-full flex-shrink-0"
+                style={{ backgroundColor: item.color }}
+                aria-hidden="true"
+              />
+              <span className="font-semibold text-text-default">{item.label}</span>
+              <span className="text-text-muted">&middot; {item.description}</span>
+            </span>
+          ))}
+        </div>
+        <span className="font-mono text-[10px] text-text-muted">
+          Trust Target: &ge;{TRUST_TARGET}%
+        </span>
       </div>
 
       {/* ------------------------------------------------------------------- */}
@@ -511,9 +533,15 @@ export function BusinessServicesView() {
               className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="All">All Health Bands</option>
-              <option value="Healthy">Healthy (≥80)</option>
-              <option value="At risk">At risk (60–79)</option>
-              <option value="Critical">Critical (&lt;60)</option>
+              <option value={HEALTH_BANDS.HEALTHY.label}>
+                {HEALTH_BANDS.HEALTHY.label} (&ge;{HEALTH_BANDS.HEALTHY.min})
+              </option>
+              <option value={HEALTH_BANDS.AT_RISK.label}>
+                {HEALTH_BANDS.AT_RISK.label} ({HEALTH_BANDS.AT_RISK.rangeLabel})
+              </option>
+              <option value={HEALTH_BANDS.CRITICAL.label}>
+                {HEALTH_BANDS.CRITICAL.label} (&lt;{HEALTH_BANDS.AT_RISK.min})
+              </option>
             </select>
 
             {/* Owner Filter */}
@@ -582,7 +610,7 @@ export function BusinessServicesView() {
       {viewMode === "cards" ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filteredServices.map((svc) => {
-            const isBelowTarget = svc.trustScore < 80;
+            const belowTarget = isBelowTarget(svc.trustScore);
             const bizCount = ownerCounts.get(svc.businessOwner.name) || 0;
             const techCount = ownerCounts.get(svc.technicalOwner.name) || 0;
 
@@ -591,7 +619,7 @@ export function BusinessServicesView() {
                 key={svc.id}
                 className={cn(
                   "bg-surface border-border transition-all flex flex-col justify-between shadow-card hover:shadow-raised duration-200",
-                  isBelowTarget && "border-warning/50 dark:border-warning/40"
+                  belowTarget && "border-warning/50 dark:border-warning/40"
                 )}
               >
                 <div className="space-y-3.5">
@@ -659,7 +687,7 @@ export function BusinessServicesView() {
                       <span>As of: {svc.scoreAsOf}</span>
                       <div className="flex items-center gap-1.5">
                         <Lozenge
-                          appearance={isBelowTarget ? "bold" : "subtle"}
+                          appearance={belowTarget ? "bold" : "subtle"}
                           variant={svc.targetStatus.variant}
                           size="xs"
                         >
@@ -854,7 +882,7 @@ export function BusinessServicesView() {
                   </Link>
 
                   {/* Remediation Actions for Below-Target Services (Priority 4, Item 19) */}
-                  {isBelowTarget && (
+                  {belowTarget && (
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <Link href="/data-quality">
                         <Button size="xs" variant="subtle" className="text-[11px] h-7 px-2">
@@ -896,7 +924,7 @@ export function BusinessServicesView() {
               </thead>
               <tbody className="divide-y divide-border/40">
                 {filteredServices.map((svc) => {
-                  const isBelowTarget = svc.trustScore < 80;
+                  const belowTarget = isBelowTarget(svc.trustScore);
                   const bizCount = ownerCounts.get(svc.businessOwner.name) || 0;
                   const techCount = ownerCounts.get(svc.technicalOwner.name) || 0;
 
@@ -905,7 +933,7 @@ export function BusinessServicesView() {
                       key={svc.id}
                       className={cn(
                         "hover:bg-sunken/60 transition-colors",
-                        isBelowTarget && "bg-warning/[0.02]"
+                        belowTarget && "bg-warning/[0.02]"
                       )}
                     >
                       {/* Name & ID */}
@@ -959,7 +987,7 @@ export function BusinessServicesView() {
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <Lozenge
-                            appearance={isBelowTarget ? "bold" : "subtle"}
+                            appearance={belowTarget ? "bold" : "subtle"}
                             variant={svc.targetStatus.variant}
                             size="xs"
                           >
@@ -1037,7 +1065,7 @@ export function BusinessServicesView() {
                               Map
                             </Button>
                           </Link>
-                          {isBelowTarget && (
+                          {belowTarget && (
                             <Link href="/data-quality" title="Review data quality tasks">
                               <Button size="xs" variant="primary">
                                 Remediate

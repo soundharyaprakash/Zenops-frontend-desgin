@@ -9,9 +9,12 @@ import {
   CIAuditHistory,
 } from "../../types/cmdb";
 import {
+  TRUST_TARGET,
   HEALTH_BANDS,
+  getBand,
   getHealthBand,
   getTargetStatus,
+  isBelowTarget,
   getCanonicalServiceRecords,
 } from "../services/serviceRecord";
 import {
@@ -32,9 +35,12 @@ import {
 } from "../attestation/selectors";
 
 export {
+  TRUST_TARGET,
   HEALTH_BANDS,
+  getBand,
   getHealthBand,
   getTargetStatus,
+  isBelowTarget,
 };
 
 // ============================================================================
@@ -690,40 +696,26 @@ export function getDashboardMetrics(
     (a, b) => (severityOrder[a.severity] ?? 99) - (severityOrder[b.severity] ?? 99)
   );
 
-  // 14. Score Histogram Bands (Single hue with threshold bands - Priority 1, Item 4 & Priority 4, Item 15)
+  // 14. Score Histogram Bands (Derived from shared TRUST_TARGET & HEALTH_BANDS)
   const scoreHistogramBands = [
     {
-      range: "80–100",
-      label: "Healthy",
-      count: filteredCIs.filter((c) => (c.trustScore || 80) >= 80).length,
+      range: `${HEALTH_BANDS.HEALTHY.min}–100`,
+      label: HEALTH_BANDS.HEALTHY.label,
+      count: filteredCIs.filter((c) => !isBelowTarget(c.trustScore || 80)).length,
       pct: 0,
       healthBand: HEALTH_BANDS.HEALTHY,
     },
     {
-      range: "70–79",
-      label: "At risk",
-      count: filteredCIs.filter((c) => (c.trustScore || 80) >= 70 && (c.trustScore || 80) < 80).length,
+      range: `${HEALTH_BANDS.AT_RISK.min}–${HEALTH_BANDS.AT_RISK.max}`,
+      label: HEALTH_BANDS.AT_RISK.label,
+      count: filteredCIs.filter((c) => getBand(c.trustScore || 80).key === "AT_RISK").length,
       pct: 0,
       healthBand: HEALTH_BANDS.AT_RISK,
     },
     {
-      range: "40–69",
-      label: "Needs Attention",
-      count: filteredCIs.filter((c) => (c.trustScore || 80) >= 40 && (c.trustScore || 80) < 70).length,
-      pct: 0,
-      healthBand: HEALTH_BANDS.CRITICAL,
-    },
-    {
-      range: "20–39",
-      label: "Degraded",
-      count: filteredCIs.filter((c) => (c.trustScore || 80) >= 20 && (c.trustScore || 80) < 40).length,
-      pct: 0,
-      healthBand: HEALTH_BANDS.CRITICAL,
-    },
-    {
-      range: "0–19",
-      label: "Critical",
-      count: filteredCIs.filter((c) => (c.trustScore || 80) < 20).length,
+      range: `0–${HEALTH_BANDS.CRITICAL.max}`,
+      label: HEALTH_BANDS.CRITICAL.label,
+      count: filteredCIs.filter((c) => getBand(c.trustScore || 80).key === "CRITICAL").length,
       pct: 0,
       healthBand: HEALTH_BANDS.CRITICAL,
     },

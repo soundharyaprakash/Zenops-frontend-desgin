@@ -1,58 +1,25 @@
 import { CIItem, CIRelationship } from "../../types/cmdb";
 import businessServicesSeed from "../../data/business-services.json";
 import { isCIStale } from "../cmdb-metrics/stale-thresholds";
+import {
+  TRUST_TARGET,
+  HEALTH_BANDS,
+  getBand,
+  getHealthBand,
+  isBelowTarget,
+  isCriticalScore,
+  getTargetStatus,
+} from "./bands";
 
-// ============================================================================
-// HEALTH BANDS CONSTANTS
-// >=80 Healthy, 60-79 At risk, <60 Critical
-// ============================================================================
-export const HEALTH_BANDS = {
-  HEALTHY: {
-    min: 80,
-    max: 100,
-    label: "Healthy",
-    targetLabel: "Target met" as const,
-    color: "#1F845A",
-    textColor: "text-success",
-    bgColor: "bg-success",
-    lozengeVariant: "success" as const,
-  },
-  AT_RISK: {
-    min: 60,
-    max: 79,
-    label: "At risk",
-    targetLabel: "Below trust target" as const,
-    color: "#F5CD47",
-    textColor: "text-warning",
-    bgColor: "bg-warning",
-    lozengeVariant: "warning" as const,
-  },
-  CRITICAL: {
-    min: 0,
-    max: 59,
-    label: "Critical",
-    targetLabel: "Below trust target" as const,
-    color: "#C9372C",
-    textColor: "text-danger",
-    bgColor: "bg-danger",
-    lozengeVariant: "danger" as const,
-  },
-} as const;
-
-export function getHealthBand(score: number) {
-  if (score >= 80) return HEALTH_BANDS.HEALTHY;
-  if (score >= 60) return HEALTH_BANDS.AT_RISK;
-  return HEALTH_BANDS.CRITICAL;
-}
-
-export function getTargetStatus(score: number): {
-  label: "Target met" | "Below trust target";
-  variant: "success" | "danger";
-} {
-  return score >= 80
-    ? { label: "Target met", variant: "success" }
-    : { label: "Below trust target", variant: "danger" };
-}
+export {
+  TRUST_TARGET,
+  HEALTH_BANDS,
+  getBand,
+  getHealthBand,
+  isBelowTarget,
+  isCriticalScore,
+  getTargetStatus,
+};
 
 export interface OwnerInfo {
   name: string;

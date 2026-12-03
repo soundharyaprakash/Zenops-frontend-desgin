@@ -51,7 +51,7 @@ import { getLocationDisplayName } from "@/lib/cmdb/locations";
 import { formatDateTime } from "@/utils";
 import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
-import { getDashboardMetrics } from "@/lib/dashboard/metrics";
+import { getDashboardMetrics, HEALTH_BANDS, TRUST_TARGET } from "@/lib/dashboard/metrics";
 import { PrimaryButton } from "@/components/shared/PrimaryButton";
 import {
   getTaskQueueMetrics,
@@ -374,7 +374,7 @@ export function CMDBDashboardView() {
             value={`${dashboardData.weightedTrustScore}%`}
             subtitle="Weighted formula"
             icon={Award}
-            target="80%+"
+            target={`${TRUST_TARGET}%+`}
             accentColor={dashboardData.trustBand.lozengeVariant}
             trend={{ value: "+2.4% vs last week", direction: "up", sentiment: "positive" }}
             progressPercent={dashboardData.weightedTrustScore}
@@ -382,7 +382,7 @@ export function CMDBDashboardView() {
             infoHint={{
               concept: "Automated 0-100 score weighted across Freshness (30), Completeness (25), Consistency (20), Topology (15), and Ownership (10).",
               whyItMatters: "High trust scores mean engineers and automation can reliably depend on CMDB data for incident triage and change risk validation.",
-              target: "80%+ Enterprise SLA; no critical service below 60",
+              target: `${TRUST_TARGET}%+ Enterprise SLA; no critical service below ${HEALTH_BANDS.AT_RISK.min}`,
             }}
           />
 

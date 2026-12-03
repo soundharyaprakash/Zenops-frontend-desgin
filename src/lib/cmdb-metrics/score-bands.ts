@@ -9,6 +9,13 @@
  * Ad-hoc thresholds (e.g. marking 74 as Healthy) are strictly forbidden.
  */
 
+import {
+  BAND_THRESHOLDS,
+  TRUST_TARGET,
+  isBelowTarget,
+  isCriticalScore,
+} from "../services/bands";
+
 export interface ScoreBand {
   min: number;
   max: number;
@@ -24,7 +31,7 @@ export interface ScoreBand {
 
 export const SCORE_BANDS: Record<"HEALTHY" | "AT_RISK" | "CRITICAL", ScoreBand> = {
   HEALTHY: {
-    min: 80,
+    min: BAND_THRESHOLDS.HEALTHY_MIN,
     max: 100,
     key: "HEALTHY",
     label: "Healthy",
@@ -36,8 +43,8 @@ export const SCORE_BANDS: Record<"HEALTHY" | "AT_RISK" | "CRITICAL", ScoreBand> 
     borderClass: "border-emerald-500/30",
   },
   AT_RISK: {
-    min: 60,
-    max: 79,
+    min: BAND_THRESHOLDS.AT_RISK_MIN,
+    max: BAND_THRESHOLDS.AT_RISK_MAX,
     key: "AT_RISK",
     label: "At risk",
     targetLabel: "Below target",
@@ -49,7 +56,7 @@ export const SCORE_BANDS: Record<"HEALTHY" | "AT_RISK" | "CRITICAL", ScoreBand> 
   },
   CRITICAL: {
     min: 0,
-    max: 59,
+    max: BAND_THRESHOLDS.CRITICAL_MAX,
     key: "CRITICAL",
     label: "Critical",
     targetLabel: "Below target",
@@ -65,9 +72,8 @@ export const SCORE_BANDS: Record<"HEALTHY" | "AT_RISK" | "CRITICAL", ScoreBand> 
  * Returns the canonical score band for any given score (0-100).
  */
 export function getScoreBand(score: number): ScoreBand {
-  const s = Math.round(score);
-  if (s >= 80) return SCORE_BANDS.HEALTHY;
-  if (s >= 60) return SCORE_BANDS.AT_RISK;
+  if (!isBelowTarget(score)) return SCORE_BANDS.HEALTHY;
+  if (!isCriticalScore(score)) return SCORE_BANDS.AT_RISK;
   return SCORE_BANDS.CRITICAL;
 }
 
@@ -79,7 +85,7 @@ export function getScoreTargetStatus(score: number): {
   label: "Target met" | "Below target";
   variant: "success" | "danger";
 } {
-  return score >= 80
+  return !isBelowTarget(score) || score >= TRUST_TARGET
     ? { label: "Target met", variant: "success" }
     : { label: "Below target", variant: "danger" };
 }

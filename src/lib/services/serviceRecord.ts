@@ -1,6 +1,13 @@
-import { CIItem, CIRelationship } from "../../types/cmdb";
+import { CIItem, CIRelationship, RevenueFigureSource } from "../../types/cmdb";
 import businessServicesSeed from "../../data/business-services.json";
 import { isCIStale } from "../cmdb-metrics/stale-thresholds";
+import {
+  formatConvertedMoney,
+  formatMoney,
+  getRates,
+  roundForCurrency,
+  type FxRateTable,
+} from "../currency";
 import {
   TRUST_TARGET,
   HEALTH_BANDS,
@@ -29,8 +36,14 @@ export interface OwnerInfo {
 
 export interface RevenueRisk {
   amount: number;
+  sourceAmount: number;
   isKnown: boolean;
   currency: string;
+  sourceCurrency: string;
+  source: RevenueFigureSource;
+  validFrom: string;
+  declaredBy: string;
+  declaredAt: string;
   basis: string;
   timeUnit: string;
   formatted: string;
@@ -99,12 +112,8 @@ function findSeedMetadataForCI(ciName: string): BusinessServiceSeedEntry | undef
   });
 }
 
-export function formatCurrency(amount: number, currency = "USD"): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 0,
-  }).format(amount);
+export function formatCurrency(amount: number, currency = "USD", compact = false): string {
+  return formatMoney(amount, currency, { compact });
 }
 
 export function formatDurationMinutes(mins: number): string {
@@ -209,7 +218,14 @@ export function getCanonicalServiceRecords(
     const hasRevenue =
       typeof ci.revenuePerHour === "number" && !Number.isNaN(ci.revenuePerHour);
     const revenueAmount = hasRevenue ? ci.revenuePerHour! : 0;
-    const currency = ci.currency || "USD";
+    const currency = (ci.revenueCurrency || ci.currency || "USD").trim().toUpperCase();
+    const revenueSource: RevenueFigureSource =
+      ci.revenueSource || (hasRevenue ? "Declared by owner" : "Estimated");
+    const revenueValidFrom = ci.revenueValidFrom || ci.installDate || (ci.createdAt ? ci.createdAt.slice(0, 10) : "-");
+    const revenueDeclaredBy =
+      ci.revenueDeclaredBy ||
+      cleanOwnerName((ci.attributes?.businessOwner as string | undefined) || ci.owner || seedHint?.owner);
+    const revenueDeclaredAt = ci.revenueDeclaredAt || ci.lastVerified || (ci.updatedAt ? ci.updatedAt.slice(0, 10) : "-");
 
     const rtoExposure =
       hasRevenue && rtoMinutes !== null
@@ -304,11 +320,17 @@ export function getCanonicalServiceRecords(
       rpoFormatted: rpoMinutes !== null ? formatDurationMinutes(rpoMinutes) : "-",
       revenueRisk: {
         amount: revenueAmount,
+        sourceAmount: revenueAmount,
         isKnown: hasRevenue,
         currency,
+        sourceCurrency: currency,
+        source: revenueSource,
+        validFrom: revenueValidFrom,
+        declaredBy: revenueDeclaredBy,
+        declaredAt: revenueDeclaredAt,
         basis: "per hour",
         timeUnit: "hr",
-        formatted: hasRevenue ? `${formatCurrency(revenueAmount, currency)} per hour` : "N/A",
+        formatted: hasRevenue ? formatMoney(revenueAmount, currency, { unit: "hr" }) : "Not declared",
       },
       rtoExposure,
       rtoExposureFormatted:
@@ -357,4 +379,88 @@ export function getCanonicalServiceRecords(
       ownerWarningMessage,
     };
   });
+}
+
+/**
+ * Sum converted amounts across services for a display currency, rounding once at display.
+ */
+export function sumConvertedServiceRevenue(
+  services: ServiceRecord[],
+  displayCurrency: string,
+  options: { compact?: boolean; unit?: string; rateTable?: FxRateTable } = {}
+): {
+  totalDisplayAmount: number;
+  formatted: string;
+  hasMissingRate: boolean;
+  isStale: boolean;
+} {
+  const rateTable = options.rateTable || getRates();
+  let sum = 0;
+  let hasMissingRate = false;
+  let isStale = false;
+
+  for (const svc of services) {
+    if (!svc.revenueRisk.isKnown) continue;
+    const conv = formatConvertedMoney(
+      svc.revenueRisk.sourceAmount,
+      svc.revenueRisk.sourceCurrency,
+      displayCurrency,
+      { rateTable }
+    );
+    if (conv.isStale) isStale = true;
+    if (!conv.rateAvailable) {
+      hasMissingRate = true;
+      continue;
+    }
+    sum += conv.displayAmount;
+  }
+
+  const rounded = roundForCurrency(sum, displayCurrency);
+  return {
+    totalDisplayAmount: rounded,
+    formatted: formatMoney(rounded, displayCurrency, {
+      compact: options.compact,
+      unit: options.unit ?? "hr",
+    }),
+    hasMissingRate,
+    isStale,
+  };
+}
+
+export function sumConvertedRtoExposure(
+  services: ServiceRecord[],
+  displayCurrency: string,
+  options: { compact?: boolean; rateTable?: FxRateTable } = {}
+): {
+  totalDisplayAmount: number;
+  formatted: string;
+  hasMissingRate: boolean;
+} {
+  const rateTable = options.rateTable || getRates();
+  let sum = 0;
+  let hasMissingRate = false;
+
+  for (const svc of services) {
+    if (!svc.revenueRisk.isKnown || svc.rtoExposure === null) continue;
+    const conv = formatConvertedMoney(
+      svc.rtoExposure,
+      svc.revenueRisk.sourceCurrency,
+      displayCurrency,
+      { rateTable }
+    );
+    if (!conv.rateAvailable) {
+      hasMissingRate = true;
+      continue;
+    }
+    sum += conv.displayAmount;
+  }
+
+  const rounded = roundForCurrency(sum, displayCurrency);
+  return {
+    totalDisplayAmount: rounded,
+    formatted: formatMoney(rounded, displayCurrency, {
+      compact: options.compact,
+    }),
+    hasMissingRate,
+  };
 }

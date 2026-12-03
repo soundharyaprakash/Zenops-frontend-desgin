@@ -29,6 +29,7 @@ import { CommandPalette } from "./CommandPalette";
 import { useCMDB, AVAILABLE_TENANTS, UserRole } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
 import { LocationFilterDropdown } from "@/components/cmdb/LocationFilterDropdown";
+import { CurrencySelector } from "@/components/currency/CurrencySelector";
 import { campaignStats, computeEffectiveCampaignStatus } from "@/lib/attestation/selectors";
 import { cn } from "@/lib/utils";
 
@@ -159,6 +160,8 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
     } else if (segments[0] === "settings") {
       crumbs.push({ label: "Settings" });
       if (segments[1] === "classes") crumbs.push({ label: "Class Hierarchy" });
+      else if (segments[1] === "general") crumbs.push({ label: "General" });
+      else if (segments[1] === "locations") crumbs.push({ label: "Locations" });
       else if (segments[1] === "trust-score") crumbs.push({ label: "Trust Score Weights" });
       else if (segments[1] === "roles") crumbs.push({ label: "RBAC Matrix" });
     }
@@ -274,6 +277,9 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
             selectedIds={selectedLocationIds}
             onChange={setSelectedLocationIds}
           />
+
+          {/* Global Display Currency Switcher */}
+          <CurrencySelector compactTrigger />
 
           {/* Environment Filter */}
           <div ref={envRef} className="relative hidden sm:block">

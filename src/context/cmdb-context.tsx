@@ -90,6 +90,7 @@ import {
 } from "@/lib/attestation/guards";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { recalculateCITrustScore } from "@/lib/cmdb-metrics/trust-score";
+import { CurrencyCode, isSupportedCurrency } from "@/lib/currency";
 
 export interface ToastMessage {
   id: string;
@@ -338,6 +339,11 @@ interface CMDBContextType {
   // Workspace & Role Awareness
   userRole: UserRole;
   setUserRole: (role: UserRole) => void;
+  tenantDefaultCurrency: CurrencyCode;
+  setTenantDefaultCurrency: (
+    code: CurrencyCode,
+    actor?: string
+  ) => { success: boolean; error?: string };
   activeTenant: string;
   setActiveTenant: (tenant: string) => void;
   selectedEnvironment: string;
@@ -414,6 +420,25 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const [userRole, setUserRole] = useState<UserRole>("Admin");
   const [activeTenant, setActiveTenant] = useState<string>("ZenDev Software Technologies");
   const [selectedEnvironment, setSelectedEnvironment] = useState<string>("All");
+  const [tenantDefaultCurrency, setTenantDefaultCurrencyState] = useState<CurrencyCode>("USD");
+
+  const getFallbackTenantCurrency = (tenant: string): CurrencyCode =>
+    tenant.includes("Choose") ? "GBP" : "USD";
+
+  useEffect(() => {
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    const key = `zenops_tenant_currency_${tenantSlug}`;
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved && isSupportedCurrency(saved)) {
+        setTenantDefaultCurrencyState(saved);
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setTenantDefaultCurrencyState(getFallbackTenantCurrency(activeTenant));
+  }, [activeTenant]);
 
   // Synchronize authenticated session on mount
   useEffect(() => {
@@ -1275,6 +1300,12 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       "trustScore",
       "discoverySource",
       "revenuePerHour",
+      "currency",
+      "revenueCurrency",
+      "revenueSource",
+      "revenueValidFrom",
+      "businessUnit",
+      "businessCapability",
       "rtoMinutes",
       "rpoMinutes",
     ];
@@ -3867,6 +3898,63 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     return { success: true, importedCount: toAdd.length };
   };
 
+  const setTenantDefaultCurrency = (
+    code: CurrencyCode,
+    actor?: string
+  ): { success: boolean; error?: string } => {
+    const resolvedActor = actor || session?.name || "CMDB Administrator";
+    const roleStr = String(userRole || "");
+    const isAllowed =
+      canAdmin ||
+      roleStr === "Admin" ||
+      roleStr === "CMDB Administrator" ||
+      roleStr === "Break-glass Administrator";
+    if (!isAllowed) {
+      const msg = "Only Administrators can modify the tenant default display currency.";
+      logAudit(
+        "TENANT-CURRENCY",
+        activeTenant,
+        "permissionDenied",
+        tenantDefaultCurrency,
+        code,
+        resolvedActor,
+        "Policy",
+        msg
+      );
+      showToast("error", "Admin Permission Required", msg);
+      return { success: false, error: msg };
+    }
+    if (!isSupportedCurrency(code)) {
+      return { success: false, error: `Unsupported currency: ${code}` };
+    }
+    const before = tenantDefaultCurrency;
+    setTenantDefaultCurrencyState(code);
+    try {
+      const tenantSlug = activeTenant.replace(/\s+/g, "_");
+      localStorage.setItem(`zenops_tenant_currency_${tenantSlug}`, code);
+    } catch {
+      // ignore storage errors
+    }
+    if (before !== code) {
+      logAudit(
+        "TENANT-CURRENCY",
+        activeTenant,
+        "tenantDefaultCurrency",
+        before,
+        code,
+        resolvedActor,
+        "Update",
+        "Settings > General > Currency"
+      );
+    }
+    showToast(
+      "success",
+      "Tenant Default Currency Updated",
+      `${activeTenant} default display currency set to ${code}.`
+    );
+    return { success: true };
+  };
+
   return (
     <CMDBContext.Provider
       value={{
@@ -3931,6 +4019,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         removeToast,
         userRole,
         setUserRole,
+        tenantDefaultCurrency,
+        setTenantDefaultCurrency,
         activeTenant,
         setActiveTenant,
         selectedEnvironment,

@@ -38,13 +38,9 @@ import {
   getTaskQueueMetrics,
   CANONICAL_REMEDIATION_TASKS,
 } from "@/lib/cmdb-metrics";
-import {
-  getDashboardMetrics,
-  HEALTH_BANDS,
-  TRUST_TARGET,
-  isBelowTarget,
-} from "@/lib/dashboard/metrics";
+import { getDashboardMetrics, HEALTH_BANDS, TRUST_TARGET, isBelowTarget } from "@/lib/dashboard/metrics";
 import { useLocationFilter } from "@/lib/location/location-context";
+import { useDisplayCurrency } from "@/lib/currency/currency-context";
 
 export function DashboardCharts() {
   const {
@@ -62,6 +58,7 @@ export function DashboardCharts() {
     triggerDiscoveryRun,
   } = useCMDB();
   const { selectedLocationIds } = useLocationFilter();
+  const { formatDisplayMoney, displayCurrency } = useDisplayCurrency();
 
   const [triggeringSource, setTriggeringSource] = useState<string | null>(null);
   const [taskViewMode, setTaskViewMode] = useState<"categories" | "priorityList">("categories");
@@ -479,9 +476,18 @@ export function DashboardCharts() {
               <CardContent className="space-y-3.5">
                 {dashboardData.servicesHealth.map((svc) => {
                   const belowTarget = isBelowTarget(svc.score);
+                  const revDisplay = svc.revenueKnown
+                    ? formatDisplayMoney(svc.revenuePerHour, svc.sourceCurrency, {
+                        compact: true,
+                        unit: "hr",
+                      })
+                    : null;
+                  const revTooltip = revDisplay
+                    ? `Exposure: ${revDisplay.formatted}${revDisplay.caption ? ` (${revDisplay.caption})` : ""}`
+                    : "Exposure: Not declared";
 
                   return (
-                    <div key={svc.name} className="space-y-1.5">
+                    <div key={svc.name} className="space-y-1.5" title={`${svc.name} · ${revTooltip}`}>
                       <div className="flex items-center justify-between text-sm">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="font-semibold text-text-default truncate">
@@ -490,6 +496,14 @@ export function DashboardCharts() {
                           <span className="text-xs text-text-muted font-mono">
                             ({svc.count} CIs)
                           </span>
+                          {revDisplay && (
+                            <span
+                              className="hidden sm:inline-block text-[11px] font-mono text-text-secondary bg-sunken px-1.5 py-0.5 rounded border border-border/50"
+                              title={revTooltip}
+                            >
+                              {revDisplay.formatted}
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5 flex-shrink-0">
                           <Lozenge

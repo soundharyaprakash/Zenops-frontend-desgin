@@ -50,8 +50,11 @@ import { PERMISSIONS } from "@/lib/rbac/permissions";
 import {
   ServiceRecord,
   getCanonicalServiceRecords,
-  formatCurrency,
+  sumConvertedServiceRevenue,
+  sumConvertedRtoExposure,
 } from "@/lib/services/serviceRecord";
+import { useDisplayCurrency } from "@/lib/currency/currency-context";
+import { CurrencySelector } from "@/components/currency/CurrencySelector";
 import {
   TRUST_TARGET,
   HEALTH_BANDS,
@@ -65,6 +68,15 @@ export function BusinessServicesView() {
   const { cis, relationships, activeTenant, showToast } = useCMDB();
   const { filteredCIsByLocation } = useLocationFilter();
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
+  const {
+    displayCurrency,
+    compactNumbers,
+    setCompactNumbers,
+    formatDisplayMoney,
+    convertAmount,
+    ratesTable,
+    ratesStale,
+  } = useDisplayCurrency();
 
   // Single source of truth: canonical service records scoped by global location filter
   const allServices = useMemo(() => {
@@ -132,21 +144,35 @@ export function BusinessServicesView() {
     return Array.from(set).sort();
   }, [allServices]);
 
-  // Top Summary Strip Metrics (Single bands/target config)
+  // Top Summary Strip Metrics (Single bands/target config + Display Currency)
   const summaryStrip = useMemo(() => {
     const totalCount = allServices.length;
-    const belowTargetCount = allServices.filter((s) => isBelowTarget(s.trustScore)).length;
+    const belowTargetServices = allServices.filter((s) => isBelowTarget(s.trustScore));
+    const belowTargetCount = belowTargetServices.length;
     const criticalCount = allServices.filter((s) => isCriticalScore(s.trustScore)).length;
-    const totalRevRisk = allServices.reduce((sum, s) => sum + s.revenueRisk.amount, 0);
-    const belowTargetRevRisk = allServices
-      .filter((s) => isBelowTarget(s.trustScore))
-      .reduce((sum, s) => sum + s.revenueRisk.amount, 0);
 
-    // Stored basis from service record (Item 3)
+    const totalRevSum = sumConvertedServiceRevenue(allServices, displayCurrency, {
+      compact: compactNumbers,
+      unit: "hr",
+      rateTable: ratesTable,
+    });
+    const belowTargetRevSum = sumConvertedServiceRevenue(
+      belowTargetServices,
+      displayCurrency,
+      {
+        compact: compactNumbers,
+        unit: "hr",
+        rateTable: ratesTable,
+      }
+    );
+    const totalRtoSum = sumConvertedRtoExposure(allServices, displayCurrency, {
+      compact: compactNumbers,
+      rateTable: ratesTable,
+    });
+
     const timeBasis = allServices[0]?.revenueRisk.basis || "per hour";
     const timeUnit = allServices[0]?.revenueRisk.timeUnit || "hr";
 
-    // Dynamic catalog average Trust Score (Item 2 - recomputed from kept scores, never hardcoded)
     const avgScore = totalCount
       ? Number((allServices.reduce((sum, s) => sum + s.trustScore, 0) / totalCount).toFixed(1))
       : 0;
@@ -156,16 +182,18 @@ export function BusinessServicesView() {
       totalCount,
       belowTargetCount,
       criticalCount,
-      totalRevRisk,
-      belowTargetRevRisk,
-      totalRevRiskFormatted: `${formatCurrency(totalRevRisk)} / ${timeUnit}`,
-      belowTargetRevRiskFormatted: `${formatCurrency(belowTargetRevRisk)} / ${timeUnit}`,
+      totalRevRisk: totalRevSum.totalDisplayAmount,
+      belowTargetRevRisk: belowTargetRevSum.totalDisplayAmount,
+      totalRevRiskFormatted: totalRevSum.formatted,
+      belowTargetRevRiskFormatted: belowTargetRevSum.formatted,
+      totalRtoExposureFormatted: totalRtoSum.formatted,
+      hasMissingRate: totalRevSum.hasMissingRate || belowTargetRevSum.hasMissingRate,
       timeBasis,
       timeUnit,
       avgScore,
       avgBand,
     };
-  }, [allServices]);
+  }, [allServices, displayCurrency, compactNumbers, ratesTable]);
 
   // Filtered and Sorted Services (Priority 3, Item 11 & Item 6)
   const filteredServices = useMemo(() => {
@@ -214,15 +242,19 @@ export function BusinessServicesView() {
           if (a.trustScore !== b.trustScore) {
             return a.trustScore - b.trustScore;
           }
-          const riskImpactA = a.revenueRisk.amount * (TRUST_TARGET - a.trustScore);
-          const riskImpactB = b.revenueRisk.amount * (TRUST_TARGET - b.trustScore);
+          const revA = convertAmount(a.revenueRisk.sourceAmount, a.revenueRisk.sourceCurrency) ?? 0;
+          const revB = convertAmount(b.revenueRisk.sourceAmount, b.revenueRisk.sourceCurrency) ?? 0;
+          const riskImpactA = revA * (TRUST_TARGET - a.trustScore);
+          const riskImpactB = revB * (TRUST_TARGET - b.trustScore);
           return riskImpactB - riskImpactA;
         }
         if (sortBy === "score") {
           return a.trustScore - b.trustScore;
         }
         if (sortBy === "revenue") {
-          return b.revenueRisk.amount - a.revenueRisk.amount;
+          const revA = convertAmount(a.revenueRisk.sourceAmount, a.revenueRisk.sourceCurrency) ?? 0;
+          const revB = convertAmount(b.revenueRisk.sourceAmount, b.revenueRisk.sourceCurrency) ?? 0;
+          return revB - revA;
         }
         if (sortBy === "tier") {
           return a.tier - b.tier;
@@ -246,10 +278,16 @@ export function BusinessServicesView() {
         "Health Band",
         "Target Status",
         "Dependent CIs",
-        "Revenue Risk ($/hr)",
+        "Revenue Risk Display",
         "RTO",
         "RPO",
-        "RTO Exposure ($)",
+        "RTO Exposure Display",
+        "source_amount",
+        "source_currency",
+        "display_amount",
+        "display_currency",
+        "fx_rate",
+        "fx_as_of",
         "Business Owner",
         "Business Owner Team",
         "Business Owner Contact",
@@ -259,27 +297,47 @@ export function BusinessServicesView() {
         "Operational Status",
       ];
 
-      const rows = filteredServices.map((s) => [
-        `"${s.id}"`,
-        `"${s.canonicalName}"`,
-        `"${s.tierLabel}"`,
-        `"${s.environment}"`,
-        s.trustScore,
-        `"${s.band.label}"`,
-        `"${s.targetStatus.label}"`,
-        s.ciCount,
-        s.revenueRisk.isKnown ? s.revenueRisk.amount : `"N/A"`,
-        `"${s.rtoFormatted}"`,
-        `"${s.rpoFormatted}"`,
-        s.rtoExposure !== null ? s.rtoExposure : `"-"`,
-        `"${s.businessOwner.name}"`,
-        `"${s.businessOwner.team}"`,
-        `"${s.businessOwner.contact}"`,
-        `"${s.technicalOwner.name}"`,
-        `"${s.technicalOwner.team}"`,
-        `"${s.technicalOwner.contact}"`,
-        `"${s.operationalStatus}"`,
-      ]);
+      const rows = filteredServices.map((s) => {
+        const revConv = s.revenueRisk.isKnown
+          ? formatDisplayMoney(s.revenueRisk.sourceAmount, s.revenueRisk.sourceCurrency, {
+              compact: false,
+              unit: "hr",
+            })
+          : null;
+        const rtoConv =
+          s.revenueRisk.isKnown && s.rtoExposure !== null
+            ? formatDisplayMoney(s.rtoExposure, s.revenueRisk.sourceCurrency, {
+                compact: false,
+              })
+            : null;
+        return [
+          `"${s.id}"`,
+          `"${s.canonicalName}"`,
+          `"${s.tierLabel}"`,
+          `"${s.environment}"`,
+          s.trustScore,
+          `"${s.band.label}"`,
+          `"${s.targetStatus.label}"`,
+          s.ciCount,
+          `"${revConv ? revConv.formatted : "Not declared"}"`,
+          `"${s.rtoFormatted}"`,
+          `"${s.rpoFormatted}"`,
+          `"${rtoConv ? rtoConv.formatted : "Not set"}"`,
+          s.revenueRisk.isKnown ? s.revenueRisk.sourceAmount : `""`,
+          `"${s.revenueRisk.sourceCurrency}"`,
+          revConv ? revConv.displayAmount : `""`,
+          `"${revConv ? revConv.displayCurrency : displayCurrency}"`,
+          revConv?.rate !== null && revConv?.rate !== undefined ? Number(revConv.rate.toFixed(6)) : `""`,
+          `"${ratesTable.asOf}"`,
+          `"${s.businessOwner.name}"`,
+          `"${s.businessOwner.team}"`,
+          `"${s.businessOwner.contact}"`,
+          `"${s.technicalOwner.name}"`,
+          `"${s.technicalOwner.team}"`,
+          `"${s.technicalOwner.contact}"`,
+          `"${s.operationalStatus}"`,
+        ];
+      });
 
       const csvContent =
         "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n");
@@ -419,7 +477,7 @@ export function BusinessServicesView() {
             <div className="space-y-1 pt-0.5">
               <div>
                 <span className="text-[11px] text-text-muted block">
-                  Total exposure (${summaryStrip.timeUnit}):
+                  Total exposure ({displayCurrency} / {summaryStrip.timeUnit}):
                 </span>
                 <span className="text-base sm:text-lg font-bold font-mono text-warning tracking-tight">
                   {summaryStrip.totalRevRiskFormatted}
@@ -427,15 +485,27 @@ export function BusinessServicesView() {
               </div>
               <div>
                 <span className="text-[11px] text-text-muted block">
-                  Exposure in below-target services (${summaryStrip.timeUnit}):
+                  Exposure in below-target services ({displayCurrency} / {summaryStrip.timeUnit}):
                 </span>
                 <span className="text-sm font-semibold font-mono text-danger">
                   {summaryStrip.belowTargetRevRiskFormatted}
                 </span>
               </div>
             </div>
-            <p className="text-[11px] text-text-secondary mt-0.5">
-              Stored time basis: {summaryStrip.timeBasis}
+            <p className="text-[11px] text-text-secondary mt-0.5 flex items-center gap-1.5 flex-wrap">
+              <span>
+                {ratesTable.label} &middot; {ratesTable.asOf.slice(0, 10)}
+              </span>
+              {ratesStale && (
+                <Lozenge appearance="subtle" variant="warning" size="xs">
+                  Stale rates
+                </Lozenge>
+              )}
+              {summaryStrip.hasMissingRate && (
+                <Lozenge appearance="subtle" variant="danger" size="xs">
+                  Rate unavailable
+                </Lozenge>
+              )}
             </p>
           </div>
           <div className="w-10 h-10 rounded-lg bg-warning/10 border border-warning/20 text-warning flex items-center justify-center flex-shrink-0">
@@ -571,6 +641,37 @@ export function BusinessServicesView() {
               <option value="name">Sort: Name</option>
             </select>
 
+            {/* Global Currency Selector & Compact/Full Toggle */}
+            <CurrencySelector />
+            <div className="inline-flex rounded-md border border-border bg-sunken p-0.5 select-none">
+              <button
+                type="button"
+                onClick={() => setCompactNumbers(false)}
+                className={cn(
+                  "px-2 py-1 rounded text-[11px] font-medium transition-all",
+                  !compactNumbers
+                    ? "bg-surface text-primary shadow-xs font-semibold"
+                    : "text-text-muted hover:text-text-default"
+                )}
+                title="Full currency precision"
+              >
+                Full
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompactNumbers(true)}
+                className={cn(
+                  "px-2 py-1 rounded text-[11px] font-medium transition-all",
+                  compactNumbers
+                    ? "bg-surface text-primary shadow-xs font-semibold"
+                    : "text-text-muted hover:text-text-default"
+                )}
+                title="Compact K/M/Cr display"
+              >
+                Compact
+              </button>
+            </div>
+
             {/* View Mode Toggle: Cards vs Table (G9: Persisted in localStorage) */}
             <div className="inline-flex rounded-md border border-border bg-sunken p-0.5 select-none ml-auto">
               <button
@@ -613,6 +714,15 @@ export function BusinessServicesView() {
             const belowTarget = isBelowTarget(svc.trustScore);
             const bizCount = ownerCounts.get(svc.businessOwner.name) || 0;
             const techCount = ownerCounts.get(svc.technicalOwner.name) || 0;
+            const revDisplay = svc.revenueRisk.isKnown
+              ? formatDisplayMoney(svc.revenueRisk.sourceAmount, svc.revenueRisk.sourceCurrency, {
+                  unit: "hr",
+                })
+              : null;
+            const rtoDisplay =
+              svc.revenueRisk.isKnown && svc.rtoExposure !== null
+                ? formatDisplayMoney(svc.rtoExposure, svc.revenueRisk.sourceCurrency)
+                : null;
 
             return (
               <Card
@@ -734,11 +844,21 @@ export function BusinessServicesView() {
                           />
                         </div>
                         <span className="font-bold text-warning block">
-                          {svc.revenueRisk.formatted}
+                          {revDisplay ? revDisplay.formatted : "Not declared"}
                         </span>
+                        {revDisplay && !revDisplay.rateAvailable && (
+                          <Lozenge appearance="subtle" variant="warning" size="xs" className="my-0.5">
+                            Rate unavailable
+                          </Lozenge>
+                        )}
                         <span className="text-[10px] text-text-muted block">
-                          {svc.rtoExposureFormatted}
+                          {rtoDisplay ? `${rtoDisplay.formatted} exposure over RTO` : "RTO not set"}
                         </span>
+                        {revDisplay?.caption && (
+                          <span className="text-[10px] text-text-muted block truncate" title={revDisplay.caption}>
+                            {revDisplay.caption}
+                          </span>
+                        )}
                       </div>
 
                       {/* Business Owner (Priority 3, Item 12 & Item 4: triggers at >=2 services) */}
@@ -927,6 +1047,15 @@ export function BusinessServicesView() {
                   const belowTarget = isBelowTarget(svc.trustScore);
                   const bizCount = ownerCounts.get(svc.businessOwner.name) || 0;
                   const techCount = ownerCounts.get(svc.technicalOwner.name) || 0;
+                  const revDisplay = svc.revenueRisk.isKnown
+                    ? formatDisplayMoney(svc.revenueRisk.sourceAmount, svc.revenueRisk.sourceCurrency, {
+                        unit: "hr",
+                      })
+                    : null;
+                  const rtoDisplay =
+                    svc.revenueRisk.isKnown && svc.rtoExposure !== null
+                      ? formatDisplayMoney(svc.rtoExposure, svc.revenueRisk.sourceCurrency)
+                      : null;
 
                   return (
                     <tr
@@ -1017,11 +1146,21 @@ export function BusinessServicesView() {
                       {/* Revenue Risk */}
                       <td className="px-3 py-3">
                         <span className="font-mono font-semibold text-warning block">
-                          {svc.revenueRisk.formatted}
+                          {revDisplay ? revDisplay.formatted : "Not declared"}
                         </span>
+                        {revDisplay && !revDisplay.rateAvailable && (
+                          <Lozenge appearance="subtle" variant="warning" size="xs" className="my-0.5">
+                            Rate unavailable
+                          </Lozenge>
+                        )}
                         <span className="text-[10px] text-text-muted block">
-                          {svc.rtoExposureFormatted}
+                          {rtoDisplay ? `${rtoDisplay.formatted} over RTO` : "RTO not set"}
                         </span>
+                        {revDisplay?.caption && (
+                          <span className="text-[10px] text-text-muted block truncate max-w-[200px]" title={revDisplay.caption}>
+                            {revDisplay.caption}
+                          </span>
+                        )}
                       </td>
 
                       {/* RTO / RPO */}

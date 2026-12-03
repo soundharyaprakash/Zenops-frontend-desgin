@@ -112,6 +112,10 @@ export interface BusinessServiceHealth {
   band: typeof HEALTH_BANDS[keyof typeof HEALTH_BANDS];
   targetStatus: { label: "Target met" | "Below trust target"; variant: "success" | "danger" };
   color: string;
+  revenuePerHour: number;
+  revenueKnown: boolean;
+  sourceCurrency: string;
+  rtoExposure: number | null;
 }
 
 // ============================================================================
@@ -619,6 +623,10 @@ export function getDashboardMetrics(
     band: svc.band,
     targetStatus: svc.targetStatus,
     color: svc.band.color,
+    revenuePerHour: svc.revenueRisk.sourceAmount,
+    revenueKnown: svc.revenueRisk.isKnown,
+    sourceCurrency: svc.revenueRisk.sourceCurrency,
+    rtoExposure: svc.rtoExposure,
   }));
 
   // 13. Remediation Tasks (Priority 4, Item 17)

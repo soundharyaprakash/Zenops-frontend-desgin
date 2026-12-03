@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { CMDBProvider } from "@/context/cmdb-context";
+import { CurrencyProvider } from "@/lib/currency/currency-context";
 import { LocationProvider } from "@/lib/location/location-context";
 import { CopilotProvider } from "@/components/copilot/CopilotProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -34,11 +35,13 @@ export default function RootLayout({
       <body className="bg-app text-default antialiased min-h-screen" suppressHydrationWarning>
         <ThemeProvider>
           <CMDBProvider>
-            <LocationProvider>
-              <CopilotProvider>
-                <AppLayout>{children}</AppLayout>
-              </CopilotProvider>
-            </LocationProvider>
+            <CurrencyProvider>
+              <LocationProvider>
+                <CopilotProvider>
+                  <AppLayout>{children}</AppLayout>
+                </CopilotProvider>
+              </LocationProvider>
+            </CurrencyProvider>
           </CMDBProvider>
         </ThemeProvider>
       </body>

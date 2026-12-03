@@ -44,6 +44,11 @@ export type BusinessCriticality =
   | "Tier 3 - Business Operational"
   | "Tier 4 - Non-Critical";
 
+export type RevenueFigureSource =
+  | "Declared by owner"
+  | "Finance validated"
+  | "Estimated";
+
 export type DataClassification =
   | "Public"
   | "Internal"
@@ -362,6 +367,13 @@ export interface CIItem {
   cost?: number;
   currency?: string;
   revenuePerHour?: number;
+  revenueCurrency?: string;
+  revenueSource?: RevenueFigureSource;
+  revenueValidFrom?: string;
+  revenueDeclaredBy?: string;
+  revenueDeclaredAt?: string;
+  businessUnit?: string;
+  businessCapability?: string;
   rtoMinutes?: number;
   rpoMinutes?: number;
   gl_account?: string;

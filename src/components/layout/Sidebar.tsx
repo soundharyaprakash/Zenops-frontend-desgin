@@ -190,6 +190,12 @@ export function Sidebar({
       active: pathname.startsWith("/ire-console"),
     },
     {
+      name: "General Settings",
+      href: "/settings/general",
+      icon: Sliders,
+      active: pathname.startsWith("/settings/general"),
+    },
+    {
       name: "Class Hierarchy Designer",
       href: "/settings/classes",
       icon: Settings,

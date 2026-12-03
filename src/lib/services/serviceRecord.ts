@@ -316,8 +316,8 @@ export function getCanonicalServiceRecords(
       environment: ci.environment || "Production",
       rtoMinutes,
       rpoMinutes,
-      rtoFormatted: rtoMinutes !== null ? formatDurationMinutes(rtoMinutes) : "-",
-      rpoFormatted: rpoMinutes !== null ? formatDurationMinutes(rpoMinutes) : "-",
+      rtoFormatted: rtoMinutes !== null ? formatDurationMinutes(rtoMinutes) : "Not set",
+      rpoFormatted: rpoMinutes !== null ? formatDurationMinutes(rpoMinutes) : "Not set",
       revenueRisk: {
         amount: revenueAmount,
         sourceAmount: revenueAmount,
@@ -334,7 +334,11 @@ export function getCanonicalServiceRecords(
       },
       rtoExposure,
       rtoExposureFormatted:
-        rtoExposure !== null ? `${formatCurrency(rtoExposure, currency)} exposure over RTO` : "-",
+        rtoExposure !== null
+          ? `${formatCurrency(rtoExposure, currency)} exposure over RTO`
+          : rtoMinutes === null
+          ? "RTO not set"
+          : "Not declared",
       businessOwner: {
         name: bizOwnerName,
         team: deriveTeamFromOwner(bizRawOwner, ci.supportGroup),

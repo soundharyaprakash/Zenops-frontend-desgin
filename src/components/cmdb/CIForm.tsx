@@ -38,7 +38,9 @@ import {
   BusinessCriticality,
   DataClassification,
   DynamicAttributes,
+  RevenueFigureSource,
 } from "@/types/cmdb";
+import { CURRENCY_METADATA, SUPPORTED_CURRENCIES } from "@/lib/currency";
 import {
   CI_CLASSES,
   LIFECYCLE_STATUSES,
@@ -102,9 +104,23 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
   const [exactPosition, setExactPosition] = useState(initialCI?.exactPosition || "");
   const [costCenter, setCostCenter] = useState(initialCI?.costCenter || "CC-INFRA-01");
   const [cost, setCost] = useState(initialCI?.cost ? String(initialCI.cost) : "1200");
-  const [currency, setCurrency] = useState(initialCI?.currency || "USD");
+  const [currency, setCurrency] = useState(
+    initialCI?.revenueCurrency || initialCI?.currency || "USD"
+  );
   const [revenuePerHour, setRevenuePerHour] = useState<string>(
     initialCI?.revenuePerHour !== undefined ? String(initialCI.revenuePerHour) : ""
+  );
+  const [revenueSource, setRevenueSource] = useState<RevenueFigureSource>(
+    initialCI?.revenueSource || "Declared by owner"
+  );
+  const [revenueValidFrom, setRevenueValidFrom] = useState<string>(
+    initialCI?.revenueValidFrom || new Date().toISOString().split("T")[0]
+  );
+  const [rtoMinutesInput, setRtoMinutesInput] = useState<string>(
+    initialCI?.rtoMinutes !== undefined ? String(initialCI.rtoMinutes) : ""
+  );
+  const [rpoMinutesInput, setRpoMinutesInput] = useState<string>(
+    initialCI?.rpoMinutes !== undefined ? String(initialCI.rpoMinutes) : ""
   );
   const [poNumber, setPoNumber] = useState(initialCI?.po_number || "PO-99201");
   const [installDate, setInstallDate] = useState(
@@ -212,6 +228,31 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
       }
     }
 
+    if (ciClass === "Business Service" || ciClass === "Service Offering") {
+      const revTrim = String(revenuePerHour || "").trim();
+      if (revTrim !== "") {
+        const num = Number(revTrim);
+        if (Number.isNaN(num) || num <= 0) {
+          errs.revenuePerHour = "Revenue per hour must be a positive number";
+        }
+        if (!currency.trim()) {
+          errs.currency = "Currency is required when revenue per hour is specified";
+        }
+      }
+      if (
+        rtoMinutesInput.trim() !== "" &&
+        (Number.isNaN(Number(rtoMinutesInput)) || Number(rtoMinutesInput) < 0)
+      ) {
+        errs.rtoMinutes = "RTO minutes must be 0 or greater";
+      }
+      if (
+        rpoMinutesInput.trim() !== "" &&
+        (Number.isNaN(Number(rpoMinutesInput)) || Number(rpoMinutesInput) < 0)
+      ) {
+        errs.rpoMinutes = "RPO minutes must be 0 or greater";
+      }
+    }
+
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -244,6 +285,33 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
       costCenter,
       cost: Number(cost) || 0,
       currency,
+      revenueCurrency: currency,
+      revenueSource:
+        ciClass === "Business Service" || ciClass === "Service Offering"
+          ? revenueSource
+          : undefined,
+      revenueValidFrom:
+        ciClass === "Business Service" || ciClass === "Service Offering"
+          ? revenueValidFrom
+          : undefined,
+      revenueDeclaredBy:
+        ciClass === "Business Service" || ciClass === "Service Offering"
+          ? initialCI?.revenueDeclaredBy || owner || "CMDB Operator"
+          : undefined,
+      revenueDeclaredAt:
+        ciClass === "Business Service" || ciClass === "Service Offering"
+          ? new Date().toISOString().split("T")[0]
+          : undefined,
+      rtoMinutes:
+        (ciClass === "Business Service" || ciClass === "Service Offering") &&
+        rtoMinutesInput.trim() !== ""
+          ? Number(rtoMinutesInput)
+          : initialCI?.rtoMinutes,
+      rpoMinutes:
+        (ciClass === "Business Service" || ciClass === "Service Offering") &&
+        rpoMinutesInput.trim() !== ""
+          ? Number(rpoMinutesInput)
+          : initialCI?.rpoMinutes,
       revenuePerHour: (() => {
         if (ciClass !== "Business Service" && ciClass !== "Service Offering") return undefined;
         if (revenuePerHour === undefined || revenuePerHour === null) return undefined;
@@ -802,33 +870,74 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
                     Editor Only
                   </Lozenge>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   <Input
                     label="Revenue per Hour"
                     type="number"
+                    min={1}
                     placeholder="e.g. 85000"
                     value={revenuePerHour}
                     onChange={(e) => setRevenuePerHour(e.target.value)}
-                    helperText="Hourly gross revenue reliant on this business service"
+                    error={errors.revenuePerHour}
+                    helperText="Positive hourly gross revenue reliant on this service"
                   />
                   <div>
                     <label className="block text-xs font-semibold text-text-default mb-1">
-                      Currency
+                      Currency <span className="text-danger">*</span>
                     </label>
                     <select
                       value={currency}
                       onChange={(e) => setCurrency(e.target.value)}
                       className="w-full bg-surface border border-border rounded-input px-3 py-2 text-xs text-text-default focus:outline-none focus:border-primary cursor-pointer"
                     >
-                      <option value="USD">USD ($)</option>
-                      <option value="EUR">EUR (€)</option>
-                      <option value="GBP">GBP (£)</option>
-                      <option value="CAD">CAD ($)</option>
-                      <option value="AUD">AUD ($)</option>
-                      <option value="INR">INR (₹)</option>
-                      <option value="JPY">JPY (¥)</option>
+                      {SUPPORTED_CURRENCIES.map((code) => (
+                        <option key={code} value={code}>
+                          {code} ({CURRENCY_METADATA[code].symbol}) — {CURRENCY_METADATA[code].name}
+                        </option>
+                      ))}
+                    </select>
+                    {errors.currency && (
+                      <p className="text-[11px] text-danger mt-1">{errors.currency}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-text-default mb-1">
+                      Source of figure
+                    </label>
+                    <select
+                      value={revenueSource}
+                      onChange={(e) => setRevenueSource(e.target.value as RevenueFigureSource)}
+                      className="w-full bg-surface border border-border rounded-input px-3 py-2 text-xs text-text-default focus:outline-none focus:border-primary cursor-pointer"
+                    >
+                      <option value="Declared by owner">Declared by owner</option>
+                      <option value="Finance validated">Finance validated</option>
+                      <option value="Estimated">Estimated</option>
                     </select>
                   </div>
+                  <Input
+                    label="Valid from"
+                    type="date"
+                    value={revenueValidFrom}
+                    onChange={(e) => setRevenueValidFrom(e.target.value)}
+                  />
+                  <Input
+                    label="RTO (minutes)"
+                    type="number"
+                    min={0}
+                    placeholder="e.g. 15"
+                    value={rtoMinutesInput}
+                    onChange={(e) => setRtoMinutesInput(e.target.value)}
+                    error={errors.rtoMinutes}
+                  />
+                  <Input
+                    label="RPO (minutes)"
+                    type="number"
+                    min={0}
+                    placeholder="e.g. 5"
+                    value={rpoMinutesInput}
+                    onChange={(e) => setRpoMinutesInput(e.target.value)}
+                    error={errors.rpoMinutes}
+                  />
                 </div>
               </div>
             )}

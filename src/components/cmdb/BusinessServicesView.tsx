@@ -53,8 +53,17 @@ import {
   sumConvertedServiceRevenue,
   sumConvertedRtoExposure,
 } from "@/lib/services/serviceRecord";
-import { useDisplayCurrency } from "@/lib/currency/currency-context";
+import {
+  useDisplayCurrency,
+  CURRENCY_METADATA,
+  SUPPORTED_CURRENCIES,
+} from "@/lib/currency/currency-context";
 import { CurrencySelector } from "@/components/currency/CurrencySelector";
+import {
+  RevenueFormulaPopover,
+  getRevenueConfidenceMeta,
+} from "@/components/cmdb/services/RevenueFormulaPopover";
+import { RevenueFigureSource } from "@/types/cmdb";
 import {
   TRUST_TARGET,
   HEALTH_BANDS,
@@ -65,9 +74,10 @@ import {
 } from "@/lib/services/bands";
 
 export function BusinessServicesView() {
-  const { cis, relationships, activeTenant, showToast } = useCMDB();
+  const { cis, relationships, activeTenant, showToast, updateCI, canEdit, session } = useCMDB();
   const { filteredCIsByLocation } = useLocationFilter();
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
+  const { allowed: canViewRevenue } = usePermission(PERMISSIONS.SERVICE_REVENUE_VIEW);
   const {
     displayCurrency,
     compactNumbers,
@@ -131,8 +141,97 @@ export function BusinessServicesView() {
     "risk"
   );
 
-  // Modal State for Dependent CIs breakdown (Priority 4, Item 18)
+  // Modal State for Dependent CIs breakdown & Valuation Edit (Phase 2 & 4)
   const [selectedServiceForModal, setSelectedServiceForModal] = useState<ServiceRecord | null>(null);
+  const [editingValuation, setEditingValuation] = useState(false);
+  const [valAmount, setValAmount] = useState("");
+  const [valCurrency, setValCurrency] = useState("USD");
+  const [valSource, setValSource] = useState<RevenueFigureSource>("Declared by owner");
+  const [valValidFrom, setValValidFrom] = useState("");
+  const [valRto, setValRto] = useState("");
+  const [valRpo, setValRpo] = useState("");
+  const [valError, setValError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedServiceForModal) {
+      setEditingValuation(false);
+      setValError(null);
+      return;
+    }
+    setValAmount(
+      selectedServiceForModal.revenueRisk.isKnown
+        ? String(selectedServiceForModal.revenueRisk.sourceAmount)
+        : ""
+    );
+    setValCurrency(selectedServiceForModal.revenueRisk.sourceCurrency || "USD");
+    setValSource(selectedServiceForModal.revenueRisk.source || "Declared by owner");
+    setValValidFrom(
+      selectedServiceForModal.revenueRisk.validFrom !== "-"
+        ? selectedServiceForModal.revenueRisk.validFrom
+        : new Date().toISOString().split("T")[0]
+    );
+    setValRto(
+      selectedServiceForModal.rtoMinutes !== null ? String(selectedServiceForModal.rtoMinutes) : ""
+    );
+    setValRpo(
+      selectedServiceForModal.rpoMinutes !== null ? String(selectedServiceForModal.rpoMinutes) : ""
+    );
+    setEditingValuation(false);
+    setValError(null);
+  }, [selectedServiceForModal]);
+
+  const handleRequestRevenueFromOwner = (svc: ServiceRecord) => {
+    showToast(
+      "info",
+      "Revenue Request Dispatched",
+      `Requested hourly revenue declaration for ${svc.canonicalName} from ${svc.businessOwner.name}.`
+    );
+  };
+
+  const handleSaveValuation = (svc: ServiceRecord) => {
+    const trimmed = valAmount.trim();
+    const num = Number(trimmed);
+    if (!trimmed || Number.isNaN(num) || num <= 0) {
+      setValError("Revenue per hour must be a positive number.");
+      return;
+    }
+    if (!valCurrency.trim()) {
+      setValError("Currency is required.");
+      return;
+    }
+    const parsedRto = valRto.trim() === "" ? undefined : Number(valRto);
+    const parsedRpo = valRpo.trim() === "" ? undefined : Number(valRpo);
+    if (parsedRto !== undefined && (Number.isNaN(parsedRto) || parsedRto < 0)) {
+      setValError("RTO minutes must be 0 or greater.");
+      return;
+    }
+    if (parsedRpo !== undefined && (Number.isNaN(parsedRpo) || parsedRpo < 0)) {
+      setValError("RPO minutes must be 0 or greater.");
+      return;
+    }
+
+    const res = updateCI(
+      svc.ciId,
+      {
+        revenuePerHour: num,
+        currency: valCurrency,
+        revenueCurrency: valCurrency,
+        revenueSource: valSource,
+        revenueValidFrom: valValidFrom || new Date().toISOString().split("T")[0],
+        revenueDeclaredBy: session?.name || svc.businessOwner.name,
+        revenueDeclaredAt: new Date().toISOString().split("T")[0],
+        rtoMinutes: parsedRto,
+        rpoMinutes: parsedRpo,
+      },
+      session?.name || "Service Owner",
+      "SVC-VALUATION-EDIT"
+    );
+    if (res.success) {
+      setEditingValuation(false);
+      setValError(null);
+      setSelectedServiceForModal(null);
+    }
+  };
 
   // Unique owners list for filter dropdown
   const uniqueOwners = useMemo(() => {
@@ -319,15 +418,15 @@ export function BusinessServicesView() {
           `"${s.band.label}"`,
           `"${s.targetStatus.label}"`,
           s.ciCount,
-          `"${revConv ? revConv.formatted : "Not declared"}"`,
+          `"${!canViewRevenue ? "Restricted" : revConv ? revConv.formatted : "Not declared"}"`,
           `"${s.rtoFormatted}"`,
           `"${s.rpoFormatted}"`,
-          `"${rtoConv ? rtoConv.formatted : "Not set"}"`,
-          s.revenueRisk.isKnown ? s.revenueRisk.sourceAmount : `""`,
-          `"${s.revenueRisk.sourceCurrency}"`,
-          revConv ? revConv.displayAmount : `""`,
-          `"${revConv ? revConv.displayCurrency : displayCurrency}"`,
-          revConv?.rate !== null && revConv?.rate !== undefined ? Number(revConv.rate.toFixed(6)) : `""`,
+          `"${!canViewRevenue ? "Restricted" : rtoConv ? rtoConv.formatted : s.rtoMinutes === null ? "Not set" : "Not declared"}"`,
+          canViewRevenue && s.revenueRisk.isKnown ? s.revenueRisk.sourceAmount : `""`,
+          `"${canViewRevenue ? s.revenueRisk.sourceCurrency : "Restricted"}"`,
+          canViewRevenue && revConv ? revConv.displayAmount : `""`,
+          `"${canViewRevenue ? (revConv ? revConv.displayCurrency : displayCurrency) : "Restricted"}"`,
+          canViewRevenue && revConv?.rate !== null && revConv?.rate !== undefined ? Number(revConv.rate.toFixed(6)) : `""`,
           `"${ratesTable.asOf}"`,
           `"${s.businessOwner.name}"`,
           `"${s.businessOwner.team}"`,
@@ -365,13 +464,97 @@ export function BusinessServicesView() {
     }
   };
 
+  if (!canViewCI && canViewRevenue) {
+    const bandCounts = {
+      Healthy: allServices.filter((s) => s.band.key === "HEALTHY").length,
+      "At risk": allServices.filter((s) => s.band.key === "AT_RISK").length,
+      Critical: allServices.filter((s) => s.band.key === "CRITICAL").length,
+    };
+    return (
+      <div className="space-y-6 pb-12 text-text-default animate-fade-in-up">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-text-default">
+                Executive Business Services Summary
+              </h1>
+              <Lozenge appearance="subtle" variant="info" size="sm">
+                Read-Only Aggregate View
+              </Lozenge>
+              <span className="inline-flex items-center gap-1.5 text-xs text-text-muted bg-sunken px-2.5 py-0.5 rounded border border-border/60">
+                <Lock className="w-3.5 h-3.5 text-text-muted" />
+                {activeTenant}
+              </span>
+            </div>
+            <p className="text-sm text-text-secondary mt-1">
+              Aggregate revenue exposure and health-band counts (individual CI details restricted by RBAC).
+            </p>
+          </div>
+          <CurrencySelector />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <Card className="p-5 bg-surface border-border shadow-card space-y-1.5">
+            <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
+              Total Revenue Exposure ({displayCurrency})
+            </span>
+            <p className="text-2xl font-bold font-mono text-warning">
+              {summaryStrip.totalRevRiskFormatted}
+            </p>
+            <p className="text-xs text-danger font-mono font-semibold">
+              Below target (&lt;{TRUST_TARGET}%): {summaryStrip.belowTargetRevRiskFormatted}
+            </p>
+            <p className="text-[11px] text-text-muted">
+              Exposure over RTO: {summaryStrip.totalRtoExposureFormatted}
+            </p>
+          </Card>
+
+          <Card className="p-5 bg-surface border-border shadow-card space-y-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
+              Service Band Counts ({allServices.length} total)
+            </span>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Lozenge appearance="bold" variant="success" size="sm">
+                Healthy: {bandCounts.Healthy}
+              </Lozenge>
+              <Lozenge appearance="bold" variant="warning" size="sm">
+                At risk: {bandCounts["At risk"]}
+              </Lozenge>
+              <Lozenge appearance="bold" variant="danger" size="sm">
+                Critical: {bandCounts.Critical}
+              </Lozenge>
+            </div>
+            <p className="text-[11px] text-text-muted">
+              Below target: {summaryStrip.belowTargetCount} &bull; Critical: {summaryStrip.criticalCount}
+            </p>
+          </Card>
+
+          <Card className="p-5 bg-surface border-border shadow-card space-y-1.5">
+            <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
+              Catalog Avg Trust Score
+            </span>
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-bold font-mono">{summaryStrip.avgScore}%</span>
+              <Lozenge appearance="bold" variant={summaryStrip.avgBand.lozengeVariant} size="xs">
+                {summaryStrip.avgBand.label}
+              </Lozenge>
+            </div>
+            <p className="text-[11px] text-text-muted">
+              {ratesTable.label} &middot; {ratesTable.asOf.slice(0, 10)}
+            </p>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
   if (!canViewCI) {
     return (
       <AccessDenied
         requiredPermission={PERMISSIONS.CI_VIEW}
         reason={
           denyReason ||
-          "Executive / Report Viewer role has dashboard.view only and cannot access business service details."
+          "Your current role lacks ci.view and service.revenue.view access for business service records."
         }
       />
     );
@@ -468,45 +651,59 @@ export function BusinessServicesView() {
               <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
                 Revenue Exposure
               </span>
-              <InfoHint
-                title="Revenue Exposure Breakdown"
-                concept={`Financial exposure (${summaryStrip.timeBasis}) across all business services versus services operating below target trust scores.`}
-                whyItMatters="Aligns technical CMDB governance priorities directly with organizational business risk."
-              />
-            </div>
-            <div className="space-y-1 pt-0.5">
-              <div>
-                <span className="text-[11px] text-text-muted block">
-                  Total exposure ({displayCurrency} / {summaryStrip.timeUnit}):
-                </span>
-                <span className="text-base sm:text-lg font-bold font-mono text-warning tracking-tight">
-                  {summaryStrip.totalRevRiskFormatted}
-                </span>
-              </div>
-              <div>
-                <span className="text-[11px] text-text-muted block">
-                  Exposure in below-target services ({displayCurrency} / {summaryStrip.timeUnit}):
-                </span>
-                <span className="text-sm font-semibold font-mono text-danger">
-                  {summaryStrip.belowTargetRevRiskFormatted}
-                </span>
-              </div>
-            </div>
-            <p className="text-[11px] text-text-secondary mt-0.5 flex items-center gap-1.5 flex-wrap">
-              <span>
-                {ratesTable.label} &middot; {ratesTable.asOf.slice(0, 10)}
-              </span>
-              {ratesStale && (
-                <Lozenge appearance="subtle" variant="warning" size="xs">
-                  Stale rates
-                </Lozenge>
+              {canViewRevenue && (
+                <RevenueFormulaPopover
+                  summaryTotalFormatted={summaryStrip.totalRevRiskFormatted}
+                  summaryBelowTargetFormatted={summaryStrip.belowTargetRevRiskFormatted}
+                  belowTargetCount={summaryStrip.belowTargetCount}
+                />
               )}
-              {summaryStrip.hasMissingRate && (
-                <Lozenge appearance="subtle" variant="danger" size="xs">
-                  Rate unavailable
-                </Lozenge>
-              )}
-            </p>
+            </div>
+            {!canViewRevenue ? (
+              <div className="py-2 flex items-center gap-2 text-xs text-text-muted">
+                <Lock className="w-4 h-4 text-text-muted" />
+                <div>
+                  <span className="font-semibold text-text-default block">Restricted</span>
+                  <span className="text-[11px]">Requires permission: service.revenue.view</span>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-1 pt-0.5">
+                  <div>
+                    <span className="text-[11px] text-text-muted block">
+                      Total exposure ({displayCurrency} / {summaryStrip.timeUnit}):
+                    </span>
+                    <span className="text-base sm:text-lg font-bold font-mono text-warning tracking-tight">
+                      {summaryStrip.totalRevRiskFormatted}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-text-muted block">
+                      Exposure in below-target services ({displayCurrency} / {summaryStrip.timeUnit}):
+                    </span>
+                    <span className="text-sm font-semibold font-mono text-danger">
+                      {summaryStrip.belowTargetRevRiskFormatted}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-[11px] text-text-secondary mt-0.5 flex items-center gap-1.5 flex-wrap">
+                  <span>
+                    {ratesTable.label} &middot; {ratesTable.asOf.slice(0, 10)}
+                  </span>
+                  {ratesStale && (
+                    <Lozenge appearance="subtle" variant="warning" size="xs">
+                      Stale rates
+                    </Lozenge>
+                  )}
+                  {summaryStrip.hasMissingRate && (
+                    <Lozenge appearance="subtle" variant="danger" size="xs">
+                      Rate unavailable
+                    </Lozenge>
+                  )}
+                </p>
+              </>
+            )}
           </div>
           <div className="w-10 h-10 rounded-lg bg-warning/10 border border-warning/20 text-warning flex items-center justify-center flex-shrink-0">
             <DollarSign className="w-5 h-5" />
@@ -833,31 +1030,53 @@ export function BusinessServicesView() {
                         </span>
                       </div>
 
-                      {/* Revenue Risk & Exposure with Tooltip (Priority 2, Item 5) */}
+                      {/* Revenue Risk & Exposure with Formula Popover & Provenance */}
                       <div>
                         <div className="flex items-center gap-1">
                           <span className="text-text-muted text-[11px]">Revenue Risk</span>
-                          <InfoHint
-                            title="Revenue Risk Calculation"
-                            concept="Estimated revenue lost per hour of outage based on transaction rates."
-                            whyItMatters="High revenue risk requires aggressive RTO failover automation."
-                          />
+                          {canViewRevenue && <RevenueFormulaPopover service={svc} />}
                         </div>
-                        <span className="font-bold text-warning block">
-                          {revDisplay ? revDisplay.formatted : "Not declared"}
-                        </span>
-                        {revDisplay && !revDisplay.rateAvailable && (
-                          <Lozenge appearance="subtle" variant="warning" size="xs" className="my-0.5">
-                            Rate unavailable
-                          </Lozenge>
-                        )}
-                        <span className="text-[10px] text-text-muted block">
-                          {rtoDisplay ? `${rtoDisplay.formatted} exposure over RTO` : "RTO not set"}
-                        </span>
-                        {revDisplay?.caption && (
-                          <span className="text-[10px] text-text-muted block truncate" title={revDisplay.caption}>
-                            {revDisplay.caption}
+                        {!canViewRevenue ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-text-muted mt-0.5">
+                            <Lock className="w-3 h-3" /> Restricted
                           </span>
+                        ) : revDisplay ? (
+                          <>
+                            <span className="font-bold text-warning block">
+                              {revDisplay.formatted}
+                            </span>
+                            {!revDisplay.rateAvailable && (
+                              <Lozenge appearance="subtle" variant="warning" size="xs" className="my-0.5">
+                                Rate unavailable
+                              </Lozenge>
+                            )}
+                            <span className="text-[10px] text-text-muted block">
+                              {rtoDisplay
+                                ? `${rtoDisplay.formatted} exposure over RTO`
+                                : svc.rtoMinutes === null
+                                ? "RTO not set"
+                                : "Exposure not computed"}
+                            </span>
+                            {revDisplay.caption && (
+                              <span
+                                className="text-[10px] text-text-muted block truncate"
+                                title={revDisplay.caption}
+                              >
+                                {revDisplay.caption}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <div className="space-y-1">
+                            <span className="font-semibold text-text-muted block">Not declared</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRequestRevenueFromOwner(svc)}
+                              className="text-[10px] font-semibold text-primary hover:underline"
+                            >
+                              Request value from owner
+                            </button>
+                          </div>
                         )}
                       </div>
 
@@ -1145,21 +1364,50 @@ export function BusinessServicesView() {
 
                       {/* Revenue Risk */}
                       <td className="px-3 py-3">
-                        <span className="font-mono font-semibold text-warning block">
-                          {revDisplay ? revDisplay.formatted : "Not declared"}
-                        </span>
-                        {revDisplay && !revDisplay.rateAvailable && (
-                          <Lozenge appearance="subtle" variant="warning" size="xs" className="my-0.5">
-                            Rate unavailable
-                          </Lozenge>
-                        )}
-                        <span className="text-[10px] text-text-muted block">
-                          {rtoDisplay ? `${rtoDisplay.formatted} over RTO` : "RTO not set"}
-                        </span>
-                        {revDisplay?.caption && (
-                          <span className="text-[10px] text-text-muted block truncate max-w-[200px]" title={revDisplay.caption}>
-                            {revDisplay.caption}
+                        {!canViewRevenue ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-text-muted">
+                            <Lock className="w-3 h-3" /> Restricted
                           </span>
+                        ) : revDisplay ? (
+                          <div>
+                            <div className="flex items-center gap-1">
+                              <span className="font-mono font-semibold text-warning">
+                                {revDisplay.formatted}
+                              </span>
+                              <RevenueFormulaPopover service={svc} />
+                            </div>
+                            {!revDisplay.rateAvailable && (
+                              <Lozenge appearance="subtle" variant="warning" size="xs" className="my-0.5">
+                                Rate unavailable
+                              </Lozenge>
+                            )}
+                            <span className="text-[10px] text-text-muted block">
+                              {rtoDisplay
+                                ? `${rtoDisplay.formatted} over RTO`
+                                : svc.rtoMinutes === null
+                                ? "RTO not set"
+                                : "Exposure unavailable"}
+                            </span>
+                            {revDisplay.caption && (
+                              <span
+                                className="text-[10px] text-text-muted block truncate max-w-[200px]"
+                                title={revDisplay.caption}
+                              >
+                                {revDisplay.caption}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div>
+                            <span className="font-semibold text-text-muted block">Not declared</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRequestRevenueFromOwner(svc)}
+                              className="text-[10px] font-semibold text-primary hover:underline"
+                            >
+                              Request value from owner
+                            </button>
+                          </div>
                         )}
                       </td>
 
@@ -1254,6 +1502,189 @@ export function BusinessServicesView() {
             </ModalFooter>
           }
         >
+          {/* Revenue Exposure Breakdown & Provenance */}
+          <div className="p-3.5 rounded-lg bg-sunken border border-border space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <DollarSign className="w-3.5 h-3.5 text-warning" />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted">
+                  Revenue Exposure Breakdown
+                </span>
+                {canViewRevenue && <RevenueFormulaPopover service={selectedServiceForModal} />}
+              </div>
+              {canViewRevenue && canEdit && !editingValuation && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setEditingValuation(true)}
+                >
+                  Edit Valuation &amp; SLA
+                </Button>
+              )}
+            </div>
+
+            {!canViewRevenue ? (
+              <div className="flex items-center gap-2 text-text-muted py-1">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Restricted (requires permission: service.revenue.view)</span>
+              </div>
+            ) : editingValuation ? (
+              <div className="p-3 rounded bg-surface border border-border space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <Input
+                    label="Revenue per hour"
+                    type="number"
+                    min={1}
+                    value={valAmount}
+                    onChange={(e) => setValAmount(e.target.value)}
+                  />
+                  <div>
+                    <label className="block text-[11px] font-semibold text-text-default mb-1">
+                      Currency *
+                    </label>
+                    <select
+                      value={valCurrency}
+                      onChange={(e) => setValCurrency(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded bg-sunken border border-border text-xs text-text-default"
+                    >
+                      {SUPPORTED_CURRENCIES.map((code) => (
+                        <option key={code} value={code}>
+                          {code} ({CURRENCY_METADATA[code].symbol})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-text-default mb-1">
+                      Source of figure
+                    </label>
+                    <select
+                      value={valSource}
+                      onChange={(e) => setValSource(e.target.value as RevenueFigureSource)}
+                      className="w-full px-2.5 py-1.5 rounded bg-sunken border border-border text-xs text-text-default"
+                    >
+                      <option value="Declared by owner">Declared by owner</option>
+                      <option value="Finance validated">Finance validated</option>
+                      <option value="Estimated">Estimated</option>
+                    </select>
+                  </div>
+                  <Input
+                    label="Valid from"
+                    type="date"
+                    value={valValidFrom}
+                    onChange={(e) => setValValidFrom(e.target.value)}
+                  />
+                  <Input
+                    label="RTO (minutes)"
+                    type="number"
+                    min={0}
+                    value={valRto}
+                    onChange={(e) => setValRto(e.target.value)}
+                  />
+                  <Input
+                    label="RPO (minutes)"
+                    type="number"
+                    min={0}
+                    value={valRpo}
+                    onChange={(e) => setValRpo(e.target.value)}
+                  />
+                </div>
+                {valError && <p className="text-[11px] text-danger font-medium">{valError}</p>}
+                <div className="flex items-center justify-end gap-2">
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => {
+                      setEditingValuation(false);
+                      setValError(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    onClick={() => handleSaveValuation(selectedServiceForModal)}
+                  >
+                    Save &amp; Log Audit
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              (() => {
+                const modalRev = selectedServiceForModal.revenueRisk.isKnown
+                  ? formatDisplayMoney(
+                      selectedServiceForModal.revenueRisk.sourceAmount,
+                      selectedServiceForModal.revenueRisk.sourceCurrency,
+                      { compact: false, unit: "hr" }
+                    )
+                  : null;
+                const modalRto =
+                  selectedServiceForModal.revenueRisk.isKnown &&
+                  selectedServiceForModal.rtoExposure !== null
+                    ? formatDisplayMoney(
+                        selectedServiceForModal.rtoExposure,
+                        selectedServiceForModal.revenueRisk.sourceCurrency,
+                        { compact: false }
+                      )
+                    : null;
+                const conf = getRevenueConfidenceMeta(selectedServiceForModal.revenueRisk.source);
+                return (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div className="p-2.5 rounded bg-surface border border-border">
+                        <span className="text-[11px] text-text-muted block">Per hour</span>
+                        <span className="font-mono font-bold text-warning text-sm">
+                          {modalRev ? modalRev.formatted : "Not declared"}
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded bg-surface border border-border">
+                        <span className="text-[11px] text-text-muted block">RTO window</span>
+                        <span className="font-mono font-bold text-text-default text-sm">
+                          {selectedServiceForModal.rtoFormatted}
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded bg-surface border border-border">
+                        <span className="text-[11px] text-text-muted block">Exposure over RTO</span>
+                        <span className="font-mono font-bold text-danger text-sm">
+                          {modalRto
+                            ? modalRto.formatted
+                            : selectedServiceForModal.rtoMinutes === null
+                            ? "Not set"
+                            : "Not declared"}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
+                      <span>
+                        Declared by{" "}
+                        <strong className="text-text-default">
+                          {selectedServiceForModal.revenueRisk.declaredBy}
+                        </strong>{" "}
+                        on <span className="font-mono">{selectedServiceForModal.revenueRisk.declaredAt}</span>
+                      </span>
+                      <Lozenge appearance="subtle" variant={conf.variant} size="xs">
+                        {conf.label}
+                      </Lozenge>
+                    </div>
+                    {modalRev?.caption && (
+                      <p className="text-[10px] font-mono text-text-muted">{modalRev.caption}</p>
+                    )}
+                    {!modalRev && (
+                      <button
+                        type="button"
+                        onClick={() => handleRequestRevenueFromOwner(selectedServiceForModal)}
+                        className="text-[11px] font-semibold text-primary hover:underline"
+                      >
+                        Request value from owner
+                      </button>
+                    )}
+                  </div>
+                );
+              })()
+            )}
+          </div>
+
           {/* Breakdown summary by class */}
           <div className="p-3.5 rounded-lg bg-sunken border border-border">
             <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block mb-2">

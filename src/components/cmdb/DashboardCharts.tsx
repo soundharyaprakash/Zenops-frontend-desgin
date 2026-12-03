@@ -41,6 +41,8 @@ import {
 import { getDashboardMetrics, HEALTH_BANDS, TRUST_TARGET, isBelowTarget } from "@/lib/dashboard/metrics";
 import { useLocationFilter } from "@/lib/location/location-context";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
+import { usePermission } from "@/components/rbac/usePermission";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
 
 export function DashboardCharts() {
   const {
@@ -59,6 +61,7 @@ export function DashboardCharts() {
   } = useCMDB();
   const { selectedLocationIds } = useLocationFilter();
   const { formatDisplayMoney, displayCurrency } = useDisplayCurrency();
+  const { allowed: canViewRevenue } = usePermission(PERMISSIONS.SERVICE_REVENUE_VIEW);
 
   const [triggeringSource, setTriggeringSource] = useState<string | null>(null);
   const [taskViewMode, setTaskViewMode] = useState<"categories" | "priorityList">("categories");
@@ -476,13 +479,16 @@ export function DashboardCharts() {
               <CardContent className="space-y-3.5">
                 {dashboardData.servicesHealth.map((svc) => {
                   const belowTarget = isBelowTarget(svc.score);
-                  const revDisplay = svc.revenueKnown
-                    ? formatDisplayMoney(svc.revenuePerHour, svc.sourceCurrency, {
-                        compact: true,
-                        unit: "hr",
-                      })
-                    : null;
-                  const revTooltip = revDisplay
+                  const revDisplay =
+                    canViewRevenue && svc.revenueKnown
+                      ? formatDisplayMoney(svc.revenuePerHour, svc.sourceCurrency, {
+                          compact: true,
+                          unit: "hr",
+                        })
+                      : null;
+                  const revTooltip = !canViewRevenue
+                    ? "Exposure: Restricted (requires service.revenue.view)"
+                    : revDisplay
                     ? `Exposure: ${revDisplay.formatted}${revDisplay.caption ? ` (${revDisplay.caption})` : ""}`
                     : "Exposure: Not declared";
 
@@ -496,13 +502,22 @@ export function DashboardCharts() {
                           <span className="text-xs text-text-muted font-mono">
                             ({svc.count} CIs)
                           </span>
-                          {revDisplay && (
+                          {!canViewRevenue ? (
                             <span
-                              className="hidden sm:inline-block text-[11px] font-mono text-text-secondary bg-sunken px-1.5 py-0.5 rounded border border-border/50"
+                              className="hidden sm:inline-block text-[10px] font-semibold text-text-muted bg-sunken px-1.5 py-0.5 rounded border border-border/50"
                               title={revTooltip}
                             >
-                              {revDisplay.formatted}
+                              Restricted
                             </span>
+                          ) : (
+                            revDisplay && (
+                              <span
+                                className="hidden sm:inline-block text-[11px] font-mono text-text-secondary bg-sunken px-1.5 py-0.5 rounded border border-border/50"
+                                title={revTooltip}
+                              >
+                                {revDisplay.formatted}
+                              </span>
+                            )
                           )}
                         </div>
                         <div className="flex items-center gap-1.5 flex-shrink-0">

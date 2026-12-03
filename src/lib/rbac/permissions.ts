@@ -38,6 +38,7 @@ export const PERMISSIONS = {
   // Observability & Auditing
   AUDIT_VIEW: "audit.view",
   DASHBOARD_VIEW: "dashboard.view",
+  SERVICE_REVENUE_VIEW: "service.revenue.view",
 
   // Attestation Management (Campaign creation, lifecycle, approvals, audit view)
   ATTESTATION_MANAGE: "attestation.manage",
@@ -207,6 +208,14 @@ export const PERMISSION_CATALOG: Record<PermissionKey, PermissionDefinition> = {
     category: "Reporting & Audit",
     description: "Access high-level CMDB health metrics, data quality scores, and aggregated KPIs.",
     riskLevel: "Low",
+    requiresAudit: false,
+  },
+  [PERMISSIONS.SERVICE_REVENUE_VIEW]: {
+    key: PERMISSIONS.SERVICE_REVENUE_VIEW,
+    label: "View Service Revenue & Financial Exposure",
+    category: "Reporting & Audit",
+    description: "Read declared hourly revenue, FX-converted downtime exposure, and RTO financial impact on Business Services.",
+    riskLevel: "Medium",
     requiresAudit: false,
   },
   [PERMISSIONS.ATTESTATION_MANAGE]: {

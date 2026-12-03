@@ -445,8 +445,8 @@ assert(
     dashAfterManual.servicesHealth.some((s) => s.id === "CI-9001") &&
     intranetService !== undefined &&
     intranetService.revenueRisk.formatted === "Not declared" &&
-    intranetService.rtoFormatted === "-",
-  "3.1 manual-add-flows-everywhere: manual Business Service CI links sourceId='manual', drives /services & dashboard, and shows '-'/'Not declared' for unknown CI fields",
+    intranetService.rtoFormatted === "Not set",
+  "3.1 manual-add-flows-everywhere: manual Business Service CI links sourceId='manual', drives /services & dashboard, and shows 'Not set'/'Not declared' for unknown CI fields",
   {
     partnerRev: partnerService?.revenueRisk.formatted,
     partnerRto: partnerService?.rtoFormatted,

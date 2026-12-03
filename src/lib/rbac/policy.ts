@@ -320,7 +320,11 @@ export function can(
     user.role.toLowerCase().includes("executive") ||
     user.role.toLowerCase().includes("report");
 
-  if (isExecutiveOnly && permission !== PERMISSIONS.DASHBOARD_VIEW) {
+  if (
+    isExecutiveOnly &&
+    permission !== PERMISSIONS.DASHBOARD_VIEW &&
+    permission !== PERMISSIONS.SERVICE_REVENUE_VIEW
+  ) {
     return logAndReturn({
       allowed: false,
       reason: "Executive role has visibility into high-level dashboard KPIs only; individual CI records and write actions are restricted.",

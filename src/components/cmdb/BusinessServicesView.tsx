@@ -73,6 +73,9 @@ import {
   getRevenueConfidenceMeta,
 } from "@/components/cmdb/services/RevenueFormulaPopover";
 import { ServiceDetailDrawer } from "@/components/cmdb/services/ServiceDetailDrawer";
+import { ServiceInsightsBar } from "@/components/cmdb/services/ServiceInsightsBar";
+import { CICountHoverPreview } from "@/components/cmdb/services/CICountHoverPreview";
+import { useCopilot } from "@/components/copilot/CopilotProvider";
 import { RevenueFigureSource } from "@/types/cmdb";
 import {
   TRUST_TARGET,
@@ -89,6 +92,12 @@ export function BusinessServicesView() {
   const { filteredCIsByLocation } = useLocationFilter();
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
   const { allowed: canViewRevenue } = usePermission(PERMISSIONS.SERVICE_REVENUE_VIEW);
+  const { open: openCopilot, sendMessage: sendCopilotMessage } = useCopilot();
+
+  const handleAskCopilot = (svc: ServiceRecord) => {
+    openCopilot();
+    void sendCopilotMessage(`Why is ${svc.canonicalName} trust score ${svc.trustScore}?`);
+  };
   const {
     displayCurrency,
     compactNumbers,
@@ -953,6 +962,21 @@ export function BusinessServicesView() {
         </span>
       </div>
 
+      {/* Phase 4: Needs Attention + Collapsible Risk Heatmap + Outage Impact Simulator */}
+      <ServiceInsightsBar
+        allServices={allServices}
+        canViewRevenue={canViewRevenue}
+        activeTierFilter={tierFilter}
+        activeBandFilter={bandFilter}
+        onSelectHeatmapCell={(tier, bandLabel) => {
+          setSavedView("all");
+          setTierFilter(tier);
+          setBandFilter(bandLabel);
+        }}
+        onInspectService={(svc) => setDrawerServiceId(svc.id)}
+        onRequestRevenue={handleRequestRevenueFromOwner}
+      />
+
       {/* ------------------------------------------------------------------- */}
       {/* FILTER, SAVED VIEWS & TABLE TOOLBAR */}
       {/* ------------------------------------------------------------------- */}
@@ -1589,14 +1613,16 @@ export function BusinessServicesView() {
                       </div>
                     </div>
 
-                    {/* Dependent CIs (Clickable -> Opens class breakdown modal - Priority 4, Item 18) */}
+                    {/* Dependent CIs (Hover shows blast radius preview; click opens breakdown modal) */}
                     <div className="p-2.5 rounded-md bg-surface border border-border flex items-center justify-between">
-                      <div>
-                        <span className="text-[11px] text-text-muted block">Dependent CIs</span>
-                        <span className="font-mono font-bold text-sm text-text-default">
-                          {svc.ciCount} Mapped Nodes
-                        </span>
-                      </div>
+                      <CICountHoverPreview service={svc}>
+                        <div className="cursor-help">
+                          <span className="text-[11px] text-text-muted block">Dependent CIs</span>
+                          <span className="font-mono font-bold text-sm text-text-default">
+                            {svc.ciCount} Mapped Nodes
+                          </span>
+                        </div>
+                      </CICountHoverPreview>
                       <Button
                         size="xs"
                         variant="secondary"
@@ -1679,22 +1705,31 @@ export function BusinessServicesView() {
                 </div>
 
                 {/* Card Footer Actions (RBAC Readiness: Grouped actions) */}
-                <div className="p-4 pt-3 border-t border-border bg-sunken/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-                  {/* Open Impact Map Button (Priority 2, Item 9) */}
-                  <Link
-                    href={`/relationships?ci=${svc.id}`}
-                    title={`Open dependency impact graph for ${svc.canonicalName}`}
-                    className="flex-1 sm:flex-initial"
-                  >
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      rightIcon={<Network className="w-3.5 h-3.5 text-primary" />}
-                      className="border border-border/80 hover:border-primary/60 font-semibold w-full sm:w-auto"
+                <div className="p-4 pt-3 border-t border-border bg-sunken/10 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <Link
+                      href={`/relationships?ci=${svc.id}`}
+                      title={`Open dependency impact graph for ${svc.canonicalName}`}
                     >
-                      Open impact map
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        rightIcon={<Network className="w-3.5 h-3.5 text-primary" />}
+                        className="border border-border/80 hover:border-primary/60 font-semibold"
+                      >
+                        Open impact map
+                      </Button>
+                    </Link>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      leftIcon={<Sparkles className="w-3 h-3 text-primary" />}
+                      onClick={() => handleAskCopilot(svc)}
+                      title={`Ask ZenOps Copilot why ${svc.canonicalName} has score ${svc.trustScore}`}
+                    >
+                      Ask Copilot
                     </Button>
-                  </Link>
+                  </div>
 
                   {/* Remediation Actions for Below-Target Services (Priority 4, Item 19) */}
                   {belowTarget && (
@@ -1957,13 +1992,15 @@ export function BusinessServicesView() {
 
                             {visibleColumns.dependentCIs && (
                               <td className={cn("px-3", padY)} onClick={(e) => e.stopPropagation()}>
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedServiceForModal(svc)}
-                                  className="font-mono font-semibold text-primary hover:underline"
-                                >
-                                  {svc.ciCount} CIs
-                                </button>
+                                <CICountHoverPreview service={svc}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedServiceForModal(svc)}
+                                    className="font-mono font-semibold text-primary hover:underline"
+                                  >
+                                    {svc.ciCount} CIs
+                                  </button>
+                                </CICountHoverPreview>
                               </td>
                             )}
 
@@ -2080,6 +2117,14 @@ export function BusinessServicesView() {
                             {/* Actions */}
                             <td className={cn("px-4 text-right", padY)} onClick={(e) => e.stopPropagation()}>
                               <div className="flex items-center justify-end gap-1.5">
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  onClick={() => handleAskCopilot(svc)}
+                                  title={`Ask Copilot about ${svc.canonicalName}`}
+                                >
+                                  <Sparkles className="w-3 h-3 text-primary" />
+                                </Button>
                                 <Link href={`/relationships?ci=${svc.id}`} title="Open impact map">
                                   <Button
                                     size="xs"
@@ -2438,6 +2483,7 @@ export function BusinessServicesView() {
         ownerCounts={ownerCounts}
         onRequestRevenue={handleRequestRevenueFromOwner}
         onOpenBreakdownModal={(svc) => setSelectedServiceForModal(svc)}
+        onAskCopilot={handleAskCopilot}
       />
     </div>
   );

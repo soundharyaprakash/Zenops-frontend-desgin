@@ -288,9 +288,9 @@ export function BusinessServicesView() {
   const [visibleColumns, setVisibleColumns] = useState<Record<string, boolean>>({
     tier: true,
     businessUnit: true,
-    environment: true,
+    environment: false,
     trustScore: true,
-    targetStatus: true,
+    targetStatus: false,
     dependentCIs: true,
     revenueRisk: true,
     rtoRpo: true,
@@ -1007,7 +1007,7 @@ export function BusinessServicesView() {
       {/* ------------------------------------------------------------------- */}
       {/* SUMMARY STRIP AT TOP (4 KPI Tiles)                                  */}
       {/* ------------------------------------------------------------------- */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
         {/* Metric 1: Below-Target Status */}
         <Card className="p-4 bg-surface border-border flex items-center justify-between shadow-card">
           <div className="space-y-1">
@@ -1857,7 +1857,7 @@ export function BusinessServicesView() {
           </Button>
         </Card>
       ) : viewMode === "cards" ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
           {filteredServices.map((svc) => {
             const belowTarget = isBelowTarget(svc.trustScore);
             const bizCount = ownerCounts.get(svc.businessOwner.name) || 0;
@@ -1876,17 +1876,17 @@ export function BusinessServicesView() {
               <Card
                 key={svc.id}
                 className={cn(
-                  "bg-surface border-border transition-all flex flex-col justify-between shadow-card hover:shadow-raised duration-200",
+                  "bg-surface border-border transition-all flex flex-col justify-between shadow-card hover:shadow-raised duration-200 min-w-0 overflow-hidden",
                   belowTarget && "border-warning/50 dark:border-warning/40"
                 )}
               >
-                <div className="space-y-3.5">
+                <div className="space-y-3.5 min-w-0">
                   {/* Top Card Header */}
-                  <CardHeader className="pb-3 border-b border-border/50 bg-sunken/20">
+                  <CardHeader className="flex-col items-stretch justify-start gap-2.5 p-4 sm:p-5 pb-3 border-b border-border/50 bg-sunken/20">
                     <div className="flex items-start justify-between gap-3">
-                      <div className="space-y-1 min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono text-xs text-text-muted">{svc.id}</span>
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-[11px] text-text-muted">{svc.id}</span>
                           <Lozenge
                             appearance="bold"
                             variant={
@@ -1900,7 +1900,7 @@ export function BusinessServicesView() {
                           >
                             {svc.tierLabel}
                           </Lozenge>
-                          <span className="text-[10px] font-semibold text-text-muted bg-sunken px-1.5 py-0.5 rounded border border-border/60">
+                          <span className="text-[10px] font-semibold text-text-muted bg-sunken px-1.5 py-0.5 rounded border border-border/60 whitespace-nowrap">
                             {svc.environment}
                           </span>
                           <Lozenge
@@ -1913,7 +1913,7 @@ export function BusinessServicesView() {
                         </div>
 
                         {/* Canonical Service Name (Priority 1, Item 2) */}
-                        <CardTitle className="text-base font-bold text-text-default truncate pt-0.5">
+                        <CardTitle className="text-base font-bold text-text-default truncate">
                           {svc.canonicalName}
                         </CardTitle>
                         <CardDescription className="text-xs line-clamp-2">
@@ -1921,14 +1921,13 @@ export function BusinessServicesView() {
                         </CardDescription>
                       </div>
 
-                      {/* Larger Score Ring with Health Band text label beside it (Priority 4, Item 17) */}
+                      {/* Score Ring + Health Band */}
                       <div className="flex flex-col items-center flex-shrink-0 select-none">
-                        <TrustScoreRing score={svc.trustScore} size="lg" showLabel={false} />
+                        <TrustScoreRing score={svc.trustScore} size="md" showLabel={false} />
                         <div className="text-center mt-1 space-y-0.5">
-                          <span className="font-mono text-xs font-bold text-text-default block">
+                          <span className="font-mono text-xs font-bold text-text-default block tabular-nums">
                             {svc.trustScore}%
                           </span>
-                          {/* Band name shown on every service (Priority 1, Item 4) */}
                           <Lozenge
                             appearance="bold"
                             variant={svc.band.lozengeVariant}
@@ -1940,10 +1939,12 @@ export function BusinessServicesView() {
                       </div>
                     </div>
 
-                      {/* Score as of timestamp & Health Band + Target Status */}
-                    <div className="pt-1.5 flex items-center justify-between text-[10px] text-text-muted border-t border-border/40 mt-2">
-                      <span>Score as of: {svc.scoreAsOf.slice(0, 10)}</span>
-                      <div className="flex items-center gap-1.5">
+                    {/* Score as of timestamp & Target Status + Inspect */}
+                    <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted border-t border-border/40">
+                      <span className="whitespace-nowrap font-mono">
+                        Score as of: {svc.scoreAsOf.slice(0, 10)}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
                         <Lozenge
                           appearance={belowTarget ? "bold" : "subtle"}
                           variant={svc.targetStatus.variant}
@@ -1954,7 +1955,7 @@ export function BusinessServicesView() {
                         <button
                           type="button"
                           onClick={() => setDrawerServiceId(svc.id)}
-                          className="text-primary font-semibold hover:underline"
+                          className="text-primary font-semibold hover:underline whitespace-nowrap"
                         >
                           Inspect
                         </button>
@@ -1962,7 +1963,7 @@ export function BusinessServicesView() {
                     </div>
                   </CardHeader>
 
-                  <CardContent className="space-y-3.5 text-xs px-4 sm:px-5">
+                  <CardContent className="space-y-3 text-xs px-4 sm:px-5 pt-0">
                     {/* Owner Warning for Tier 0-1 services if missing */}
                     {svc.hasOwnerWarning && (
                       <div className="p-2 rounded bg-warning/10 border border-warning/30 flex items-center gap-2 text-warning font-semibold text-[11px]">
@@ -1972,7 +1973,7 @@ export function BusinessServicesView() {
                     )}
 
                     {/* Business Unit & Capability */}
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-text-secondary">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-text-secondary">
                       <span className="truncate">
                         BU: <strong className="text-text-default">{svc.businessUnit}</strong>
                       </span>
@@ -1980,24 +1981,24 @@ export function BusinessServicesView() {
                     </div>
 
                     {/* Operational & Risk Matrix */}
-                    <div className="grid grid-cols-2 gap-2.5 p-3 rounded-md bg-sunken border border-border/60 text-xs">
-                      {/* RTO & RPO as two labelled values */}
-                      <div className="space-y-0.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-md bg-sunken border border-border/60 text-xs">
+                      {/* RTO & RPO */}
+                      <div className="space-y-0.5 min-w-0">
                         <span className="text-text-muted text-[11px] block">Recovery Targets</span>
-                        <div className="font-semibold font-mono text-text-default text-[11px]">
+                        <div className="font-semibold font-mono text-text-default text-[11px] whitespace-nowrap">
                           <span className="text-text-muted font-sans">RTO: </span>
                           {svc.rtoFormatted}
                         </div>
-                        <div className="font-semibold font-mono text-text-default text-[11px]">
+                        <div className="font-semibold font-mono text-text-default text-[11px] whitespace-nowrap">
                           <span className="text-text-muted font-sans">RPO: </span>
                           {svc.rpoFormatted}
                         </div>
                       </div>
 
-                      {/* Revenue Risk & Exposure with Formula Popover & Provenance */}
-                      <div>
+                      {/* Revenue Risk & Exposure */}
+                      <div className="min-w-0">
                         <div className="flex items-center gap-1">
-                          <span className="text-text-muted text-[11px]">Revenue Risk</span>
+                          <span className="text-text-muted text-[11px] whitespace-nowrap">Revenue Risk</span>
                           {canViewRevenue && <RevenueFormulaPopover service={svc} />}
                         </div>
                         {!canViewRevenue ? (
@@ -2008,7 +2009,7 @@ export function BusinessServicesView() {
                           <>
                             <span
                               data-testid={`card-revenue-${svc.id}`}
-                              className="font-bold font-mono tabular-nums text-warning block"
+                              className="font-bold font-mono tabular-nums text-warning block whitespace-nowrap truncate"
                             >
                               {revDisplay.formatted}
                             </span>
@@ -2017,7 +2018,7 @@ export function BusinessServicesView() {
                                 Rate unavailable
                               </Lozenge>
                             )}
-                            <span className="text-[10px] text-text-muted block tabular-nums">
+                            <span className="text-[10px] text-text-muted block tabular-nums truncate">
                               {rtoDisplay
                                 ? `${rtoDisplay.formatted} exposure over RTO`
                                 : svc.rtoMinutes === null
@@ -2048,7 +2049,7 @@ export function BusinessServicesView() {
                       </div>
 
                       {/* Business Owner */}
-                      <div>
+                      <div className="min-w-0">
                         <span className="text-text-muted text-[11px] block">Business Owner</span>
                         <div className="font-medium text-text-default truncate">
                           <span>{svc.businessOwner.name}</span>
@@ -2068,7 +2069,7 @@ export function BusinessServicesView() {
                       </div>
 
                       {/* Service / Technical Owner */}
-                      <div>
+                      <div className="min-w-0">
                         <span className="text-text-muted text-[11px] block">Service Owner</span>
                         <div className="font-medium text-text-default truncate">
                           <span>{svc.technicalOwner.name}</span>
@@ -2089,11 +2090,11 @@ export function BusinessServicesView() {
                     </div>
 
                     {/* Dependent CIs (Hover shows blast radius preview; click opens breakdown modal) */}
-                    <div className="p-2.5 rounded-md bg-surface border border-border flex items-center justify-between">
-                      <CICountHoverPreview service={svc}>
-                        <div className="cursor-help">
+                    <div className="p-2.5 rounded-md bg-surface border border-border flex items-center justify-between gap-2">
+                      <CICountHoverPreview service={svc} canViewRevenue={canViewRevenue}>
+                        <div className="cursor-help min-w-0">
                           <span className="text-[11px] text-text-muted block">Dependent CIs</span>
-                          <span className="font-mono font-bold text-sm text-text-default">
+                          <span className="font-mono font-bold text-sm text-text-default whitespace-nowrap">
                             {svc.ciCount} Mapped Nodes
                           </span>
                         </div>
@@ -2103,7 +2104,7 @@ export function BusinessServicesView() {
                         variant="secondary"
                         onClick={() => setSelectedServiceForModal(svc)}
                         rightIcon={<ArrowRight className="w-3 h-3" />}
-                        className="text-[11px]"
+                        className="text-[11px] shrink-0"
                       >
                         Breakdown
                       </Button>
@@ -2234,37 +2235,110 @@ export function BusinessServicesView() {
           {/* Responsive mobile list under md */}
           <div className="grid grid-cols-1 gap-3 md:hidden">
             {paginatedServices.map((svc) => {
+              const belowTarget = isBelowTarget(svc.trustScore);
               const revDisplay = svc.revenueRisk.isKnown
                 ? formatDisplayMoney(svc.revenueRisk.sourceAmount, svc.revenueRisk.sourceCurrency, {
                     unit: "hr",
                   })
                 : null;
+              const rtoDisplay =
+                svc.revenueRisk.isKnown && svc.rtoExposure !== null
+                  ? formatDisplayMoney(svc.rtoExposure, svc.revenueRisk.sourceCurrency)
+                  : null;
               return (
                 <Card
                   key={svc.id}
                   onClick={() => setDrawerServiceId(svc.id)}
-                  className="p-3.5 bg-surface border-border space-y-2 cursor-pointer"
+                  className={cn(
+                    "p-3.5 bg-surface border-border space-y-2.5 cursor-pointer overflow-hidden",
+                    belowTarget && "border-warning/50"
+                  )}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-bold text-sm truncate">{svc.canonicalName}</p>
-                      <span className="text-[11px] text-text-muted font-mono">
-                        {svc.id} &middot; {svc.tierLabel} &middot; {svc.businessUnit}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                        <span className="text-[11px] text-text-muted font-mono">{svc.id}</span>
+                        <Lozenge
+                          appearance="bold"
+                          variant={svc.tier === 0 ? "danger" : svc.tier === 1 ? "warning" : "info"}
+                          size="xs"
+                        >
+                          {svc.tierLabel}
+                        </Lozenge>
+                        <span className="text-[10px] text-text-muted">{svc.environment}</span>
+                      </div>
+                      <p className="font-bold text-sm text-text-default truncate">{svc.canonicalName}</p>
+                      <span className="text-[11px] text-text-muted truncate block">
+                        {svc.businessUnit} &middot; {svc.businessOwner.name}
                       </span>
                     </div>
-                    <Lozenge appearance="bold" variant={svc.band.lozengeVariant} size="xs">
-                      {svc.trustScore}% {svc.band.label}
-                    </Lozenge>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <Lozenge appearance="bold" variant={svc.band.lozengeVariant} size="xs">
+                        {svc.trustScore}% {svc.band.label}
+                      </Lozenge>
+                      <Lozenge
+                        appearance={belowTarget ? "bold" : "subtle"}
+                        variant={svc.targetStatus.variant}
+                        size="xs"
+                      >
+                        {svc.targetStatus.label}
+                      </Lozenge>
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between text-xs text-text-secondary">
-                    <span>{svc.ciCount} CIs</span>
-                    <span className="font-mono font-semibold text-warning tabular-nums">
-                      {!canViewRevenue
-                        ? "Restricted"
-                        : revDisplay
-                        ? revDisplay.formatted
-                        : "Not declared"}
-                    </span>
+
+                  <div className="grid grid-cols-2 gap-2 p-2.5 rounded-md bg-sunken border border-border/60 text-xs">
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-text-muted block">Revenue Risk</span>
+                      <span className="font-mono font-semibold text-warning tabular-nums block truncate">
+                        {!canViewRevenue
+                          ? "Restricted"
+                          : revDisplay
+                          ? revDisplay.formatted
+                          : "Not declared"}
+                      </span>
+                      {canViewRevenue && rtoDisplay && (
+                        <span className="text-[10px] text-text-muted block truncate tabular-nums">
+                          {rtoDisplay.formatted} over RTO
+                        </span>
+                      )}
+                      {canViewRevenue && revDisplay?.caption && (
+                        <span className="text-[10px] text-text-muted block truncate tabular-nums">
+                          {revDisplay.caption}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-text-muted block">RTO / RPO</span>
+                      <span className="font-mono text-[11px] text-text-default block whitespace-nowrap">
+                        RTO: {svc.rtoFormatted}
+                      </span>
+                      <span className="font-mono text-[11px] text-text-default block whitespace-nowrap">
+                        RPO: {svc.rpoFormatted}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex items-center justify-between gap-2 pt-1 text-xs"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedServiceForModal(svc)}
+                      className="font-mono font-semibold text-primary hover:underline whitespace-nowrap"
+                    >
+                      {svc.ciCount} CIs &middot; Breakdown
+                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Link href={`/relationships?ci=${svc.id}`}>
+                        <Button size="xs" variant="secondary" className="border border-border">
+                          Map
+                        </Button>
+                      </Link>
+                      <Button size="xs" variant="outline" onClick={() => setDrawerServiceId(svc.id)}>
+                        Inspect
+                      </Button>
+                    </div>
                   </div>
                 </Card>
               );
@@ -2275,9 +2349,9 @@ export function BusinessServicesView() {
           <Card className="hidden md:block bg-surface border-border shadow-card overflow-hidden">
             <div className="overflow-x-auto max-h-[680px]">
               <table className="w-full text-xs text-left divide-y divide-border/60">
-                <thead className="sticky top-0 z-10 bg-sunken text-text-muted uppercase text-[10px] font-semibold tracking-wider shadow-2xs">
+                <thead className="sticky top-0 z-10 bg-sunken text-text-muted uppercase text-[10px] font-semibold tracking-wider shadow-2xs whitespace-nowrap">
                   <tr>
-                    <th className="pl-3 pr-1 py-3 w-8">
+                    <th className="pl-3 pr-1 py-2.5 w-7">
                       <input
                         type="checkbox"
                         aria-label="Select all visible services"
@@ -2296,18 +2370,18 @@ export function BusinessServicesView() {
                         className="rounded border-border text-primary cursor-pointer"
                       />
                     </th>
-                    <th className="px-3 py-3">Service Name &amp; ID</th>
-                    {visibleColumns.tier && <th className="px-3 py-3">Tier</th>}
-                    {visibleColumns.businessUnit && <th className="px-3 py-3">Business Unit</th>}
-                    {visibleColumns.environment && <th className="px-3 py-3">Environment</th>}
-                    {visibleColumns.trustScore && <th className="px-3 py-3">Trust Score</th>}
-                    {visibleColumns.targetStatus && <th className="px-3 py-3">Target Status</th>}
-                    {visibleColumns.dependentCIs && <th className="px-3 py-3">Dependent CIs</th>}
-                    {visibleColumns.revenueRisk && <th className="px-3 py-3">Revenue Risk</th>}
-                    {visibleColumns.rtoRpo && <th className="px-3 py-3">RTO / RPO</th>}
-                    {visibleColumns.owners && <th className="px-3 py-3">Owners (Biz / Service)</th>}
-                    {visibleColumns.lifecycle && <th className="px-3 py-3">Lifecycle &amp; Support</th>}
-                    <th className="px-4 py-3 text-right">Actions</th>
+                    <th className="px-2 py-2.5">Service</th>
+                    {visibleColumns.tier && <th className="px-2 py-2.5">Tier</th>}
+                    {visibleColumns.businessUnit && <th className="px-2 py-2.5">Business Unit</th>}
+                    {visibleColumns.environment && <th className="px-2 py-2.5">Environment</th>}
+                    {visibleColumns.trustScore && <th className="px-2 py-2.5">Trust Score</th>}
+                    {visibleColumns.targetStatus && <th className="px-2 py-2.5">Target</th>}
+                    {visibleColumns.dependentCIs && <th className="px-2 py-2.5">CIs</th>}
+                    {visibleColumns.revenueRisk && <th className="px-2 py-2.5">Revenue Risk</th>}
+                    {visibleColumns.rtoRpo && <th className="px-2 py-2.5">RTO / RPO</th>}
+                    {visibleColumns.owners && <th className="px-2 py-2.5">Owners</th>}
+                    {visibleColumns.lifecycle && <th className="px-2 py-2.5">Lifecycle</th>}
+                    <th className="px-2 py-2.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/40">
@@ -2328,7 +2402,7 @@ export function BusinessServicesView() {
                         const bizCount = ownerCounts.get(svc.businessOwner.name) || 0;
                         const techCount = ownerCounts.get(svc.technicalOwner.name) || 0;
                         const isSelected = selectedServiceIds.includes(svc.id);
-                        const padY = density === "compact" ? "py-1.5" : "py-3";
+                        const padY = density === "compact" ? "py-2" : "py-3";
                         const revDisplay = svc.revenueRisk.isKnown
                           ? formatDisplayMoney(
                               svc.revenueRisk.sourceAmount,
@@ -2346,7 +2420,7 @@ export function BusinessServicesView() {
                             key={svc.id}
                             onClick={() => setDrawerServiceId(svc.id)}
                             className={cn(
-                              "hover:bg-sunken/60 transition-colors cursor-pointer",
+                              "hover:bg-sunken/60 transition-colors cursor-pointer align-middle",
                               belowTarget && "bg-warning/[0.02]",
                               isSelected && "bg-primary/5"
                             )}
@@ -2370,19 +2444,19 @@ export function BusinessServicesView() {
                             </td>
 
                             {/* Name & ID */}
-                            <td className={cn("px-3 font-medium text-text-default", padY)}>
+                            <td className={cn("px-2 font-medium text-text-default max-w-[155px]", padY)}>
                               <div className="space-y-0.5">
-                                <p className="font-semibold text-text-default truncate max-w-[190px]">
+                                <p className="font-semibold text-text-default truncate" title={svc.canonicalName}>
                                   {svc.canonicalName}
                                 </p>
-                                <span className="font-mono text-[10px] text-text-muted">
-                                  {svc.id}
+                                <span className="font-mono text-[10px] text-text-muted whitespace-nowrap block">
+                                  {svc.id} &middot; {svc.environment}
                                 </span>
                               </div>
                             </td>
 
                             {visibleColumns.tier && (
-                              <td className={cn("px-3", padY)}>
+                              <td className={cn("px-2 whitespace-nowrap", padY)}>
                                 <Lozenge
                                   appearance="bold"
                                   variant={
@@ -2396,18 +2470,18 @@ export function BusinessServicesView() {
                             )}
 
                             {visibleColumns.businessUnit && (
-                              <td className={cn("px-3", padY)}>
-                                <span className="font-medium text-text-default block truncate max-w-[140px]">
+                              <td className={cn("px-2 max-w-[120px]", padY)}>
+                                <span className="font-medium text-text-default block truncate" title={svc.businessUnit}>
                                   {svc.businessUnit}
                                 </span>
-                                <span className="text-[10px] text-text-muted block truncate max-w-[140px]">
+                                <span className="text-[10px] text-text-muted block truncate" title={svc.businessCapability}>
                                   {svc.businessCapability}
                                 </span>
                               </td>
                             )}
 
                             {visibleColumns.environment && (
-                              <td className={cn("px-3", padY)}>
+                              <td className={cn("px-2.5 whitespace-nowrap", padY)}>
                                 <span className="text-[11px] font-medium text-text-secondary bg-sunken px-2 py-0.5 rounded border border-border/60">
                                   {svc.environment}
                                 </span>
@@ -2415,7 +2489,7 @@ export function BusinessServicesView() {
                             )}
 
                             {visibleColumns.trustScore && (
-                              <td className={cn("px-3", padY)}>
+                              <td className={cn("px-2 whitespace-nowrap", padY)}>
                                 <div className="flex items-center gap-2">
                                   <TrustScoreRing
                                     score={svc.trustScore}
@@ -2424,7 +2498,7 @@ export function BusinessServicesView() {
                                   />
                                   <div className="space-y-0.5">
                                     <div className="flex items-center gap-1">
-                                      <span className="font-mono font-bold text-text-default">
+                                      <span className="font-mono font-bold text-text-default tabular-nums">
                                         {svc.trustScore}%
                                       </span>
                                       <Lozenge
@@ -2436,14 +2510,24 @@ export function BusinessServicesView() {
                                       </Lozenge>
                                     </div>
                                     <div className="flex items-center gap-1.5 text-[10px] text-text-muted">
-                                      <span>As of {svc.scoreAsOf.slice(0, 10)}</span>
-                                      <svg width="36" height="10" className="overflow-visible">
+                                      <span className="font-mono">{svc.scoreAsOf.slice(0, 10)}</span>
+                                      {!visibleColumns.targetStatus && (
+                                        <span
+                                          className={cn(
+                                            "font-semibold",
+                                            belowTarget ? "text-danger" : "text-success"
+                                          )}
+                                        >
+                                          &bull; {belowTarget ? "Below" : "Target met"}
+                                        </span>
+                                      )}
+                                      <svg width="28" height="10" className="overflow-visible shrink-0 hidden xl:block">
                                         <polyline
                                           fill="none"
                                           stroke={svc.band.color}
                                           strokeWidth="1.5"
                                           points={svc.liveContext.scoreTrend
-                                            .map((val, i) => `${i * 5},${10 - ((val - 40) / 60) * 8}`)
+                                            .map((val, i) => `${i * 4},${10 - ((val - 40) / 60) * 8}`)
                                             .join(" ")}
                                         />
                                       </svg>
@@ -2454,7 +2538,7 @@ export function BusinessServicesView() {
                             )}
 
                             {visibleColumns.targetStatus && (
-                              <td className={cn("px-3", padY)}>
+                              <td className={cn("px-2.5 whitespace-nowrap", padY)}>
                                 <Lozenge
                                   appearance={belowTarget ? "bold" : "subtle"}
                                   variant={svc.targetStatus.variant}
@@ -2466,7 +2550,7 @@ export function BusinessServicesView() {
                             )}
 
                             {visibleColumns.dependentCIs && (
-                              <td className={cn("px-3", padY)} onClick={(e) => e.stopPropagation()}>
+                              <td className={cn("px-2 whitespace-nowrap", padY)} onClick={(e) => e.stopPropagation()}>
                                 <CICountHoverPreview service={svc} canViewRevenue={canViewRevenue}>
                                   <button
                                     type="button"
@@ -2480,9 +2564,9 @@ export function BusinessServicesView() {
                             )}
 
                             {visibleColumns.revenueRisk && (
-                              <td className={cn("px-3", padY)} onClick={(e) => e.stopPropagation()}>
+                              <td className={cn("px-2 max-w-[155px]", padY)} onClick={(e) => e.stopPropagation()}>
                                 {!canViewRevenue ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-text-muted">
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-text-muted whitespace-nowrap">
                                     <Lock className="w-3 h-3" /> Restricted
                                   </span>
                                 ) : revDisplay ? (
@@ -2490,7 +2574,7 @@ export function BusinessServicesView() {
                                     <div className="flex items-center gap-1">
                                       <span
                                         data-testid={`table-revenue-${svc.id}`}
-                                        className="font-mono font-semibold text-warning tabular-nums"
+                                        className="font-mono font-semibold text-warning tabular-nums whitespace-nowrap"
                                       >
                                         {revDisplay.formatted}
                                       </span>
@@ -2506,7 +2590,7 @@ export function BusinessServicesView() {
                                         Rate unavailable
                                       </Lozenge>
                                     )}
-                                    <span className="text-[10px] text-text-muted block tabular-nums">
+                                    <span className="text-[10px] text-text-muted block tabular-nums whitespace-nowrap truncate">
                                       {rtoDisplay
                                         ? `${rtoDisplay.formatted} over RTO`
                                         : svc.rtoMinutes === null
@@ -2515,7 +2599,7 @@ export function BusinessServicesView() {
                                     </span>
                                     {revDisplay.caption && (
                                       <span
-                                        className="text-[10px] text-text-muted block truncate max-w-[210px] tabular-nums"
+                                        className="text-[10px] text-text-muted block truncate tabular-nums"
                                         title={revDisplay.caption}
                                       >
                                         {revDisplay.caption}
@@ -2524,15 +2608,15 @@ export function BusinessServicesView() {
                                   </div>
                                 ) : (
                                   <div>
-                                    <span className="font-semibold text-text-muted block">
+                                    <span className="font-semibold text-text-muted block whitespace-nowrap">
                                       Not declared
                                     </span>
                                     <button
                                       type="button"
                                       onClick={() => handleRequestRevenueFromOwner(svc)}
-                                      className="text-[10px] font-semibold text-primary hover:underline"
+                                      className="text-[10px] font-semibold text-primary hover:underline whitespace-nowrap"
                                     >
-                                      Request value from owner
+                                      Request value
                                     </button>
                                   </div>
                                 )}
@@ -2540,7 +2624,7 @@ export function BusinessServicesView() {
                             )}
 
                             {visibleColumns.rtoRpo && (
-                              <td className={cn("px-3 font-mono text-[11px]", padY)}>
+                              <td className={cn("px-2 font-mono text-[11px] whitespace-nowrap", padY)}>
                                 <div>
                                   <span className="text-text-muted font-sans">RTO: </span>
                                   {svc.rtoFormatted}
@@ -2553,9 +2637,9 @@ export function BusinessServicesView() {
                             )}
 
                             {visibleColumns.owners && (
-                              <td className={cn("px-3", padY)}>
-                                <div className="space-y-0.5 max-w-[180px] text-[11px]">
-                                  <div className="truncate">
+                              <td className={cn("px-2 max-w-[125px]", padY)}>
+                                <div className="space-y-0.5 text-[11px]">
+                                  <div className="truncate" title={svc.businessOwner.name}>
                                     <span className="text-text-muted">Biz: </span>
                                     <span className="font-medium text-text-default">
                                       {svc.businessOwner.name}
@@ -2566,7 +2650,7 @@ export function BusinessServicesView() {
                                       </span>
                                     )}
                                   </div>
-                                  <div className="truncate">
+                                  <div className="truncate" title={svc.technicalOwner.name}>
                                     <span className="text-text-muted">Svc: </span>
                                     <span className="font-medium text-text-default">
                                       {svc.technicalOwner.name}
@@ -2582,19 +2666,19 @@ export function BusinessServicesView() {
                             )}
 
                             {visibleColumns.lifecycle && (
-                              <td className={cn("px-3 text-[11px]", padY)}>
+                              <td className={cn("px-2.5 text-[11px] whitespace-nowrap", padY)}>
                                 <span className="font-medium text-text-default block">
                                   {svc.lifecycleStage}
                                 </span>
-                                <span className="text-[10px] text-text-muted block truncate max-w-[140px]">
+                                <span className="text-[10px] text-text-muted block truncate max-w-[130px]">
                                   {svc.supportGroup}
                                 </span>
                               </td>
                             )}
 
                             {/* Actions */}
-                            <td className={cn("px-4 text-right", padY)} onClick={(e) => e.stopPropagation()}>
-                              <div className="flex items-center justify-end gap-1.5">
+                            <td className={cn("px-2 text-right whitespace-nowrap", padY)} onClick={(e) => e.stopPropagation()}>
+                              <div className="inline-flex items-center justify-end gap-1">
                                 <Button
                                   size="xs"
                                   variant="outline"
@@ -2615,7 +2699,7 @@ export function BusinessServicesView() {
                                 {belowTarget && (
                                   <Link href="/data-quality" title="Review data quality tasks">
                                     <Button size="xs" variant="primary">
-                                      Remediate
+                                      Fix
                                     </Button>
                                   </Link>
                                 )}

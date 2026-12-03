@@ -63,6 +63,7 @@ export function CMDBDashboardView() {
   const taskQueueMetrics = useMemo(() => getTaskQueueMetrics(), []);
   const {
     cis,
+    locations,
     relationships,
     discoverySources,
     discoveryRuns,
@@ -76,7 +77,7 @@ export function CMDBDashboardView() {
     selectedEnvironment,
     showToast,
   } = useCMDB();
-  const { selectedLocationIds, filteredCIsByLocation } = useLocationFilter();
+  const { selectedLocationIds, filteredCIsByLocation, locationsById } = useLocationFilter();
 
   const [exporting, setExporting] = useState(false);
   const [showSecondaryMetrics, setShowSecondaryMetrics] = useState(false);
@@ -101,10 +102,12 @@ export function CMDBDashboardView() {
       selectedEnvironment,
       activeTenant,
       discoveryRuns,
-      selectedLocationIds
+      selectedLocationIds,
+      locations
     );
   }, [
     cis,
+    locations,
     relationships,
     discoverySources,
     discoveryRuns,
@@ -172,7 +175,7 @@ export function CMDBDashboardView() {
           escapeCSV(c.mac_address || c.identificationKeys?.macAddress || ""),
           escapeCSV(c.serialNumber || c.identificationKeys?.serialNumber || ""),
           escapeCSV(c.assetTag || ""),
-          escapeCSV(getLocationDisplayName(c.location, "")),
+          escapeCSV(getLocationDisplayName(c, "", locationsById)),
           escapeCSV(c.vendor || ""),
           escapeCSV(c.model || ""),
           c.cost || 0,

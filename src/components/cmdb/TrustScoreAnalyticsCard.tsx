@@ -28,6 +28,7 @@ type ViewTab = "histogram" | "gauge" | "services";
 export function TrustScoreAnalyticsCard() {
   const {
     cis,
+    locations,
     relationships,
     discoverySources,
     discoveryRuns,
@@ -56,10 +57,12 @@ export function TrustScoreAnalyticsCard() {
       selectedEnvironment,
       activeTenant,
       discoveryRuns,
-      selectedLocationIds
+      selectedLocationIds,
+      locations
     );
   }, [
     cis,
+    locations,
     relationships,
     discoverySources,
     discoveryRuns,

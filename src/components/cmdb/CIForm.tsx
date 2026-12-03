@@ -51,7 +51,8 @@ import {
   DISCOVERY_SOURCES,
 } from "@/lib/constants";
 import { useCMDB } from "@/context/cmdb-context";
-import { getLocationDisplayName } from "@/lib/cmdb/locations";
+import { LocationPicker } from "@/components/cmdb/LocationPicker";
+import { normalizeCILocation } from "@/lib/cmdb/locations";
 import { cn } from "@/lib/utils";
 
 interface CIFormProps {
@@ -95,9 +96,10 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
   const [model, setModel] = useState(initialCI?.model || "Enterprise Tier");
   const [serialNumber, setSerialNumber] = useState(initialCI?.serialNumber || "");
   const [assetTag, setAssetTag] = useState(initialCI?.assetTag || "");
-  const [location, setLocation] = useState(
-    getLocationDisplayName(initialCI?.location, "AWS us-east-1")
+  const [locationId, setLocationId] = useState<string | null>(
+    initialCI?.locationId ?? normalizeCILocation(initialCI?.location)?.id ?? null
   );
+  const [exactPosition, setExactPosition] = useState(initialCI?.exactPosition || "");
   const [costCenter, setCostCenter] = useState(initialCI?.costCenter || "CC-INFRA-01");
   const [cost, setCost] = useState(initialCI?.cost ? String(initialCI.cost) : "1200");
   const [currency, setCurrency] = useState(initialCI?.currency || "USD");
@@ -237,7 +239,8 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
       model,
       serialNumber,
       assetTag,
-      location,
+      locationId,
+      exactPosition: exactPosition.trim() || undefined,
       costCenter,
       cost: Number(cost) || 0,
       currency,
@@ -459,6 +462,22 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
                 </option>
               ))}
             </Select>
+          </div>
+
+          {/* Location Reference & Exact Position */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-border/60">
+            <LocationPicker
+              label="Master Location"
+              value={locationId}
+              onChange={setLocationId}
+              placeholder="Select Region / Site / Rack..."
+            />
+            <Input
+              label="Exact Position (Optional)"
+              placeholder="e.g. Rack R12, U20-U22"
+              value={exactPosition}
+              onChange={(e) => setExactPosition(e.target.value)}
+            />
           </div>
         </CardContent>
       </Card>

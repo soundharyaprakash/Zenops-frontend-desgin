@@ -25,6 +25,7 @@ import {
   Sparkles,
   User,
   X,
+  MapPin,
 } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
 import { Lozenge } from "@/components/ui/Lozenge";
@@ -192,6 +193,12 @@ export function Sidebar({
       href: "/settings/classes",
       icon: Settings,
       active: pathname.startsWith("/settings/classes"),
+    },
+    {
+      name: "Locations",
+      href: "/settings/locations",
+      icon: MapPin,
+      active: pathname.startsWith("/settings/locations"),
     },
     {
       name: "Trust Score Weights",

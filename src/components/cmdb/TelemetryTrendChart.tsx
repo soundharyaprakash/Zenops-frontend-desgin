@@ -25,6 +25,7 @@ interface DataPoint {
 export function TelemetryTrendChart() {
   const {
     cis,
+    locations,
     relationships,
     discoverySources,
     discoveryRuns,
@@ -52,10 +53,12 @@ export function TelemetryTrendChart() {
       selectedEnvironment,
       activeTenant,
       discoveryRuns,
-      selectedLocationIds
+      selectedLocationIds,
+      locations
     );
   }, [
     cis,
+    locations,
     relationships,
     discoverySources,
     discoveryRuns,

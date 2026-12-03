@@ -238,22 +238,53 @@ export type ConfigurationItem = CIItem;
 export type BusinessService = BusinessServiceItem;
 
 export type CILocationType =
-  | "Country"
-  | "City"
   | "Region"
+  | "Country"
+  | "Zone"
+  | "City"
   | "Site"
-  | "Data Center"
   | "Office"
-  | "Cloud Region";
+  | "Data Center"
+  | "Colo"
+  | "Cloud Region"
+  | "Remote"
+  | "Building"
+  | "Floor"
+  | "Room"
+  | "Rack";
+
+export type LocationStatus = "Active" | "Inactive";
+export type CloudProviderType = "AWS" | "Azure" | "GCP" | "Other";
 
 export interface CILocation {
   id: string;
+  tenantId?: string;
   name: string;
+  code?: string;
   type: CILocationType;
-  parentId?: string;
+  parentId?: string | null;
+  path?: string;
+  status?: LocationStatus;
+  addressLine1?: string;
+  addressLine2?: string;
   city?: string;
+  state?: string;
   country?: string;
   region?: string;
+  postalCode?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  timezone?: string;
+  cloudProvider?: CloudProviderType;
+  regionCode?: string;
+  contactName?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  notes?: string;
+  createdAt?: string;
+  createdBy?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface CISourceLink {
@@ -296,6 +327,8 @@ export interface CIItem {
   serial_number?: string;
   assetTag?: string;
   asset_tag?: string;
+  locationId?: string | null;
+  exactPosition?: string;
   location?: CILocation | string;
   costCenter?: string;
   cost_center?: string;

@@ -14,6 +14,10 @@ export const PERMISSIONS = {
   CI_RETIRE: "ci.retire",
   CI_ATTEST: "ci.attest",
 
+  // Location Master Data
+  LOCATION_VIEW: "location.view",
+  LOCATION_MANAGE: "location.manage",
+
   // Governance & Quality Tasks
   TASK_APPROVE: "task.approve",
 
@@ -99,6 +103,22 @@ export const PERMISSION_CATALOG: Record<PermissionKey, PermissionDefinition> = {
     category: "Configuration Items",
     description: "Verify, certify, or dispute accuracy of assigned CIs during scheduled governance campaigns.",
     riskLevel: "Medium",
+    requiresAudit: true,
+  },
+  [PERMISSIONS.LOCATION_VIEW]: {
+    key: PERMISSIONS.LOCATION_VIEW,
+    label: "View Master Locations",
+    category: "Configuration Items",
+    description: "Inspect tenant location hierarchy, site addresses, cloud regions, and CI location assignments.",
+    riskLevel: "Low",
+    requiresAudit: false,
+  },
+  [PERMISSIONS.LOCATION_MANAGE]: {
+    key: PERMISSIONS.LOCATION_MANAGE,
+    label: "Manage Master Locations",
+    category: "Security & Admin",
+    description: "Create, edit, re-parent, deactivate, import, and delete tenant master locations with CI reassignment.",
+    riskLevel: "High",
     requiresAudit: true,
   },
   [PERMISSIONS.TASK_APPROVE]: {

@@ -43,6 +43,7 @@ import { useLocationFilter } from "@/lib/location/location-context";
 export function DashboardCharts() {
   const {
     cis,
+    locations,
     relationships,
     discoverySources,
     discoveryRuns,
@@ -74,10 +75,12 @@ export function DashboardCharts() {
       selectedEnvironment,
       activeTenant,
       discoveryRuns,
-      selectedLocationIds
+      selectedLocationIds,
+      locations
     );
   }, [
     cis,
+    locations,
     relationships,
     discoverySources,
     discoveryRuns,

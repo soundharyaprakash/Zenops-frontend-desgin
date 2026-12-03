@@ -16,6 +16,7 @@ import {
   CIAuditHistory,
   DashboardMetrics,
   StagingDiscoveryRecord,
+  CILocation,
 } from "@/types/cmdb";
 import stagingRecordsData from "@/data/staging-records.json";
 import {
@@ -31,7 +32,21 @@ import {
   buildDiscoveryPayloadsForSource,
   type ReconcileInputRecord,
 } from "@/lib/cmdb/reconcileEngine";
-import { backfillZenDevLocations, normalizeCILocation } from "@/lib/cmdb/locations";
+import {
+  backfillZenDevLocations,
+  deleteLocationWithReassignPure,
+  getLocationDisplayName,
+  getLocationFullPath,
+  getSeedLocationsForTenant,
+  migrateTenantLocationsAndCIs,
+  normalizeCILocation,
+  normalizeTenantIdForLocations,
+  previewLocationsCSVImport,
+  recomputeLocationPaths,
+  validateLocationInput,
+  type LocationDeleteImpact,
+  type LocationMigrationSummary,
+} from "@/lib/cmdb/locations";
 import { can } from "@/lib/rbac/policy";
 import {
   INITIAL_CIS,
@@ -112,6 +127,8 @@ export type { AuthSession, User };
 
 interface CMDBContextType {
   cis: CIItem[];
+  locations: CILocation[];
+  locationMigrationSummary: LocationMigrationSummary | null;
   relationships: CIRelationship[];
   discoverySources: DiscoverySource[];
   discoveryRuns: DiscoveryRunRecord[];
@@ -267,6 +284,47 @@ interface CMDBContextType {
     campaignOrId: AttestationCampaign | string
   ) => { success: boolean; csv?: string; error?: string };
 
+  // Master Locations (Admin CRUD + Bulk Reassign + CSV Import)
+  createLocation: (
+    input: Partial<CILocation>,
+    actor?: string
+  ) => { success: boolean; location?: CILocation; error?: string; errors?: Record<string, string> };
+  updateLocation: (
+    id: string,
+    updates: Partial<CILocation>,
+    actor?: string
+  ) => { success: boolean; location?: CILocation; error?: string; errors?: Record<string, string> };
+  moveLocation: (
+    id: string,
+    newParentId: string | null,
+    actor?: string
+  ) => { success: boolean; error?: string };
+  toggleLocationStatus: (
+    id: string,
+    nextStatus: "Active" | "Inactive",
+    actor?: string
+  ) => { success: boolean; error?: string };
+  deleteLocation: (
+    id: string,
+    replacementLocationId?: string | null,
+    actor?: string
+  ) => {
+    success: boolean;
+    blocked?: boolean;
+    impact?: LocationDeleteImpact;
+    error?: string;
+  };
+  bulkUpdateCILocation: (
+    ciIds: string[],
+    locationId: string | null,
+    exactPosition?: string,
+    actor?: string
+  ) => { success: boolean; updatedCount: number; error?: string };
+  importLocationsFromCSV: (
+    csvText: string,
+    actor?: string
+  ) => { success: boolean; importedCount: number; error?: string };
+
   // Toasts
   showToast: (type: ToastMessage["type"], title: string, message?: string) => void;
   removeToast: (id: string) => void;
@@ -316,6 +374,12 @@ function buildInitialDiscoveryRuns(sources: DiscoverySource[]): DiscoveryRunReco
 
 export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const [cis, setCis] = useState<CIItem[]>(INITIAL_CIS);
+  const [locations, setLocations] = useState<CILocation[]>(() =>
+    getSeedLocationsForTenant("ZenDev Software Technologies")
+  );
+  const [locationMigrationSummary, setLocationMigrationSummary] =
+    useState<LocationMigrationSummary | null>(null);
+  const [loadedLocationsTenant, setLoadedLocationsTenant] = useState<string | null>(null);
   const [relationships, setRelationships] = useState<CIRelationship[]>(INITIAL_RELATIONSHIPS);
   const [discoverySources, setDiscoverySources] = useState<DiscoverySource[]>(INITIAL_DISCOVERY_SOURCES);
   const [discoveryRuns, setDiscoveryRuns] = useState<DiscoveryRunRecord[]>(() =>
@@ -393,55 +457,77 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const canRetire = userRole === "Admin" || userRole === "CMDB Owner";
   const canAdmin = userRole === "Admin";
 
-  // Load from localStorage or CMDBService on tenant change
+  // Load CIs & Master Locations per tenant and run idempotent reference migration
   useEffect(() => {
     let isCurrent = true;
     setIsLoaded(false);
-    const tenantKey = `${STORAGE_KEY_PREFIX}cis_${activeTenant.replace(/\s+/g, "_")}`;
+    setLoadedLocationsTenant(null);
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    const tenantKey = `${STORAGE_KEY_PREFIX}cis_${tenantSlug}`;
+    const locationsKey = `${STORAGE_KEY_PREFIX}locations_${tenantSlug}`;
+    const migrationKey = `${STORAGE_KEY_PREFIX}loc_migration_${tenantSlug}`;
     const seedVersionKey = `${tenantKey}_seed_v`;
+
+    let storedLocations: CILocation[] | null = null;
+    try {
+      const rawLocs = localStorage.getItem(locationsKey);
+      if (rawLocs) {
+        const parsedLocs = JSON.parse(rawLocs);
+        if (Array.isArray(parsedLocs) && parsedLocs.length > 0) {
+          storedLocations = parsedLocs;
+        }
+      }
+    } catch {
+      storedLocations = null;
+    }
+
+    const applyTenantMigration = (rawCIs: CIItem[]) => {
+      let prepared = rawCIs;
+      if (activeTenant.includes("ZenDev")) {
+        prepared = backfillZenDevLocations(prepared);
+      }
+      const migrated = migrateTenantLocationsAndCIs(activeTenant, storedLocations, prepared);
+      try {
+        localStorage.setItem(locationsKey, JSON.stringify(migrated.locations));
+        localStorage.setItem(tenantKey, JSON.stringify(migrated.cis));
+        localStorage.setItem(migrationKey, JSON.stringify(migrated.summary));
+      } catch {
+        // ignore storage quota errors
+      }
+      setLocations(migrated.locations);
+      setLocationMigrationSummary(migrated.summary);
+      setLoadedLocationsTenant(activeTenant);
+      setCis(migrated.cis);
+      setIsLoaded(true);
+    };
+
     try {
       const stored = localStorage.getItem(tenantKey);
       if (stored) {
         const parsed: CIItem[] = JSON.parse(stored);
         const initialMap = new Map<string, CIItem>(INITIAL_CIS.map((c) => [c.id, c]));
-        let hasChanges = false;
         let hydrated = parsed.map((ci) => {
           const init = initialMap.get(ci.id);
           if (!init) return ci;
           let updated = ci;
           if (updated.revenuePerHour === undefined && init.revenuePerHour !== undefined) {
             updated = { ...updated, revenuePerHour: init.revenuePerHour };
-            hasChanges = true;
           }
           if (updated.currency === undefined && init.currency !== undefined) {
             updated = { ...updated, currency: init.currency };
-            hasChanges = true;
           }
           if (updated.rtoMinutes === undefined && init.rtoMinutes !== undefined) {
             updated = { ...updated, rtoMinutes: init.rtoMinutes };
-            hasChanges = true;
           }
           if (updated.rpoMinutes === undefined && init.rpoMinutes !== undefined) {
             updated = { ...updated, rpoMinutes: init.rpoMinutes };
-            hasChanges = true;
           }
-          if (
-            (updated.location === undefined || typeof updated.location === "string") &&
-            init.location !== undefined
-          ) {
+          if (!updated.locationId && !updated.location && init.location !== undefined) {
             updated = { ...updated, location: init.location };
-            hasChanges = true;
-          } else if (typeof updated.location === "string") {
-            updated = {
-              ...updated,
-              location: normalizeCILocation(updated.location) ?? undefined,
-            };
-            hasChanges = true;
           }
           return updated;
         });
 
-        // One-time sync of any newly seeded CIs missing from stale localStorage caches & backfill sources
         let backfillSeedList = backfillCISources(
           hydrated,
           stagingRecordsData as unknown as StagingDiscoveryRecord[],
@@ -450,16 +536,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         if (activeTenant.includes("ZenDev")) {
           backfillSeedList = backfillZenDevLocations(backfillSeedList);
         }
-        if (
-          hydrated.some(
-            (c, idx) =>
-              (c.sources?.length ?? 0) !== (backfillSeedList[idx].sources?.length ?? 0) ||
-              c.location !== backfillSeedList[idx].location
-          )
-        ) {
-          hydrated = backfillSeedList;
-          hasChanges = true;
-        }
+        hydrated = backfillSeedList;
+
         const seedVersion = localStorage.getItem(seedVersionKey);
         if (seedVersion !== "2") {
           CMDBService.fetchCIs(activeTenant).then((seededCIs) => {
@@ -472,31 +550,18 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
               INITIAL_DISCOVERY_SOURCES
             );
             try {
-              if (missingSeeded.length > 0) {
-                localStorage.setItem(tenantKey, JSON.stringify(nextList));
-              }
               localStorage.setItem(seedVersionKey, "2");
             } catch {
               // ignore storage quota errors
             }
-            setCis(nextList);
-            setIsLoaded(true);
+            applyTenantMigration(nextList);
           });
           return () => {
             isCurrent = false;
           };
         }
 
-        if (hasChanges) {
-          try {
-            localStorage.setItem(tenantKey, JSON.stringify(hydrated));
-          } catch {
-            // ignore localStorage quota errors
-          }
-        }
-
-        setCis(hydrated);
-        setIsLoaded(true);
+        applyTenantMigration(hydrated);
         return;
       }
     } catch {
@@ -510,8 +575,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // ignore
         }
-        setCis(tenantCIs);
-        setIsLoaded(true);
+        applyTenantMigration(tenantCIs);
       }
     });
 
@@ -633,6 +697,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem(`${STORAGE_KEY_PREFIX}sources_${tenantSlug}`, JSON.stringify(discoverySources));
         localStorage.setItem(`${STORAGE_KEY_PREFIX}runs_${tenantSlug}`, JSON.stringify(discoveryRuns));
       }
+      if (loadedLocationsTenant === activeTenant) {
+        localStorage.setItem(`${STORAGE_KEY_PREFIX}locations_${tenantSlug}`, JSON.stringify(locations));
+      }
       localStorage.setItem(`${STORAGE_KEY_PREFIX}rels`, JSON.stringify(relationships));
       localStorage.setItem(`${STORAGE_KEY_PREFIX}dq`, JSON.stringify(dataQualityTasks));
       localStorage.setItem(`${STORAGE_KEY_PREFIX}aud`, JSON.stringify(auditHistory));
@@ -656,6 +723,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     discoverySources,
     discoveryRuns,
     loadedSourcesTenant,
+    locations,
+    loadedLocationsTenant,
     relationships,
     dataQualityTasks,
     auditHistory,
@@ -871,9 +940,32 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       scoreReasons.push(`Matches reconciliation rule identifier key of ${matchedInfo.id}`);
     }
 
+    // Resolve & validate locationId against active tenant master locations
+    let resolvedLocId: string | null = newCI.locationId ?? null;
+    if (!resolvedLocId && newCI.location) {
+      const normLoc = normalizeCILocation(newCI.location);
+      if (normLoc && locations.some((l) => l.id === normLoc.id)) {
+        resolvedLocId = normLoc.id;
+      }
+    }
+    if (resolvedLocId) {
+      const targetLoc = locations.find((l) => l.id === resolvedLocId);
+      if (!targetLoc) {
+        showToast("error", "Invalid Location", "Selected location does not belong to the active tenant.");
+        return { success: false, error: "Invalid tenant locationId" };
+      }
+      if ((targetLoc.status || "Active") === "Inactive") {
+        showToast("error", "Inactive Location", `Location '${targetLoc.name}' is Inactive and cannot be assigned to new CIs.`);
+        return { success: false, error: "Cannot assign Inactive location" };
+      }
+    }
+
+    const { location: _discardLegacyLoc, ...restNewCI } = newCI;
+
     const baseItem: CIItem = {
-      ...newCI,
+      ...restNewCI,
       id,
+      locationId: resolvedLocId,
       company: newCI.company || activeTenant,
       company_id: newCI.company_id || compId,
       sys_domain: newCI.sys_domain || compDomain,
@@ -1100,6 +1192,20 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     }
 
     const now = new Date().toISOString();
+    const locationsMap = new Map(locations.map((l) => [l.id, l]));
+
+    // Validate new locationId if changed
+    if (updates.locationId !== undefined && updates.locationId !== existing.locationId && updates.locationId !== null) {
+      const targetLoc = locationsMap.get(updates.locationId);
+      if (!targetLoc) {
+        showToast("error", "Invalid Location", "Selected location does not belong to the active tenant.");
+        return { success: false, error: "Invalid tenant locationId" };
+      }
+      if ((targetLoc.status || "Active") === "Inactive") {
+        showToast("error", "Inactive Location", `Location '${targetLoc.name}' is Inactive and cannot be newly assigned.`);
+        return { success: false, error: "Cannot assign Inactive location" };
+      }
+    }
 
     // Track changed fields for Audit History
     const auditEntries: Array<{ field: string; before: string; after: string }> = [];
@@ -1111,6 +1217,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       "businessCriticality",
       "owner",
       "supportGroup",
+      "exactPosition",
       "dataClassification",
       "trustScore",
       "discoverySource",
@@ -1128,6 +1235,14 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         });
       }
     });
+
+    if (updates.locationId !== undefined && updates.locationId !== existing.locationId) {
+      auditEntries.push({
+        field: "locationId",
+        before: getLocationDisplayName(existing, "Unassigned", locationsMap),
+        after: getLocationDisplayName({ locationId: updates.locationId }, "Unassigned", locationsMap),
+      });
+    }
 
     const editSourceId = resolveSourceId(
       updates.discoverySource || "manual",
@@ -1171,9 +1286,12 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       newTrustScore = Math.min(newTrustScore, 50);
     }
 
+    const { location: _discardLegacyUpdateLoc, ...sanitizedUpdates } = updates;
+    const mergedBase = { ...(reconciledCI || existing), ...sanitizedUpdates };
+    delete mergedBase.location;
+
     const updatedItem: CIItem = {
-      ...(reconciledCI || existing),
-      ...updates,
+      ...mergedBase,
       sources: upsertCISourceLink(reconciledCI?.sources || existing.sources, {
         sourceId: editSourceId,
         externalId: extractExternalId({ ...existing, ...updates }),
@@ -3253,10 +3371,380 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // ---------------------------------------------------------------------------
+  // MASTER LOCATION ADMIN CRUD, RBAC ENFORCEMENT & AUDIT HISTORY
+  // ---------------------------------------------------------------------------
+  const authorizeLocationManage = (actionLabel: string, actor?: string) => {
+    const tenantId = normalizeTenantIdForLocations(activeTenant);
+    const decision = can(
+      {
+        id: session?.userId || "USR-DEMO",
+        name: actor || session?.name || "Demo User",
+        email: session?.email || "demo@zenops.local",
+        role: userRole || session?.role || "Admin",
+        tenantId,
+        tenantName: activeTenant,
+        groups: session?.groups || [],
+        services: session?.services || [],
+        isServiceAccount: session?.isServiceAccount,
+        connectorId: session?.connectorId,
+      },
+      PERMISSIONS.LOCATION_MANAGE
+    );
+    if (!decision.allowed) {
+      const msg = decision.reason || `Permission '${PERMISSIONS.LOCATION_MANAGE}' is required to ${actionLabel}.`;
+      showToast("error", "Permission Denied", msg);
+      return { allowed: false, reason: msg };
+    }
+    return { allowed: true as const };
+  };
+
+  const createLocation = (input: Partial<CILocation>, actor?: string) => {
+    const resolvedActor = actor || session?.name || "CMDB Administrator";
+    const auth = authorizeLocationManage("create locations", resolvedActor);
+    if (!auth.allowed) return { success: false, error: auth.reason };
+
+    const validation = validateLocationInput(input, locations);
+    if (!validation.valid) {
+      const firstErr = Object.values(validation.errors)[0] || "Invalid location input.";
+      showToast("error", "Validation Failed", firstErr);
+      return { success: false, error: firstErr, errors: validation.errors };
+    }
+
+    const now = new Date().toISOString();
+    const tenantId = normalizeTenantIdForLocations(activeTenant);
+    const id =
+      input.id ||
+      `loc-${(input.code || input.name || "site")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")}-${Date.now().toString(36).slice(-4)}`;
+
+    const newRecord: CILocation = {
+      ...input,
+      id,
+      tenantId,
+      name: (input.name || "").trim(),
+      code: (input.code || "").trim().toUpperCase(),
+      type: input.type!,
+      parentId: input.parentId || null,
+      status: input.status || "Active",
+      createdAt: now,
+      createdBy: resolvedActor,
+      updatedAt: now,
+      updatedBy: resolvedActor,
+    };
+
+    const nextList = recomputeLocationPaths([...locations, newRecord]);
+    const createdWithPath = nextList.find((l) => l.id === id) || newRecord;
+    setLocations(nextList);
+
+    logAudit(
+      id,
+      createdWithPath.name,
+      "location",
+      "None",
+      `${createdWithPath.path || createdWithPath.name} (${createdWithPath.code})`,
+      resolvedActor,
+      "Create"
+    );
+    showToast("success", "Location Created", `${createdWithPath.name} added to master catalog.`);
+    return { success: true, location: createdWithPath };
+  };
+
+  const updateLocation = (id: string, updates: Partial<CILocation>, actor?: string) => {
+    const resolvedActor = actor || session?.name || "CMDB Administrator";
+    const auth = authorizeLocationManage("update locations", resolvedActor);
+    if (!auth.allowed) return { success: false, error: auth.reason };
+
+    const existing = locations.find((l) => l.id === id);
+    if (!existing) {
+      return { success: false, error: "Location not found in active tenant." };
+    }
+
+    const mergedCandidate: CILocation = {
+      ...existing,
+      ...updates,
+      id: existing.id,
+      tenantId: existing.tenantId,
+    };
+
+    const validation = validateLocationInput(mergedCandidate, locations, id);
+    if (!validation.valid) {
+      const firstErr = Object.values(validation.errors)[0] || "Invalid location update.";
+      showToast("error", "Validation Failed", firstErr);
+      return { success: false, error: firstErr, errors: validation.errors };
+    }
+
+    const now = new Date().toISOString();
+    const updatedRecord: CILocation = {
+      ...mergedCandidate,
+      name: mergedCandidate.name.trim(),
+      code: (mergedCandidate.code || "").trim().toUpperCase(),
+      updatedAt: now,
+      updatedBy: resolvedActor,
+    };
+
+    const nextList = recomputeLocationPaths(
+      locations.map((l) => (l.id === id ? updatedRecord : l))
+    );
+    const finalRecord = nextList.find((l) => l.id === id) || updatedRecord;
+    setLocations(nextList);
+
+    const trackedFields: (keyof CILocation)[] = [
+      "name",
+      "code",
+      "type",
+      "parentId",
+      "status",
+      "addressLine1",
+      "city",
+      "postalCode",
+      "timezone",
+      "cloudProvider",
+      "regionCode",
+      "contactName",
+    ];
+    let loggedAny = false;
+    trackedFields.forEach((field) => {
+      if (updates[field] !== undefined && String(updates[field] ?? "") !== String(existing[field] ?? "")) {
+        loggedAny = true;
+        logAudit(
+          id,
+          finalRecord.name,
+          field,
+          String(existing[field] ?? "—"),
+          String(finalRecord[field] ?? "—"),
+          resolvedActor,
+          "Update"
+        );
+      }
+    });
+    if (!loggedAny) {
+      logAudit(id, finalRecord.name, "updatedAt", existing.updatedAt || "—", now, resolvedActor, "Update");
+    }
+
+    showToast("success", "Location Updated", `${finalRecord.name} updated across all linked CIs.`);
+    return { success: true, location: finalRecord };
+  };
+
+  const moveLocation = (id: string, newParentId: string | null, actor?: string) => {
+    const resolvedActor = actor || session?.name || "CMDB Administrator";
+    const auth = authorizeLocationManage("move locations", resolvedActor);
+    if (!auth.allowed) return { success: false, error: auth.reason };
+
+    const existing = locations.find((l) => l.id === id);
+    if (!existing) return { success: false, error: "Location not found." };
+
+    const candidate: CILocation = { ...existing, parentId: newParentId };
+    const validation = validateLocationInput(candidate, locations, id);
+    if (!validation.valid) {
+      const firstErr = Object.values(validation.errors)[0] || "Invalid parent location.";
+      showToast("error", "Move Blocked", firstErr);
+      return { success: false, error: firstErr };
+    }
+
+    const oldPath = getLocationFullPath(existing, existing.name);
+    const now = new Date().toISOString();
+    const nextList = recomputeLocationPaths(
+      locations.map((l) =>
+        l.id === id ? { ...l, parentId: newParentId, updatedAt: now, updatedBy: resolvedActor } : l
+      )
+    );
+    const moved = nextList.find((l) => l.id === id)!;
+    setLocations(nextList);
+
+    logAudit(id, moved.name, "parentId", oldPath, moved.path || moved.name, resolvedActor, "Update");
+    showToast("success", "Location Moved", `${moved.name} moved to ${moved.path}.`);
+    return { success: true };
+  };
+
+  const toggleLocationStatus = (id: string, nextStatus: "Active" | "Inactive", actor?: string) => {
+    const resolvedActor = actor || session?.name || "CMDB Administrator";
+    const auth = authorizeLocationManage(`${nextStatus.toLowerCase()} locations`, resolvedActor);
+    if (!auth.allowed) return { success: false, error: auth.reason };
+
+    const existing = locations.find((l) => l.id === id);
+    if (!existing) return { success: false, error: "Location not found." };
+
+    const prevStatus = existing.status || "Active";
+    if (prevStatus === nextStatus) return { success: true };
+
+    const now = new Date().toISOString();
+    const nextList = recomputeLocationPaths(
+      locations.map((l) =>
+        l.id === id ? { ...l, status: nextStatus, updatedAt: now, updatedBy: resolvedActor } : l
+      )
+    );
+    setLocations(nextList);
+    logAudit(id, existing.name, "status", prevStatus, nextStatus, resolvedActor, "Update");
+    showToast(
+      nextStatus === "Inactive" ? "warning" : "success",
+      `Location ${nextStatus === "Inactive" ? "Deactivated" : "Activated"}`,
+      `${existing.name} is now ${nextStatus}.`
+    );
+    return { success: true };
+  };
+
+  const deleteLocation = (
+    id: string,
+    replacementLocationId?: string | null,
+    actor?: string
+  ) => {
+    const resolvedActor = actor || session?.name || "CMDB Administrator";
+    const auth = authorizeLocationManage("delete locations", resolvedActor);
+    if (!auth.allowed) return { success: false, error: auth.reason };
+
+    const target = locations.find((l) => l.id === id);
+    if (!target) return { success: false, error: "Location not found." };
+
+    const res = deleteLocationWithReassignPure(locations, cis, id, replacementLocationId);
+    if (!res.success) {
+      if (res.error) showToast("error", "Delete Blocked", res.error);
+      return {
+        success: false,
+        blocked: res.blocked,
+        impact: res.impact,
+        error: res.error,
+      };
+    }
+
+    setLocations(res.locations);
+    if (res.reassignedCICount > 0) {
+      setCis(res.cis);
+    }
+
+    const repName = replacementLocationId
+      ? locations.find((l) => l.id === replacementLocationId)?.name || replacementLocationId
+      : "None";
+
+    logAudit(
+      id,
+      target.name,
+      "locationDelete",
+      target.path || target.name,
+      res.reassignedCICount > 0 || res.reparentedChildrenCount > 0
+        ? `Deleted (reassigned ${res.reassignedCICount} CIs, re-parented ${res.reparentedChildrenCount} children -> ${repName})`
+        : "Deleted (unused location)",
+      resolvedActor,
+      "Retire"
+    );
+
+    showToast(
+      "success",
+      "Location Deleted",
+      res.reassignedCICount > 0
+        ? `Removed ${target.name} and reassigned ${res.reassignedCICount} CI(s) to ${repName}.`
+        : `Removed ${target.name} from master catalog.`
+    );
+    return { success: true, impact: res.impact };
+  };
+
+  const bulkUpdateCILocation = (
+    ciIds: string[],
+    locationId: string | null,
+    exactPosition?: string,
+    actor?: string
+  ) => {
+    const resolvedActor = actor || session?.name || "Enterprise Admin";
+    if (!ciIds || ciIds.length === 0) {
+      return { success: false, updatedCount: 0, error: "No CIs selected." };
+    }
+
+    const locMap = new Map(locations.map((l) => [l.id, l]));
+    if (locationId) {
+      const targetLoc = locMap.get(locationId);
+      if (!targetLoc) {
+        showToast("error", "Invalid Location", "Target location does not belong to the active tenant.");
+        return { success: false, updatedCount: 0, error: "Invalid tenant location" };
+      }
+      if ((targetLoc.status || "Active") === "Inactive") {
+        showToast("error", "Inactive Location", `Location '${targetLoc.name}' is Inactive and cannot be assigned.`);
+        return { success: false, updatedCount: 0, error: "Target location is Inactive" };
+      }
+    }
+
+    const idSet = new Set(ciIds);
+    const now = new Date().toISOString();
+    let updatedCount = 0;
+
+    setCis((prev) =>
+      prev.map((ci) => {
+        if (!idSet.has(ci.id)) return ci;
+        updatedCount += 1;
+        const { location: _l, ...rest } = ci;
+        return {
+          ...rest,
+          locationId: locationId || null,
+          ...(exactPosition !== undefined ? { exactPosition: exactPosition || undefined } : {}),
+          updatedAt: now,
+        };
+      })
+    );
+
+    const newLabel = locationId ? locMap.get(locationId)?.name || locationId : "Unassigned";
+    logAudit(
+      ciIds.slice(0, 3).join(","),
+      `Bulk Location Update (${ciIds.length} CIs)`,
+      "locationId",
+      "Multiple",
+      newLabel,
+      resolvedActor,
+      "Update"
+    );
+
+    showToast(
+      "success",
+      "Bulk Location Updated",
+      `Assigned ${ciIds.length} CI(s) to ${newLabel}.`
+    );
+    return { success: true, updatedCount: ciIds.length };
+  };
+
+  const importLocationsFromCSV = (csvText: string, actor?: string) => {
+    const resolvedActor = actor || session?.name || "CMDB Administrator";
+    const auth = authorizeLocationManage("import locations", resolvedActor);
+    if (!auth.allowed) return { success: false, importedCount: 0, error: auth.reason };
+
+    const preview = previewLocationsCSVImport(csvText, locations, activeTenant);
+    const validRows = preview.filter((r) => r.valid);
+    if (validRows.length === 0) {
+      showToast("error", "CSV Import Failed", "No valid location rows found to import.");
+      return { success: false, importedCount: 0, error: "No valid rows found." };
+    }
+
+    const now = new Date().toISOString();
+    const toAdd: CILocation[] = validRows.map((r) => ({
+      ...(r.parsed as CILocation),
+      createdAt: now,
+      createdBy: resolvedActor,
+      updatedAt: now,
+      updatedBy: resolvedActor,
+    }));
+
+    const nextList = recomputeLocationPaths([...locations, ...toAdd]);
+    setLocations(nextList);
+
+    logAudit(
+      "LOC-BULK-IMPORT",
+      `${toAdd.length} Master Locations`,
+      "csvImport",
+      `${locations.length} locations`,
+      `${nextList.length} locations (+${toAdd.length} imported)`,
+      resolvedActor,
+      "Create"
+    );
+
+    showToast("success", "Locations Imported", `Imported ${toAdd.length} location record(s).`);
+    return { success: true, importedCount: toAdd.length };
+  };
+
   return (
     <CMDBContext.Provider
       value={{
         cis,
+        locations,
+        locationMigrationSummary,
         relationships,
         discoverySources,
         discoveryRuns,
@@ -3304,6 +3792,13 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         reassignAttestationItem,
         delegateAttestationItems,
         exportAttestationCsv,
+        createLocation,
+        updateLocation,
+        moveLocation,
+        toggleLocationStatus,
+        deleteLocation,
+        bulkUpdateCILocation,
+        importLocationsFromCSV,
         showToast,
         removeToast,
         userRole,

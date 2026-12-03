@@ -39,7 +39,13 @@ import {
   Paperclip,
   MapPin,
 } from "lucide-react";
-import { getLocationDisplayName, getLocationFullPath, normalizeCILocation } from "@/lib/cmdb/locations";
+import {
+  getLocationDisplayName,
+  getLocationFullPath,
+  resolveCILocation,
+} from "@/lib/cmdb/locations";
+import { LocationPicker } from "@/components/cmdb/LocationPicker";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { CIItem, CIRelationship } from "@/types/cmdb";
 import { Button } from "@/components/ui/Button";
 import {
@@ -81,11 +87,20 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
   const [activeTab, setActiveTab] = useState("config");
   const [retireModalOpen, setRetireModalOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [editingLocation, setEditingLocation] = useState(false);
+  const [draftLocationId, setDraftLocationId] = useState<string | null>(
+    initialCI.locationId ?? null
+  );
+  const [draftExactPos, setDraftExactPos] = useState(initialCI.exactPosition || "");
+  const { locationsById } = useLocationFilter();
+  const resolvedLocation = resolveCILocation(ci, locationsById);
 
   // Sync when prop updates
   React.useEffect(() => {
     setCi(initialCI);
-  }, [initialCI]);
+    setDraftLocationId(initialCI.locationId ?? resolveCILocation(initialCI, locationsById)?.id ?? null);
+    setDraftExactPos(initialCI.exactPosition || "");
+  }, [initialCI, locationsById]);
 
   // Relationships & Impact Analysis
   const { parents, children } = getCIRelationships(ci.id);
@@ -173,13 +188,16 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
                 <Lock className="w-3 h-3 text-text-muted" />
                 {activeTenant}
               </span>
-              {normalizeCILocation(ci.location) && (
+              {resolvedLocation && (
                 <span
-                  title={getLocationFullPath(ci.location)}
+                  title={getLocationFullPath(ci, "Unassigned", locationsById)}
                   className="inline-flex items-center gap-1 text-[11px] text-text-secondary bg-sunken px-2 py-0.5 rounded border border-border/60"
                 >
                   <MapPin className="w-3 h-3 text-primary" />
-                  {getLocationDisplayName(ci.location)}
+                  <span>{getLocationDisplayName(ci, "Unassigned", locationsById)}</span>
+                  {resolvedLocation.status === "Inactive" && (
+                    <span className="text-[9.5px] uppercase text-warning font-semibold">(Inactive)</span>
+                  )}
                 </span>
               )}
             </div>
@@ -719,17 +737,102 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
                 <p className="font-semibold text-text-default">{ci.supportGroup}</p>
               </div>
 
-              <div className="pt-2.5 border-t border-border/60">
-                <span className="text-xs font-semibold uppercase tracking-wider text-text-muted block mb-0.5">
-                  Location
-                </span>
-                <p
-                  title={getLocationFullPath(ci.location)}
-                  className="text-text-default font-medium flex items-center gap-1.5"
-                >
-                  <MapPin className="w-3.5 h-3.5 text-primary flex-shrink-0" />
-                  <span>{getLocationFullPath(ci.location)}</span>
-                </p>
+              <div className="pt-2.5 border-t border-border/60 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+                    Location
+                  </span>
+                  <Can permission={PERMISSIONS.CI_EDIT}>
+                    <button
+                      type="button"
+                      onClick={() => setEditingLocation((prev) => !prev)}
+                      className="text-[11px] font-semibold text-primary hover:underline"
+                    >
+                      {editingLocation ? "Cancel" : "Change"}
+                    </button>
+                  </Can>
+                </div>
+
+                {editingLocation ? (
+                  <div className="space-y-2 p-2.5 rounded-md bg-sunken/70 border border-border">
+                    <LocationPicker
+                      value={draftLocationId}
+                      onChange={setDraftLocationId}
+                    />
+                    <input
+                      type="text"
+                      value={draftExactPos}
+                      onChange={(e) => setDraftExactPos(e.target.value)}
+                      placeholder="Exact position (e.g. Rack R12, U20-U22)"
+                      className="w-full bg-surface border border-border rounded-input px-2.5 py-1.5 text-xs text-text-default placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-primary/25"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        onClick={() => {
+                          const res = updateCI(
+                            ci.id,
+                            {
+                              locationId: draftLocationId,
+                              exactPosition: draftExactPos.trim() || undefined,
+                            },
+                            userRole
+                          );
+                          if (res.success && res.ci) {
+                            setCi(res.ci);
+                            setEditingLocation(false);
+                          }
+                        }}
+                      >
+                        Save
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <p
+                      title={getLocationFullPath(ci, "Unassigned", locationsById)}
+                      className="text-text-default font-medium flex items-center gap-1.5"
+                    >
+                      <MapPin className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+                      <span>{getLocationFullPath(ci, "Unassigned", locationsById)}</span>
+                    </p>
+                    {resolvedLocation && (
+                      <div className="pl-5 space-y-0.5 text-[11px] text-text-secondary">
+                        {resolvedLocation.code && (
+                          <p className="font-mono text-text-muted">
+                            Code: {resolvedLocation.code} ({resolvedLocation.type})
+                            {resolvedLocation.status === "Inactive" ? " • Inactive" : ""}
+                          </p>
+                        )}
+                        {resolvedLocation.type === "Cloud Region" ? (
+                          resolvedLocation.cloudProvider && (
+                            <p>
+                              Cloud: {resolvedLocation.cloudProvider}
+                              {resolvedLocation.regionCode ? ` (${resolvedLocation.regionCode})` : ""}
+                            </p>
+                          )
+                        ) : (
+                          resolvedLocation.addressLine1 && (
+                            <p>
+                              {[
+                                resolvedLocation.addressLine1,
+                                resolvedLocation.city,
+                                resolvedLocation.postalCode,
+                              ]
+                                .filter(Boolean)
+                                .join(", ")}
+                            </p>
+                          )
+                        )}
+                        {ci.exactPosition && (
+                          <p className="text-primary font-medium">Position: {ci.exactPosition}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="pt-2.5 border-t border-border/60">

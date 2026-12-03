@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 import { CI_CLASSES, ENVIRONMENTS, OPERATIONAL_STATUSES, BUSINESS_CRITICALITIES } from "@/lib/constants";
-import { TenantLocationTree } from "@/lib/cmdb/locations";
+import { MasterLocationTree } from "@/lib/cmdb/locations";
 import { LocationFilterDropdown } from "@/components/cmdb/LocationFilterDropdown";
 
 export interface CIFilterState {
@@ -20,7 +20,7 @@ export interface CIFilterState {
 
 interface CIFiltersProps {
   filters: CIFilterState;
-  locationTree: TenantLocationTree;
+  locationTree: MasterLocationTree;
   selectedLocations: string[];
   onLocationsChange: (nextIds: string[]) => void;
   onChange: (filters: CIFilterState) => void;

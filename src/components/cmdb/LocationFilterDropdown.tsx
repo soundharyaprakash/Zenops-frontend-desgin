@@ -3,12 +3,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import {
+  Building2,
   Check,
   ChevronDown,
   ChevronRight,
   Cloud,
+  DoorClosed,
   Globe,
-  Building2,
+  HardDrive,
+  Layers,
   MapPin,
   Minus,
   Search,
@@ -16,12 +19,15 @@ import {
   X,
 } from "lucide-react";
 import { CILocationType } from "@/types/cmdb";
-import { TenantLocationTree } from "@/lib/cmdb/locations";
+import {
+  MasterLocationNode,
+  MasterLocationTree,
+} from "@/lib/cmdb/locations";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 
 interface LocationFilterDropdownProps {
-  tree: TenantLocationTree;
+  tree: MasterLocationTree;
   selectedIds: string[];
   onChange: (nextIds: string[]) => void;
   variant?: "filter" | "header";
@@ -29,19 +35,36 @@ interface LocationFilterDropdownProps {
 
 interface TreeNavItem {
   key: string;
-  kind: "country" | "city" | "site" | "unassigned";
-  leafIds: string[];
+  toggleIds: string[];
+  hasChildren: boolean;
   groupId?: string;
 }
 
-function getSiteIcon(type: CILocationType) {
+export function getLocationTypeIcon(type: CILocationType) {
   switch (type) {
+    case "Region":
+      return <Globe className="w-3.5 h-3.5 text-primary flex-shrink-0" />;
+    case "Country":
+    case "Zone":
+      return <Globe className="w-3.5 h-3.5 text-brand-blue flex-shrink-0" />;
+    case "City":
+      return <MapPin className="w-3.5 h-3.5 text-text-secondary flex-shrink-0" />;
     case "Cloud Region":
+    case "Remote":
       return <Cloud className="w-3.5 h-3.5 text-brand-blue flex-shrink-0" />;
     case "Data Center":
+    case "Colo":
       return <Server className="w-3.5 h-3.5 text-primary flex-shrink-0" />;
     case "Office":
+    case "Site":
+    case "Building":
       return <Building2 className="w-3.5 h-3.5 text-success flex-shrink-0" />;
+    case "Floor":
+      return <Layers className="w-3.5 h-3.5 text-text-muted flex-shrink-0" />;
+    case "Room":
+      return <DoorClosed className="w-3.5 h-3.5 text-text-muted flex-shrink-0" />;
+    case "Rack":
+      return <HardDrive className="w-3.5 h-3.5 text-warning flex-shrink-0" />;
     default:
       return <MapPin className="w-3.5 h-3.5 text-text-muted flex-shrink-0" />;
   }
@@ -73,6 +96,39 @@ function CheckboxIndicator({
   );
 }
 
+function filterMasterNodes(
+  nodes: MasterLocationNode[],
+  query: string
+): MasterLocationNode[] {
+  if (!query) return nodes;
+  const matched: MasterLocationNode[] = [];
+
+  for (const node of nodes) {
+    const loc = node.location;
+    const selfMatches =
+      loc.name.toLowerCase().includes(query) ||
+      (loc.code || "").toLowerCase().includes(query) ||
+      loc.type.toLowerCase().includes(query) ||
+      (loc.path || "").toLowerCase().includes(query) ||
+      (loc.city || "").toLowerCase().includes(query) ||
+      (loc.country || "").toLowerCase().includes(query) ||
+      (loc.regionCode || "").toLowerCase().includes(query);
+
+    if (selfMatches) {
+      matched.push(node);
+    } else {
+      const filteredChildren = filterMasterNodes(node.children, query);
+      if (filteredChildren.length > 0) {
+        matched.push({
+          ...node,
+          children: filteredChildren,
+        });
+      }
+    }
+  }
+  return matched;
+}
+
 export function LocationFilterDropdown({
   tree,
   selectedIds,
@@ -87,58 +143,26 @@ export function LocationFilterDropdown({
   const rowRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Sync draft selection when popover opens or parent selection resets (e.g. tenant switch)
   useEffect(() => {
     setDraftIds(selectedIds);
   }, [selectedIds]);
 
-  // Expand all countries/cities by default when tree changes
+  // Expand Regions, Countries, Zones, and Cities cleanly by default; keep sub-site Buildings/Floors collapsed unless searched
   useEffect(() => {
     const initialExpanded: Record<string, boolean> = {};
-    tree.countries.forEach((country) => {
-      initialExpanded[country.id] = true;
-      country.cities.forEach((city) => {
-        initialExpanded[city.id] = true;
-      });
+    tree.nodesById.forEach((node) => {
+      initialExpanded[node.location.id] = node.depth < 4;
     });
     setExpandedGroups(initialExpanded);
-  }, [tree.countries]);
+  }, [tree.nodesById]);
 
   const draftSet = useMemo(() => new Set(draftIds), [draftIds]);
   const q = searchQuery.trim().toLowerCase();
 
-  const filteredCountries = useMemo(() => {
-    if (!q) return tree.countries;
-    return tree.countries
-      .map((country) => {
-        const countryMatches = country.name.toLowerCase().includes(q);
-        const matchingCities = country.cities
-          .map((city) => {
-            const cityMatches = city.name.toLowerCase().includes(q);
-            const matchingSites = city.sites.filter(
-              (site) =>
-                countryMatches ||
-                cityMatches ||
-                site.name.toLowerCase().includes(q) ||
-                site.type.toLowerCase().includes(q) ||
-                site.fullPath.toLowerCase().includes(q)
-            );
-            if (matchingSites.length === 0) return null;
-            return {
-              ...city,
-              sites: matchingSites,
-            };
-          })
-          .filter((c): c is NonNullable<typeof c> => c !== null);
-
-        if (matchingCities.length === 0) return null;
-        return {
-          ...country,
-          cities: matchingCities,
-        };
-      })
-      .filter((c): c is NonNullable<typeof c> => c !== null);
-  }, [tree.countries, q]);
+  const filteredRoots = useMemo(
+    () => filterMasterNodes(tree.roots, q),
+    [tree.roots, q]
+  );
 
   const showUnassigned =
     tree.unassignedCount > 0 || (q !== "" && "unassigned".includes(q));
@@ -146,54 +170,40 @@ export function LocationFilterDropdown({
   // Flattened visible navigable items for ArrowUp / ArrowDown / Space keyboard nav
   const visibleNavItems = useMemo<TreeNavItem[]>(() => {
     const items: TreeNavItem[] = [];
-    filteredCountries.forEach((country) => {
+    const walk = (node: MasterLocationNode) => {
+      const hasChildren = node.children.length > 0;
+      const toggleIds = [node.location.id, ...node.descendantIds];
       items.push({
-        key: country.id,
-        kind: "country",
-        leafIds: country.leafIds,
-        groupId: country.id,
+        key: node.location.id,
+        toggleIds,
+        hasChildren,
+        groupId: hasChildren ? node.location.id : undefined,
       });
-      const countryOpen = q !== "" || expandedGroups[country.id] !== false;
-      if (countryOpen) {
-        country.cities.forEach((city) => {
-          items.push({
-            key: city.id,
-            kind: "city",
-            leafIds: city.leafIds,
-            groupId: city.id,
-          });
-          const cityOpen = q !== "" || expandedGroups[city.id] !== false;
-          if (cityOpen) {
-            city.sites.forEach((site) => {
-              items.push({
-                key: site.id,
-                kind: "site",
-                leafIds: [site.id],
-              });
-            });
-          }
-        });
+      const isExpanded = q !== "" || expandedGroups[node.location.id] !== false;
+      if (hasChildren && isExpanded) {
+        node.children.forEach(walk);
       }
-    });
+    };
+    filteredRoots.forEach(walk);
     if (showUnassigned) {
       items.push({
         key: "unassigned",
-        kind: "unassigned",
-        leafIds: ["unassigned"],
+        toggleIds: ["unassigned"],
+        hasChildren: false,
       });
     }
     return items;
-  }, [filteredCountries, expandedGroups, q, showUnassigned]);
+  }, [filteredRoots, expandedGroups, q, showUnassigned]);
 
-  const toggleLeafSet = (leafIds: string[]) => {
-    if (leafIds.length === 0) return;
+  const toggleSubtreeIds = (ids: string[]) => {
+    if (ids.length === 0) return;
     setDraftIds((prev) => {
       const next = new Set(prev);
-      const allSelected = leafIds.every((id) => next.has(id));
+      const allSelected = ids.every((id) => next.has(id));
       if (allSelected) {
-        leafIds.forEach((id) => next.delete(id));
+        ids.forEach((id) => next.delete(id));
       } else {
-        leafIds.forEach((id) => next.add(id));
+        ids.forEach((id) => next.add(id));
       }
       return Array.from(next);
     });
@@ -243,7 +253,7 @@ export function LocationFilterDropdown({
       }
     } else if (e.key === " " && focusedIndex >= 0 && focusedIndex < visibleNavItems.length) {
       e.preventDefault();
-      toggleLeafSet(visibleNavItems[focusedIndex].leafIds);
+      toggleSubtreeIds(visibleNavItems[focusedIndex].toggleIds);
     } else if (
       (e.key === "ArrowRight" || e.key === "ArrowLeft") &&
       focusedIndex >= 0 &&
@@ -260,7 +270,7 @@ export function LocationFilterDropdown({
     }
   };
 
-  // Trigger label + full path tooltip formatting
+  // Trigger label + full path tooltip formatting from Master List
   const { triggerLabel, triggerTooltip } = useMemo(() => {
     if (selectedIds.length === 0) {
       return {
@@ -273,26 +283,117 @@ export function LocationFilterDropdown({
       if (onlyId === "unassigned") {
         return { triggerLabel: "Unassigned", triggerTooltip: "Unassigned location" };
       }
-      const leaf = tree.leavesById.get(onlyId);
+      const loc = tree.byId.get(onlyId);
       return {
-        triggerLabel: leaf?.name || onlyId,
-        triggerTooltip: leaf?.fullPath || leaf?.name || onlyId,
+        triggerLabel: loc?.name || onlyId,
+        triggerTooltip: loc?.path || loc?.name || onlyId,
       };
     }
     const paths = selectedIds
       .map((id) =>
-        id === "unassigned" ? "Unassigned" : tree.leavesById.get(id)?.fullPath || id
+        id === "unassigned"
+          ? "Unassigned"
+          : tree.byId.get(id)?.path || tree.byId.get(id)?.name || id
       )
+      .slice(0, 5)
       .join(", ");
     return {
       triggerLabel: `${selectedIds.length} Locations`,
-      triggerTooltip: paths,
+      triggerTooltip: selectedIds.length > 5 ? `${paths} (+${selectedIds.length - 5} more)` : paths,
     };
-  }, [selectedIds, tree.leavesById]);
+  }, [selectedIds, tree.byId]);
 
   let navCursor = -1;
   const isHeader = variant === "header";
   const isActive = selectedIds.length > 0;
+
+  const renderNode = (node: MasterLocationNode, level: number) => {
+    const loc = node.location;
+    const hasChildren = node.children.length > 0;
+    const isExpanded = q !== "" || expandedGroups[loc.id] !== false;
+    const subtreeIds = [loc.id, ...node.descendantIds];
+    const selectedInSubtree = subtreeIds.filter((id) => draftSet.has(id)).length;
+    const isSelfSelected = draftSet.has(loc.id);
+    const isChecked =
+      selectedInSubtree === subtreeIds.length || (isSelfSelected && !hasChildren);
+    const isIndeterminate = !isChecked && (selectedInSubtree > 0 || isSelfSelected);
+    const rowIdx = ++navCursor;
+    const isInactive = (loc.status || "Active") === "Inactive";
+
+    return (
+      <div key={loc.id} className="space-y-0.5">
+        <div
+          className={cn(
+            "flex items-center gap-1 rounded px-1 py-1 hover:bg-sunken/80 transition-colors",
+            isChecked && "bg-selected-bg/50 dark:bg-primary/10"
+          )}
+          style={{ paddingLeft: `${Math.min(level * 12 + 4, 64)}px` }}
+        >
+          {hasChildren ? (
+            <button
+              type="button"
+              onClick={() => toggleGroupExpand(loc.id)}
+              aria-label={`${isExpanded ? "Collapse" : "Expand"} ${loc.name}`}
+              className="p-0.5 text-text-muted hover:text-text-default rounded flex-shrink-0"
+            >
+              {isExpanded ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+            </button>
+          ) : (
+            <span className="w-4 flex-shrink-0" />
+          )}
+
+          <button
+            ref={(el) => {
+              rowRefs.current[rowIdx] = el;
+            }}
+            type="button"
+            role="treeitem"
+            aria-selected={isChecked}
+            onFocus={() => setFocusedIndex(rowIdx)}
+            onClick={() => toggleSubtreeIds(subtreeIds)}
+            className="flex-1 flex items-center justify-between gap-2 py-0.5 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-primary rounded min-w-0"
+          >
+            <span className="flex items-center gap-1.5 min-w-0">
+              <CheckboxIndicator checked={isChecked} indeterminate={isIndeterminate} />
+              {getLocationTypeIcon(loc.type)}
+              <span
+                className={cn(
+                  "truncate",
+                  level === 0
+                    ? "font-semibold text-text-default"
+                    : level <= 2
+                    ? "font-medium text-text-default"
+                    : "text-text-secondary"
+                )}
+                title={loc.path || loc.name}
+              >
+                {loc.name}
+              </span>
+              {isInactive && (
+                <span className="text-[9.5px] uppercase tracking-wide px-1 py-0.2 rounded bg-sunken text-text-muted border border-border flex-shrink-0">
+                  Inactive
+                </span>
+              )}
+            </span>
+
+            <span className="font-mono text-[10.5px] text-text-muted bg-sunken px-1.5 py-0.5 rounded flex-shrink-0">
+              {node.totalCount}
+            </span>
+          </button>
+        </div>
+
+        {hasChildren && isExpanded && (
+          <div className="space-y-0.5">
+            {node.children.map((child) => renderNode(child, level + 1))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <Popover.Root open={open} onOpenChange={handleOpenChange}>
@@ -373,9 +474,9 @@ export function LocationFilterDropdown({
           collisionPadding={16}
           onKeyDown={handleTreeKeyDown}
           className={cn(
-            "z-[70] w-[320px] max-w-[calc(100vw-24px)] rounded-lg bg-[var(--overlay)] text-text-default",
-            "border border-border-strong dark:ring-1 dark:ring-white/10 shadow-dropdown",
-            "focus:outline-none overflow-hidden"
+            "z-[120] w-[320px] max-w-[calc(100vw-24px)] rounded-[var(--radius-md)] border border-border dark:border-white/10",
+            "bg-[var(--overlay)] text-text-default shadow-dropdown",
+            "animate-in fade-in-0 zoom-in-95 duration-150 origin-top"
           )}
         >
           {/* Search box */}
@@ -386,13 +487,10 @@ export function LocationFilterDropdown({
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setFocusedIndex(-1);
-                }}
-                placeholder="Search locations..."
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Find location, code, city, or region..."
                 aria-label="Search locations"
-                className="w-full pl-8 pr-7 py-1.5 text-xs bg-surface border border-border hover:border-border-strong dark:border-white/15 rounded-input text-text-default placeholder:text-text-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30"
+                className="w-full pl-8 pr-7 py-1.5 text-xs bg-surface dark:bg-sunken border border-border rounded-[var(--radius-sm)] text-text-default placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
               />
               {searchQuery && (
                 <button
@@ -410,164 +508,17 @@ export function LocationFilterDropdown({
           {/* Hierarchical Tree */}
           <div
             role="tree"
-            aria-label="Tenant CI Locations"
-            className="max-h-72 overflow-y-auto p-1.5 space-y-0.5 text-xs"
+            aria-label="Tenant location hierarchy"
+            className="max-h-[300px] overflow-y-auto p-1.5 space-y-0.5 text-xs"
           >
-            {filteredCountries.length === 0 && !showUnassigned ? (
-              <div className="py-6 text-center text-xs text-text-muted">
-                No matching locations in this tenant
+            {filteredRoots.length === 0 && !showUnassigned ? (
+              <div className="py-6 text-center text-text-muted">
+                No matching locations in this tenant.
               </div>
             ) : (
               <>
-                {filteredCountries.map((country) => {
-                  const countryIdx = ++navCursor;
-                  const countryChecked =
-                    country.leafIds.length > 0 &&
-                    country.leafIds.every((id) => draftSet.has(id));
-                  const countrySome =
-                    !countryChecked && country.leafIds.some((id) => draftSet.has(id));
-                  const isCountryExpanded =
-                    q !== "" || expandedGroups[country.id] !== false;
+                {filteredRoots.map((root) => renderNode(root, 0))}
 
-                  return (
-                    <div key={country.id} role="treeitem" aria-expanded={isCountryExpanded}>
-                      {/* Country Row */}
-                      <div className="flex items-center gap-1 rounded hover:bg-sunken/80 transition-colors pr-1.5">
-                        <button
-                          type="button"
-                          onClick={() => toggleGroupExpand(country.id)}
-                          aria-label={`${isCountryExpanded ? "Collapse" : "Expand"} ${country.name}`}
-                          className="p-1 text-text-muted hover:text-text-default rounded"
-                        >
-                          {isCountryExpanded ? (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          ref={(el) => {
-                            rowRefs.current[countryIdx] = el;
-                          }}
-                          type="button"
-                          onFocus={() => setFocusedIndex(countryIdx)}
-                          onClick={() => toggleLeafSet(country.leafIds)}
-                          className="flex-1 flex items-center justify-between gap-2 py-1.5 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-primary rounded"
-                        >
-                          <span className="flex items-center gap-2 min-w-0 font-semibold text-text-default">
-                            <CheckboxIndicator
-                              checked={countryChecked}
-                              indeterminate={countrySome}
-                            />
-                            <Globe className="w-3.5 h-3.5 text-primary flex-shrink-0" />
-                            <span className="truncate">{country.name}</span>
-                          </span>
-                          <span className="font-mono text-[10.5px] text-text-muted bg-sunken px-1.5 py-0.5 rounded flex-shrink-0">
-                            {country.count}
-                          </span>
-                        </button>
-                      </div>
-
-                      {/* Cities / Regions */}
-                      {isCountryExpanded && (
-                        <div className="pl-4 space-y-0.5 mt-0.5">
-                          {country.cities.map((city) => {
-                            const cityIdx = ++navCursor;
-                            const cityChecked =
-                              city.leafIds.length > 0 &&
-                              city.leafIds.every((id) => draftSet.has(id));
-                            const citySome =
-                              !cityChecked &&
-                              city.leafIds.some((id) => draftSet.has(id));
-                            const isCityExpanded =
-                              q !== "" || expandedGroups[city.id] !== false;
-
-                            return (
-                              <div key={city.id} role="treeitem" aria-expanded={isCityExpanded}>
-                                <div className="flex items-center gap-1 rounded hover:bg-sunken/80 transition-colors pr-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleGroupExpand(city.id)}
-                                    aria-label={`${isCityExpanded ? "Collapse" : "Expand"} ${city.name}`}
-                                    className="p-1 text-text-muted hover:text-text-default rounded"
-                                  >
-                                    {isCityExpanded ? (
-                                      <ChevronDown className="w-3 h-3" />
-                                    ) : (
-                                      <ChevronRight className="w-3 h-3" />
-                                    )}
-                                  </button>
-                                  <button
-                                    ref={(el) => {
-                                      rowRefs.current[cityIdx] = el;
-                                    }}
-                                    type="button"
-                                    onFocus={() => setFocusedIndex(cityIdx)}
-                                    onClick={() => toggleLeafSet(city.leafIds)}
-                                    className="flex-1 flex items-center justify-between gap-2 py-1 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-primary rounded"
-                                  >
-                                    <span className="flex items-center gap-2 min-w-0 font-medium text-text-secondary">
-                                      <CheckboxIndicator
-                                        checked={cityChecked}
-                                        indeterminate={citySome}
-                                      />
-                                      <span className="truncate">{city.name}</span>
-                                    </span>
-                                    <span className="font-mono text-[10.5px] text-text-muted bg-sunken px-1.5 py-0.5 rounded flex-shrink-0">
-                                      {city.count}
-                                    </span>
-                                  </button>
-                                </div>
-
-                                {/* Sites / DCs / Offices / Cloud Regions */}
-                                {isCityExpanded && (
-                                  <div className="pl-5 space-y-0.5 mt-0.5">
-                                    {city.sites.map((site) => {
-                                      const siteIdx = ++navCursor;
-                                      const isChecked = draftSet.has(site.id);
-                                      return (
-                                        <button
-                                          key={site.id}
-                                          ref={(el) => {
-                                            rowRefs.current[siteIdx] = el;
-                                          }}
-                                          role="treeitem"
-                                          aria-selected={isChecked}
-                                          type="button"
-                                          onFocus={() => setFocusedIndex(siteIdx)}
-                                          onClick={() => toggleLeafSet([site.id])}
-                                          className={cn(
-                                            "w-full flex items-center justify-between gap-2 px-1.5 py-1.5 rounded text-left transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-primary",
-                                            isChecked
-                                              ? "bg-selected-bg/60 dark:bg-primary/15 text-text-default"
-                                              : "hover:bg-sunken/80 text-text-secondary"
-                                          )}
-                                        >
-                                          <span className="flex items-center gap-2 min-w-0">
-                                            <CheckboxIndicator checked={isChecked} />
-                                            {getSiteIcon(site.type)}
-                                            <span className="truncate font-medium">
-                                              {site.name}
-                                            </span>
-                                          </span>
-                                          <span className="font-mono text-[10.5px] text-text-muted bg-sunken px-1.5 py-0.5 rounded flex-shrink-0">
-                                            {site.count}
-                                          </span>
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {/* Unassigned option at bottom */}
                 {showUnassigned && (
                   <div className="pt-1 mt-1 border-t border-border/60 dark:border-white/10">
                     {(() => {
@@ -582,7 +533,7 @@ export function LocationFilterDropdown({
                           aria-selected={isUnChecked}
                           type="button"
                           onFocus={() => setFocusedIndex(unIdx)}
-                          onClick={() => toggleLeafSet(["unassigned"])}
+                          onClick={() => toggleSubtreeIds(["unassigned"])}
                           className={cn(
                             "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-left transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-primary",
                             isUnChecked

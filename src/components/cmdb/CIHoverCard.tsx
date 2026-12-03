@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import * as HoverCard from "@radix-ui/react-hover-card";
 import {
@@ -19,9 +19,14 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { CIItem } from "@/types/cmdb";
+import { useCMDB } from "@/context/cmdb-context";
 import { CriticalityBadge, Lozenge } from "@/components/ui/Lozenge";
 import { formatDate, formatDateTime, cn } from "@/lib/utils";
-import { getLocationDisplayName, getLocationFullPath, normalizeCILocation } from "@/lib/cmdb/locations";
+import {
+  getLocationDisplayName,
+  getLocationFullPath,
+  resolveCILocation,
+} from "@/lib/cmdb/locations";
 
 /**
  * Formats an ISO timestamp as a human-friendly relative duration
@@ -222,13 +227,23 @@ export function CIHoverCard({
     setOpen(nextOpen);
   };
 
+  const { locations } = useCMDB();
+  const locationsById = useMemo(
+    () => new Map(locations.map((l) => [l.id, l])),
+    [locations]
+  );
+
   const ipAddress =
     ci.ip_address ||
     ci.identificationKeys?.ipAddress ||
     (typeof ci.attributes?.ipAddress === "string" ? ci.attributes.ipAddress : undefined);
-  const normalizedLoc = normalizeCILocation(ci.location);
-  const location = normalizedLoc ? getLocationDisplayName(normalizedLoc) : undefined;
-  const locationPath = normalizedLoc ? getLocationFullPath(normalizedLoc) : undefined;
+  const resolvedLoc = resolveCILocation(ci, locationsById);
+  const location = resolvedLoc
+    ? `${getLocationDisplayName(ci, "Unassigned", locationsById)}${ci.exactPosition ? ` (${ci.exactPosition})` : ""}`
+    : undefined;
+  const locationPath = resolvedLoc
+    ? getLocationFullPath(ci, "Unassigned", locationsById)
+    : undefined;
   const topComplianceTags = Array.isArray(ci.complianceFlags)
     ? ci.complianceFlags.filter(Boolean).slice(0, 2)
     : [];

@@ -145,7 +145,7 @@ export function buildCICard(ci: CIItem): CICardData {
     trustScore: Number(ci.trustScore || 0),
     ipAddress: ip,
     macAddress: mac,
-    location: ci.location ? getLocationFullPath(ci.location) : undefined,
+    location: ci.locationId || ci.location ? getLocationFullPath(ci) : undefined,
     href: `/cis/${ci.id}`,
   };
 }

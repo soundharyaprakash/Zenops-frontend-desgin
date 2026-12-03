@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { getDashboardMetrics } from "@/lib/dashboard/metrics";
 
 export function RadialArchitectureChart() {
-  const { cis, relationships, discoverySources, discoveryRuns, dataQualityTasks, attestationCampaigns, auditHistory, selectedEnvironment, activeTenant } = useCMDB();
+  const { cis, locations, relationships, discoverySources, discoveryRuns, dataQualityTasks, attestationCampaigns, auditHistory, selectedEnvironment, activeTenant } = useCMDB();
   const { selectedLocationIds } = useLocationFilter();
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -27,9 +27,10 @@ export function RadialArchitectureChart() {
       selectedEnvironment,
       activeTenant,
       discoveryRuns,
-      selectedLocationIds
+      selectedLocationIds,
+      locations
     );
-  }, [cis, relationships, discoverySources, discoveryRuns, dataQualityTasks, attestationCampaigns, auditHistory, selectedEnvironment, activeTenant, selectedLocationIds]);
+  }, [cis, locations, relationships, discoverySources, discoveryRuns, dataQualityTasks, attestationCampaigns, auditHistory, selectedEnvironment, activeTenant, selectedLocationIds]);
 
   const totalCIs = metrics.totalCIs;
 

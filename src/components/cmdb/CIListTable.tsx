@@ -26,9 +26,15 @@ import { Button } from "@/components/ui/Button";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { formatDate } from "@/utils";
 import { useCMDB } from "@/context/cmdb-context";
+import { useLocationFilter } from "@/lib/location/location-context";
 import { cn } from "@/lib/utils";
 import { CIHoverCard, CIClassIcon } from "@/components/cmdb/CIHoverCard";
-import { getLocationDisplayName, getLocationFullPath, normalizeCILocation } from "@/lib/cmdb/locations";
+import { LocationPicker } from "@/components/cmdb/LocationPicker";
+import {
+  getLocationDisplayName,
+  getLocationFullPath,
+  resolveCILocation,
+} from "@/lib/cmdb/locations";
 
 interface CIListTableProps {
   items: CIItem[];
@@ -58,7 +64,8 @@ export function CIListTable({
   onClearFilters,
 }: CIListTableProps) {
   const router = useRouter();
-  const { userRole, showToast, updateCI, activeTenant } = useCMDB();
+  const { userRole, showToast, updateCI, bulkUpdateCILocation, activeTenant } = useCMDB();
+  const { locationsById } = useLocationFilter();
 
   const [isScrolling, setIsScrolling] = useState(false);
   const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -88,6 +95,9 @@ export function CIListTable({
   const [columnChooserOpen, setColumnChooserOpen] = useState(false);
   const [assignOwnerModalOpen, setAssignOwnerModalOpen] = useState(false);
   const [newOwnerValue, setNewOwnerValue] = useState("Platform Reliability Engineering");
+  const [changeLocationModalOpen, setChangeLocationModalOpen] = useState(false);
+  const [bulkLocationId, setBulkLocationId] = useState<string | null>(null);
+  const [bulkExactPosition, setBulkExactPosition] = useState("");
 
   // Column visibility state (all 12 columns; Location hidden by default)
   const [visibleColumns, setVisibleColumns] = useState({
@@ -120,8 +130,8 @@ export function CIListTable({
       let valB: string | number;
 
       if (sortField === "location") {
-        valA = getLocationDisplayName(a.location).toLowerCase();
-        valB = getLocationDisplayName(b.location).toLowerCase();
+        valA = getLocationDisplayName(a, "Unassigned", locationsById).toLowerCase();
+        valB = getLocationDisplayName(b, "Unassigned", locationsById).toLowerCase();
       } else if (sortField === "trustScore") {
         valA = a.trustScore;
         valB = b.trustScore;
@@ -134,7 +144,7 @@ export function CIListTable({
       if (valA > valB) return sortAsc ? 1 : -1;
       return 0;
     });
-  }, [items, sortField, sortAsc]);
+  }, [items, sortField, sortAsc, locationsById]);
 
   const totalPages = Math.ceil(sortedItems.length / pageSize) || 1;
   const safePage = Math.max(1, Math.min(totalPages, currentPage));
@@ -172,7 +182,7 @@ export function CIListTable({
 
   const handleBulkExportCSV = () => {
     const selectedCIs = items.filter((c) => selectedIds.includes(c.id));
-    const headers = ["ID", "Name", "Class", "Environment", "Status", "Criticality", "Owner", "Support Group", "Trust Score"];
+    const headers = ["ID", "Name", "Class", "Environment", "Status", "Criticality", "Location", "Owner", "Support Group", "Trust Score"];
     const rows = selectedCIs.map((c) => [
       `"${c.id}"`,
       `"${c.name}"`,
@@ -180,6 +190,7 @@ export function CIListTable({
       `"${c.environment}"`,
       `"${c.operationalStatus}"`,
       `"${c.businessCriticality}"`,
+      `"${getLocationFullPath(c, "Unassigned", locationsById)}${c.exactPosition ? ` (${c.exactPosition})` : ""}"`,
       `"${c.owner}"`,
       `"${c.supportGroup || ""}"`,
       c.trustScore,
@@ -208,6 +219,20 @@ export function CIListTable({
     );
     setAssignOwnerModalOpen(false);
     setSelectedIds([]);
+  };
+
+  const handleBulkChangeLocation = () => {
+    const res = bulkUpdateCILocation(
+      selectedIds,
+      bulkLocationId,
+      bulkExactPosition.trim() || undefined,
+      "Bulk Action Runner"
+    );
+    if (res.success) {
+      setChangeLocationModalOpen(false);
+      setBulkExactPosition("");
+      setSelectedIds([]);
+    }
   };
 
   const handleBulkSendToReview = () => {
@@ -262,6 +287,17 @@ export function CIListTable({
                 className="hover:underline flex items-center gap-1 font-medium text-text-default hover:text-primary transition-colors"
               >
                 <UserCheck className="w-3.5 h-3.5 text-primary" /> Assign Owner
+              </button>
+
+              <button
+                onClick={() => {
+                  setBulkLocationId(null);
+                  setBulkExactPosition("");
+                  setChangeLocationModalOpen(true);
+                }}
+                className="hover:underline flex items-center gap-1 font-medium text-text-default hover:text-primary transition-colors ml-2"
+              >
+                <MapPin className="w-3.5 h-3.5 text-primary" /> Change Location
               </button>
 
               <button
@@ -597,26 +633,37 @@ export function CIListTable({
                       {visibleColumns.location && (
                         <td
                           className="py-2.5 px-3.5 whitespace-nowrap"
-                          title={getLocationFullPath(ci.location)}
+                          title={getLocationFullPath(ci, "Unassigned", locationsById)}
                         >
-                          <div className="flex items-center gap-1.5 text-sm">
-                            <MapPin
-                              className={cn(
-                                "w-3.5 h-3.5 flex-shrink-0",
-                                normalizeCILocation(ci.location) ? "text-primary" : "text-text-muted"
-                              )}
-                            />
-                            <span
-                              className={cn(
-                                "truncate max-w-[160px]",
-                                normalizeCILocation(ci.location)
-                                  ? "text-text-default font-medium"
-                                  : "text-text-muted italic"
-                              )}
-                            >
-                              {getLocationDisplayName(ci.location)}
-                            </span>
-                          </div>
+                          {(() => {
+                            const resolvedLoc = resolveCILocation(ci, locationsById);
+                            const isInactive = resolvedLoc?.status === "Inactive";
+                            return (
+                              <div className="flex items-center gap-1.5 text-sm">
+                                <MapPin
+                                  className={cn(
+                                    "w-3.5 h-3.5 flex-shrink-0",
+                                    resolvedLoc ? "text-primary" : "text-text-muted"
+                                  )}
+                                />
+                                <span
+                                  className={cn(
+                                    "truncate max-w-[160px]",
+                                    resolvedLoc
+                                      ? "text-text-default font-medium"
+                                      : "text-text-muted italic"
+                                  )}
+                                >
+                                  {getLocationDisplayName(ci, "Unassigned", locationsById)}
+                                </span>
+                                {isInactive && (
+                                  <span className="text-[10px] px-1 py-0.2 rounded bg-sunken text-text-muted border border-border">
+                                    Inactive
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                       )}
 
@@ -799,8 +846,49 @@ export function CIListTable({
             <option value="Database Administration (DBA)">Database Administration (DBA)</option>
             <option value="Network & Security Operations">Network & Security Operations</option>
             <option value="Enterprise Architecture Team">Enterprise Architecture Team</option>
-            <option value="DevOps & CI/CD Guild">DevOps & CI/CD Guild</option>
+            <option value="DevOps & CI/CD Guild">DevOps &amp; CI/CD Guild</option>
           </select>
+        </div>
+      </Modal>
+
+      {/* ----------------------------------------------------------------------- */}
+      {/* BULK CHANGE LOCATION MODAL */}
+      {/* ----------------------------------------------------------------------- */}
+      <Modal
+        isOpen={changeLocationModalOpen}
+        onClose={() => setChangeLocationModalOpen(false)}
+        title={`Change Location for ${selectedIds.length} CI${selectedIds.length === 1 ? "" : "s"}`}
+        description="Assign the selected configuration items to an active master location in this tenant."
+        size="md"
+        footer={
+          <ModalFooter>
+            <Button size="sm" variant="secondary" onClick={() => setChangeLocationModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="primary" onClick={handleBulkChangeLocation}>
+              Apply Location
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <div className="space-y-4">
+          <LocationPicker
+            label="Target Master Location"
+            value={bulkLocationId}
+            onChange={setBulkLocationId}
+          />
+          <div className="space-y-1">
+            <label className="text-xs font-semibold uppercase tracking-wider text-text-muted block">
+              Exact Position (Optional)
+            </label>
+            <input
+              type="text"
+              value={bulkExactPosition}
+              onChange={(e) => setBulkExactPosition(e.target.value)}
+              placeholder="e.g. Rack R12, U20-U22"
+              className="w-full bg-surface border border-border rounded-input px-3 py-2 text-sm text-text-default placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary"
+            />
+          </div>
         </div>
       </Modal>
     </div>

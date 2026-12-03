@@ -29,7 +29,8 @@ import { Can } from "@/components/rbac/Can";
 import { AccessDenied } from "@/components/rbac/AccessDenied";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import {
-  buildLocationHierarchyForCIs,
+  buildMasterLocationTree,
+  getLocationDisplayName,
   getLocationFullPath,
   getLocationSearchText,
   matchesLocationFilter,
@@ -45,13 +46,15 @@ const initialFilters: CIFilterState = {
 };
 
 export function CIInventoryView() {
-  const { cis, isLoaded, showToast, activeTenant, selectedEnvironment } = useCMDB();
+  const { cis, locations, isLoaded, showToast, activeTenant, selectedEnvironment } = useCMDB();
   const {
     selectedLocationIds,
     setSelectedLocationIds,
     toggleLocationId,
     clearLocationFilter,
     filteredCIsByLocation,
+    locationTree: globalLocationTree,
+    locationsById,
   } = useLocationFilter();
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
   const [filters, setFilters] = useState<CIFilterState>(initialFilters);
@@ -199,7 +202,7 @@ export function CIInventoryView() {
         const matchesName = ci.name.toLowerCase().includes(q);
         const matchesId = ci.id.toLowerCase().includes(q);
         const matchesOwner = ci.owner.toLowerCase().includes(q);
-        const matchesLocation = getLocationSearchText(ci.location).includes(q);
+        const matchesLocation = getLocationSearchText(ci, locationsById).includes(q);
         const matchesIp =
           ci.attributes?.ipAddress?.includes(q) || ci.ip_address?.toLowerCase().includes(q);
         const matchesFqdn =
@@ -262,16 +265,26 @@ export function CIInventoryView() {
   const cisMatchingNonLocationFilters = filteredCIs;
 
   const locationTree = useMemo(
-    () => buildLocationHierarchyForCIs(cis, cisMatchingNonLocationFilters),
-    [cis, cisMatchingNonLocationFilters]
+    () => buildMasterLocationTree(locations, cisMatchingNonLocationFilters),
+    [locations, cisMatchingNonLocationFilters]
   );
 
   const locationFilteredCIs = useMemo(
     () =>
       cisMatchingNonLocationFilters.filter((ci) =>
-        matchesLocationFilter(ci, selectedLocationIds)
+        matchesLocationFilter(
+          ci,
+          selectedLocationIds,
+          locationsById,
+          globalLocationTree.descendantsById
+        )
       ),
-    [cisMatchingNonLocationFilters, selectedLocationIds]
+    [
+      cisMatchingNonLocationFilters,
+      selectedLocationIds,
+      locationsById,
+      globalLocationTree.descendantsById,
+    ]
   );
 
   if (!canViewCI) {
@@ -290,9 +303,14 @@ export function CIInventoryView() {
     setIsExporting(true);
     setTimeout(() => {
       try {
+        const exportPayload = locationFilteredCIs.map((c) => ({
+          ...c,
+          locationName: getLocationDisplayName(c, "Unassigned", locationsById),
+          locationPath: getLocationFullPath(c, "Unassigned", locationsById),
+        }));
         const dataStr =
           "data:text/json;charset=utf-8," +
-          encodeURIComponent(JSON.stringify(locationFilteredCIs, null, 2));
+          encodeURIComponent(JSON.stringify(exportPayload, null, 2));
         const downloadAnchor = document.createElement("a");
         downloadAnchor.setAttribute("href", dataStr);
         downloadAnchor.setAttribute(
@@ -343,7 +361,7 @@ export function CIInventoryView() {
           `"${c.businessCriticality}"`,
           `"${c.owner}"`,
           `"${c.supportGroup || ""}"`,
-          `"${getLocationFullPath(c.location)}"`,
+          `"${getLocationFullPath(c, "Unassigned", locationsById)}${c.exactPosition ? ` (${c.exactPosition})` : ""}"`,
           c.trustScore,
           `"${c.ip_address || c.attributes?.ipAddress || ""}"`,
           `"${c.mac_address || c.identificationKeys?.macAddress || ""}"`,
@@ -610,7 +628,7 @@ export function CIInventoryView() {
             const label =
               locId === "unassigned"
                 ? "Unassigned"
-                : locationTree.leavesById.get(locId)?.name || locId;
+                : locationTree.byId.get(locId)?.name || locId;
             return (
               <button
                 key={locId}

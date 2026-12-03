@@ -9,13 +9,14 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { CIItem } from "@/types/cmdb";
+import { CIItem, CILocation } from "@/types/cmdb";
 import { useCMDB } from "@/context/cmdb-context";
 import { resolveTenantId } from "@/lib/attestation/selectors";
 import {
-  buildLocationHierarchyForCIs,
+  buildMasterLocationTree,
+  getLocationFullPath,
+  MasterLocationTree,
   matchesLocationFilter,
-  TenantLocationTree,
   validateLocationIdsForTenant,
 } from "@/lib/cmdb/locations";
 
@@ -24,7 +25,8 @@ export interface LocationContextValue {
   setSelectedLocationIds: (ids: string[]) => void;
   toggleLocationId: (id: string) => void;
   clearLocationFilter: () => void;
-  locationTree: TenantLocationTree;
+  locationTree: MasterLocationTree;
+  locationsById: Map<string, CILocation>;
   filteredCIsByLocation: CIItem[];
   filteredCIIdSet: Set<string>;
   isLocationFilterActive: boolean;
@@ -36,7 +38,7 @@ const LocationContext = createContext<LocationContextValue | undefined>(undefine
 const LOCATION_STORAGE_PREFIX = "zenops:location:";
 
 export function LocationProvider({ children }: { children: React.ReactNode }) {
-  const { cis, isLoaded, activeTenant } = useCMDB();
+  const { cis, locations, isLoaded, activeTenant } = useCMDB();
   const [selectedLocationIds, setSelectedLocationIdsState] = useState<string[]>([]);
 
   const hydratedTenantRef = useRef<string | null>(null);
@@ -53,7 +55,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     setSelectedLocationIdsState([]);
   }, [activeTenant]);
 
-  // Hydrate persisted per-tenant selection or URL ?location= param (strictly validated against tenant CIs)
+  // Hydrate persisted per-tenant selection or URL ?location= param (strictly validated against tenant master list)
   useEffect(() => {
     if (!isLoaded || hydratedTenantRef.current === activeTenant) return;
     if (typeof window === "undefined") return;
@@ -68,7 +70,8 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         if (Array.isArray(parsed)) {
           nextIds = validateLocationIdsForTenant(
             parsed.filter((x): x is string => typeof x === "string"),
-            cis
+            cis,
+            locations
           );
         }
       }
@@ -85,13 +88,13 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
-        nextIds = validateLocationIdsForTenant(requested, cis);
+        nextIds = validateLocationIdsForTenant(requested, cis, locations);
       }
     }
 
     hydratedTenantRef.current = activeTenant;
     setSelectedLocationIdsState(nextIds);
-  }, [activeTenant, tenantStorageId, isLoaded, cis]);
+  }, [activeTenant, tenantStorageId, isLoaded, cis, locations]);
 
   // Persist per-tenant selection and sync ?location= URL query param cleanly
   useEffect(() => {
@@ -99,7 +102,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const validIds = validateLocationIdsForTenant(selectedLocationIds, cis);
+    const validIds = validateLocationIdsForTenant(selectedLocationIds, cis, locations);
     const storageKey = `${LOCATION_STORAGE_PREFIX}${tenantStorageId}`;
     try {
       if (validIds.length > 0) {
@@ -118,13 +121,13 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       url.searchParams.delete("location");
     }
     window.history.replaceState({}, "", url.toString());
-  }, [selectedLocationIds, activeTenant, tenantStorageId, cis]);
+  }, [selectedLocationIds, activeTenant, tenantStorageId, cis, locations]);
 
   const setSelectedLocationIds = useCallback(
     (ids: string[]) => {
-      setSelectedLocationIdsState(validateLocationIdsForTenant(ids, cis));
+      setSelectedLocationIdsState(validateLocationIdsForTenant(ids, cis, locations));
     },
-    [cis]
+    [cis, locations]
   );
 
   const toggleLocationId = useCallback(
@@ -133,10 +136,10 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         const next = prev.includes(id)
           ? prev.filter((item) => item !== id)
           : [...prev, id];
-        return validateLocationIdsForTenant(next, cis);
+        return validateLocationIdsForTenant(next, cis, locations);
       });
     },
-    [cis]
+    [cis, locations]
   );
 
   const clearLocationFilter = useCallback(() => {
@@ -144,13 +147,13 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const locationTree = useMemo(
-    () => buildLocationHierarchyForCIs(cis, cis),
-    [cis]
+    () => buildMasterLocationTree(locations, cis),
+    [locations, cis]
   );
 
   const validSelectedIds = useMemo(
-    () => validateLocationIdsForTenant(selectedLocationIds, cis),
-    [selectedLocationIds, cis]
+    () => validateLocationIdsForTenant(selectedLocationIds, cis, locations),
+    [selectedLocationIds, cis, locations]
   );
 
   const isLocationFilterActive = validSelectedIds.length > 0;
@@ -158,9 +161,16 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
   const filteredCIsByLocation = useMemo(
     () =>
       isLocationFilterActive
-        ? cis.filter((ci) => matchesLocationFilter(ci, validSelectedIds))
+        ? cis.filter((ci) =>
+            matchesLocationFilter(
+              ci,
+              validSelectedIds,
+              locationTree.byId,
+              locationTree.descendantsById
+            )
+          )
         : cis,
-    [cis, validSelectedIds, isLocationFilterActive]
+    [cis, validSelectedIds, isLocationFilterActive, locationTree.byId, locationTree.descendantsById]
   );
 
   const filteredCIIdSet = useMemo(
@@ -174,14 +184,14 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         if (id === "unassigned") {
           return { id, label: "Unassigned", fullPath: "Unassigned" };
         }
-        const leaf = locationTree.leavesById.get(id);
+        const loc = locationTree.byId.get(id);
         return {
           id,
-          label: leaf?.name || id,
-          fullPath: leaf?.fullPath || id,
+          label: loc?.name || id,
+          fullPath: loc ? getLocationFullPath(loc, loc.name, locationTree.byId) : id,
         };
       }),
-    [validSelectedIds, locationTree.leavesById]
+    [validSelectedIds, locationTree.byId]
   );
 
   const value = useMemo<LocationContextValue>(
@@ -191,6 +201,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       toggleLocationId,
       clearLocationFilter,
       locationTree,
+      locationsById: locationTree.byId,
       filteredCIsByLocation,
       filteredCIIdSet,
       isLocationFilterActive,

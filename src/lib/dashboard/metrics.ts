@@ -1,5 +1,6 @@
 import {
   CIItem,
+  CILocation,
   CIRelationship,
   DiscoverySource,
   DiscoveryRunRecord,
@@ -19,7 +20,11 @@ import {
 } from "../discovery/sourceRecord";
 import { computeEstateDiscoveryCoverage } from "../discovery/sourceSelectors";
 import { isCIStale, hasOwner } from "../cmdb-metrics";
-import { matchesLocationFilter } from "../cmdb/locations";
+import {
+  buildMasterLocationTree,
+  getSeedLocationsForTenant,
+  matchesLocationFilter,
+} from "../cmdb/locations";
 import {
   dashboardAttestationMetrics,
   type DashboardAttestationMetrics,
@@ -245,12 +250,27 @@ export function getDashboardMetrics(
   environmentFilter: string = "All",
   tenantName: string = "",
   discoveryRuns: DiscoveryRunRecord[] = [],
-  locationFilterIds: string[] = []
+  locationFilterIds: string[] = [],
+  locations: CILocation[] = []
 ): DashboardMetricsResult {
-  // 1. Filter CIs by Global Location first, then Environment (AND logic)
+  // 1. Filter CIs by Global Location first (including descendants), then Environment (AND logic)
+  const effectiveLocations =
+    locations.length > 0
+      ? locations
+      : tenantName
+      ? getSeedLocationsForTenant(tenantName)
+      : [];
+  const masterLocTree = buildMasterLocationTree(effectiveLocations, cis);
   const locationScopedCIs =
     locationFilterIds.length > 0
-      ? cis.filter((c) => matchesLocationFilter(c, locationFilterIds))
+      ? cis.filter((c) =>
+          matchesLocationFilter(
+            c,
+            locationFilterIds,
+            masterLocTree.byId,
+            masterLocTree.descendantsById
+          )
+        )
       : cis;
 
   const filteredCIs =

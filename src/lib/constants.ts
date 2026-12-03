@@ -1,4 +1,4 @@
-import { CIClass, Environment, LifecycleStatus, OperationalStatus, BusinessCriticality, DataClassification, TenantInfo } from "@/types/cmdb";
+import { CIClass, Environment, LifecycleStatus, OperationalStatus, BusinessCriticality, DataClassification, TenantInfo } from "../types/cmdb";
 
 export const AVAILABLE_TENANTS: TenantInfo[] = [
   { id: "CMP_1001_ZENDEV", name: "ZenDev Software Technologies", domain: "zendev.zenops.io", shortName: "ZenDev" },

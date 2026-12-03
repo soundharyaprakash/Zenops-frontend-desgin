@@ -25,12 +25,12 @@ export function CINewPageView() {
             Back to CI Inventory
           </Link>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-default tracking-tight">
-            {mode === "single" ? "New Configuration Item" : "Bulk Upload Configuration Items (CSV)"}
+            {mode === "single" ? "New Configuration Item" : "Bulk Upload Configuration Items"}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             {mode === "single"
               ? "Register a single CI with discovery attributes, lifecycle status, and relationship metadata."
-              : "Ingest dozens or hundreds of Configuration Items at once using standard CSV spreadsheet files."}
+              : "Ingest Configuration Items from any spreadsheet or structured file (.xlsx, .xls, .ods, .csv, .tsv, .json, .yaml, .xml, .txt)."}
           </p>
         </div>
 
@@ -60,7 +60,7 @@ export function CINewPageView() {
             )}
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-primary" />
-            Bulk Upload CSV
+            Bulk Upload
           </button>
         </div>
       </div>

@@ -15,8 +15,8 @@ export function CIBulkUploadModal({ isOpen, onClose, onSuccess }: CIBulkUploadMo
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Bulk Import Configuration Items (CSV)"
-      description="Upload or paste CSV spreadsheet data to batch create multiple CIs in the CMDB."
+      title="Bulk Import Configuration Items"
+      description="Upload any file (.xlsx, .xls, .ods, .csv, .tsv, .json, .yaml, .xml, .txt) or paste data to batch create CIs in the CMDB."
       maxWidth="4xl"
     >
       <CIBulkUpload

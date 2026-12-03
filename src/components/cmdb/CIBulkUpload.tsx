@@ -22,49 +22,13 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { useCMDB } from "@/context/cmdb-context";
-import { resolveMasterLocationFromInput } from "@/lib/cmdb/locations";
+import { parseBulkCIContent, type ParsedCIRow } from "@/lib/cmdb/bulkFileParser";
 import {
   CIItem,
-  CIClass,
-  Environment,
-  BusinessCriticality,
-  OperationalStatus,
-  LifecycleStatus,
 } from "@/types/cmdb";
-import {
-  CI_CLASSES,
-  ENVIRONMENTS,
-  BUSINESS_CRITICALITIES,
-  OPERATIONAL_STATUSES,
-  LIFECYCLE_STATUSES,
-  SUPPORT_GROUPS,
-  COMMON_OWNERS,
-} from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
-export interface ParsedCIRow {
-  id: string;
-  selected: boolean;
-  valid: boolean;
-  errors: string[];
-  warnings: string[];
-  data: {
-    name: string;
-    ciClass: CIClass;
-    environment: Environment;
-    businessCriticality: BusinessCriticality;
-    operationalStatus: OperationalStatus;
-    lifecycleStatus: LifecycleStatus;
-    owner: string;
-    supportGroup: string;
-    ipAddress?: string;
-    location?: string;
-    locationId?: string | null;
-    locationPath?: string;
-    exactPosition?: string;
-    description: string;
-  };
-}
+export type { ParsedCIRow };
 
 interface CIBulkUploadProps {
   onSuccess?: () => void;
@@ -87,6 +51,7 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
   const [activeTab, setActiveTab] = useState<"file" | "paste">("file");
   const [dragActive, setDragActive] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [detectedFormat, setDetectedFormat] = useState<string | null>(null);
   const [pastedText, setPastedText] = useState("");
   const [parsedRows, setParsedRows] = useState<ParsedCIRow[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -106,225 +71,41 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
     showToast("info", "Template Downloaded", "Sample CSV template with valid schema has been downloaded.");
   };
 
-  // Helper: Match or fallback to valid enum
-  const matchCIClass = (raw: string): CIClass => {
-    const cleaned = raw.trim().toLowerCase();
-    const found = CI_CLASSES.find((c) => c.toLowerCase() === cleaned);
-    if (found) return found;
-    if (cleaned.includes("server") || cleaned.includes("vm")) return "Server/VM";
-    if (cleaned.includes("container") || cleaned.includes("pod") || cleaned.includes("k8s")) return "Container/Pod";
-    if (cleaned.includes("db") || cleaned.includes("database") || cleaned.includes("sql")) return "Database";
-    if (cleaned.includes("app") || cleaned.includes("service")) return "Application";
-    if (cleaned.includes("net") || cleaned.includes("router") || cleaned.includes("switch") || cleaned.includes("firewall")) return "Network Device";
-    if (cleaned.includes("cloud") || cleaned.includes("s3") || cleaned.includes("bucket")) return "Cloud Resource";
-    if (cleaned.includes("saas")) return "SaaS Subscription";
-    return "Server/VM";
-  };
-
-  const matchEnvironment = (raw: string): Environment => {
-    const cleaned = raw.trim().toLowerCase();
-    const found = ENVIRONMENTS.find((e) => e.toLowerCase() === cleaned);
-    if (found) return found;
-    if (cleaned.includes("prod")) return "Production";
-    if (cleaned.includes("stag")) return "Staging";
-    if (cleaned.includes("qa") || cleaned.includes("test")) return "QA / Test";
-    if (cleaned.includes("dev")) return "Development";
-    if (cleaned.includes("dr") || cleaned.includes("disaster")) return "DR / Disaster Recovery";
-    return "Production";
-  };
-
-  const matchCriticality = (raw: string): BusinessCriticality => {
-    const cleaned = raw.trim().toLowerCase();
-    const found = BUSINESS_CRITICALITIES.find((b) => b.toLowerCase() === cleaned);
-    if (found) return found;
-    if (cleaned.includes("1") || cleaned.includes("mission")) return "Tier 1 - Mission Critical";
-    if (cleaned.includes("2") || cleaned.includes("business critical")) return "Tier 2 - Business Critical";
-    if (cleaned.includes("3") || cleaned.includes("operational")) return "Tier 3 - Business Operational";
-    if (cleaned.includes("4") || cleaned.includes("non")) return "Tier 4 - Non-Critical";
-    return "Tier 2 - Business Critical";
-  };
-
-  const matchOperationalStatus = (raw: string): OperationalStatus => {
-    const cleaned = raw.trim().toLowerCase();
-    const found = OPERATIONAL_STATUSES.find((s) => s.toLowerCase() === cleaned);
-    if (found) return found;
-    if (cleaned.includes("degraded")) return "Degraded";
-    if (cleaned.includes("maint")) return "Maintenance";
-    if (cleaned.includes("offline")) return "Offline";
-    if (cleaned.includes("non")) return "Non-operational";
-    return "Operational";
-  };
-
-  const matchLifecycleStatus = (raw: string): LifecycleStatus => {
-    const cleaned = raw.trim().toLowerCase();
-    const found = LIFECYCLE_STATUSES.find((s) => s.toLowerCase() === cleaned);
-    if (found) return found;
-    if (cleaned.includes("retire")) return "Retired";
-    if (cleaned.includes("test")) return "In Test";
-    if (cleaned.includes("stock")) return "In Stock";
-    if (cleaned.includes("order")) return "Ordered";
-    if (cleaned.includes("pipe")) return "Pipeline";
-    return "In Use";
-  };
-
-  // Robust CSV parser function
-  const parseCSVText = (csvText: string) => {
+  // Shared handler for any uploaded or dropped file (Excel, CSV, TSV, JSON, YAML, XML, TXT, etc.)
+  const processUploadedFile = async (file: File) => {
     setIsProcessing(true);
+    setFileName(file.name);
     try {
-      const lines = csvText
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l.length > 0);
-
-      if (lines.length < 2) {
-        showToast("error", "Invalid CSV", "CSV must contain a header row and at least 1 data row.");
-        setIsProcessing(false);
-        return;
+      const buffer = await file.arrayBuffer();
+      const result = parseBulkCIContent({ fileName: file.name, buffer }, locations);
+      if (result.error && result.rows.length === 0) {
+        showToast("error", `Unsupported or Invalid ${result.format}`, result.error);
+        setParsedRows([]);
+        setDetectedFormat(null);
+      } else {
+        setParsedRows(result.rows);
+        setDetectedFormat(result.format);
+        showToast(
+          "info",
+          `${result.format} Parsed`,
+          `Loaded ${result.rows.length} record${result.rows.length === 1 ? "" : "s"} from "${file.name}". Review and click Import.`
+        );
       }
-
-      // Parse CSV line handling quotes
-      const parseLine = (line: string): string[] => {
-        const result: string[] = [];
-        let cur = "";
-        let inQuotes = false;
-        for (let i = 0; i < line.length; i++) {
-          const char = line[i];
-          if (char === '"' || char === "'") {
-            inQuotes = !inQuotes;
-          } else if (char === "," && !inQuotes) {
-            result.push(cur.trim().replace(/^["']|["']$/g, ""));
-            cur = "";
-          } else {
-            cur += char;
-          }
-        }
-        result.push(cur.trim().replace(/^["']|["']$/g, ""));
-        return result;
-      };
-
-      const rawHeaders = parseLine(lines[0]).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ""));
-
-      // Identify column indices
-      const getIndex = (possibleNames: string[]): number => {
-        return rawHeaders.findIndex((h) => possibleNames.some((p) => h.includes(p)));
-      };
-
-      const nameIdx = getIndex(["name", "ciname", "hostname"]);
-      const classIdx = getIndex(["class", "ciclass", "type"]);
-      const envIdx = getIndex(["env", "environment"]);
-      const critIdx = getIndex(["crit", "criticality", "tier"]);
-      const opStatusIdx = getIndex(["operationalstatus", "opstatus", "status"]);
-      const lifeStatusIdx = getIndex(["lifecyclestatus", "lifecycle", "state"]);
-      const ownerIdx = getIndex(["owner", "assigned", "lead"]);
-      const supportIdx = getIndex(["support", "supportgroup", "group", "team"]);
-      const ipIdx = getIndex(["ip", "ipaddress", "address"]);
-      const locIdx = getIndex(["loc", "location", "region", "datacenter", "zone"]);
-      const descIdx = getIndex(["desc", "description", "summary", "notes"]);
-
-      if (nameIdx === -1) {
-        showToast("error", "Missing Required Column", "CSV must contain a 'name' or 'ciName' column.");
-        setIsProcessing(false);
-        return;
-      }
-
-      const rows: ParsedCIRow[] = [];
-
-      for (let i = 1; i < lines.length; i++) {
-        const parts = parseLine(lines[i]);
-        if (parts.length === 0 || (parts.length === 1 && !parts[0])) continue;
-
-        const rawName = parts[nameIdx] || "";
-        const rawClass = classIdx !== -1 ? parts[classIdx] || "" : "";
-        const rawEnv = envIdx !== -1 ? parts[envIdx] || "" : "";
-        const rawCrit = critIdx !== -1 ? parts[critIdx] || "" : "";
-        const rawOpStatus = opStatusIdx !== -1 ? parts[opStatusIdx] || "" : "";
-        const rawLifeStatus = lifeStatusIdx !== -1 ? parts[lifeStatusIdx] || "" : "";
-        const rawOwner = ownerIdx !== -1 ? parts[ownerIdx] || "" : "";
-        const rawSupport = supportIdx !== -1 ? parts[supportIdx] || "" : "";
-        const rawIp = ipIdx !== -1 ? parts[ipIdx] || "" : "";
-        const rawLoc = locIdx !== -1 ? parts[locIdx] || "" : "";
-        const rawDesc = descIdx !== -1 ? parts[descIdx] || "" : "";
-
-        const errors: string[] = [];
-        const warnings: string[] = [];
-
-        if (!rawName.trim()) {
-          errors.push("CI Name is required");
-        }
-
-        const owner = rawOwner.trim() || "Unassigned";
-        const supportGroup = rawSupport.trim() || SUPPORT_GROUPS[0];
-
-        if (owner === "Unassigned") {
-          warnings.push("Missing owner (reduces CMDB trust score)");
-        }
-
-        const rawLocTrimmed = rawLoc.trim();
-        const locResolution = resolveMasterLocationFromInput(rawLocTrimmed, locations);
-        const resolvedLoc = locResolution.location;
-        if (rawLocTrimmed && rawLocTrimmed.toLowerCase() !== "unassigned" && !resolvedLoc) {
-          warnings.push(
-            `Location "${rawLocTrimmed}" did not match master catalog; mapped to Unassigned`
-          );
-        } else if (resolvedLoc && (resolvedLoc.status || "Active") === "Inactive") {
-          warnings.push(
-            `Location "${resolvedLoc.name}" is Inactive; mapped to Unassigned`
-          );
-        }
-
-        const activeResolvedLoc =
-          resolvedLoc && (resolvedLoc.status || "Active") === "Active" ? resolvedLoc : null;
-
-        const parsedItem: ParsedCIRow = {
-          id: `ROW-${i}-${Date.now().toString().slice(-4)}`,
-          selected: errors.length === 0,
-          valid: errors.length === 0,
-          errors,
-          warnings,
-          data: {
-            name: rawName.trim(),
-            ciClass: matchCIClass(rawClass),
-            environment: matchEnvironment(rawEnv),
-            businessCriticality: matchCriticality(rawCrit),
-            operationalStatus: matchOperationalStatus(rawOpStatus),
-            lifecycleStatus: matchLifecycleStatus(rawLifeStatus),
-            owner,
-            supportGroup,
-            ipAddress: rawIp.trim() || undefined,
-            location: activeResolvedLoc ? activeResolvedLoc.name : "Unassigned",
-            locationId: activeResolvedLoc ? activeResolvedLoc.id : null,
-            locationPath: activeResolvedLoc ? activeResolvedLoc.path || activeResolvedLoc.name : "Unassigned",
-            exactPosition: locResolution.exactPosition,
-            description: rawDesc.trim() || `Configuration Item imported via bulk CSV (${matchCIClass(rawClass)})`,
-          },
-        };
-
-        rows.push(parsedItem);
-      }
-
-      setParsedRows(rows);
-      showToast("info", "CSV Parsed", `Loaded ${rows.length} records. Review and click Import.`);
     } catch (err: any) {
-      showToast("error", "Parse Error", err?.message || "Failed to process CSV file.");
+      showToast("error", "Read Error", err?.message || `Failed to read "${file.name}".`);
     } finally {
       setIsProcessing(false);
     }
   };
 
-  // Handle File Input Change
+  // Handle File Input Change (supports all file formats)
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const text = event.target?.result as string;
-      if (text) parseCSVText(text);
-    };
-    reader.readAsText(file);
+    void processUploadedFile(file);
   };
 
-  // Handle Drag & Drop
+  // Handle Drag & Drop (supports all file formats)
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -340,27 +121,34 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
     e.stopPropagation();
     setDragActive(false);
     const file = e.dataTransfer.files?.[0];
-    if (file && (file.name.endsWith(".csv") || file.name.endsWith(".txt"))) {
-      setFileName(file.name);
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const text = event.target?.result as string;
-        if (text) parseCSVText(text);
-      };
-      reader.readAsText(file);
-    } else {
-      showToast("error", "Invalid File", "Please upload a valid .csv file.");
-    }
+    if (!file) return;
+    void processUploadedFile(file);
   };
 
-  // Handle Paste Parse
+  // Handle Paste Parse (supports CSV, TSV, JSON, YAML, XML, or hostname list)
   const handlePasteParse = () => {
     if (!pastedText.trim()) {
-      showToast("warning", "Empty CSV", "Please paste CSV content before processing.");
+      showToast("warning", "Empty Data", "Please paste spreadsheet or structured text before processing.");
       return;
     }
-    setFileName("pasted_data.csv");
-    parseCSVText(pastedText);
+    setIsProcessing(true);
+    try {
+      const result = parseBulkCIContent({ fileName: "pasted_data", buffer: pastedText }, locations);
+      if (result.error && result.rows.length === 0) {
+        showToast("error", "Parse Error", result.error);
+        return;
+      }
+      setFileName(`pasted_data (${result.format})`);
+      setDetectedFormat(result.format);
+      setParsedRows(result.rows);
+      showToast(
+        "info",
+        `${result.format} Parsed`,
+        `Loaded ${result.rows.length} record${result.rows.length === 1 ? "" : "s"}. Review and click Import.`
+      );
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   // Toggle selection
@@ -381,6 +169,7 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
   const handleReset = () => {
     setParsedRows([]);
     setFileName(null);
+    setDetectedFormat(null);
     setPastedText("");
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
@@ -471,10 +260,10 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
           </div>
           <div>
             <h4 className="text-sm font-bold text-foreground">
-              Bulk Configuration Item (CI) CSV Ingestion
+              Bulk Configuration Item (CI) Ingestion — All File Formats
             </h4>
             <p className="text-xs sm:text-sm text-secondary mt-0.5 leading-relaxed">
-              Upload discovery spreadsheets or CMDB exports to bulk onboard multiple Configuration Items at once.
+              Upload any spreadsheet or structured export (.xlsx, .xls, .ods, .csv, .tsv, .json, .ndjson, .yaml, .xml, .txt, or custom lists) to bulk onboard Configuration Items.
             </p>
           </div>
         </div>
@@ -504,7 +293,7 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
               )}
             >
               <Upload className="w-4 h-4" />
-              Upload .CSV File
+              Upload Any File
             </button>
             <button
               onClick={() => setActiveTab("paste")}
@@ -516,7 +305,7 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
               )}
             >
               <FileText className="w-4 h-4" />
-              Paste Raw CSV Text
+              Paste Raw Data
             </button>
           </div>
 
@@ -538,7 +327,7 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".csv,.txt"
+                data-testid="bulk-upload-file-input"
                 className="hidden"
                 onChange={handleFileChange}
               />
@@ -546,20 +335,20 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
                 <Upload className="w-7 h-7" />
               </div>
               <p className="text-base font-bold text-foreground">
-                Click to browse or drag & drop your CSV file here
+                Click to browse or drag &amp; drop any file here
               </p>
-              <p className="text-xs sm:text-sm text-secondary mt-1.5 max-w-sm mx-auto">
-                Supports standard comma-separated `.csv` exports with columns like <span className="font-mono text-foreground font-semibold">name, ciClass, environment, owner, supportGroup</span>
+              <p className="text-xs sm:text-sm text-secondary mt-1.5 max-w-md mx-auto">
+                Supports <span className="font-mono text-foreground font-semibold">.xlsx, .xls, .ods, .csv, .tsv, .json, .yaml, .xml, .txt</span> &amp; custom files with columns like <span className="font-mono text-foreground font-semibold">name, ciClass, environment, owner, location</span>
               </p>
               <div className="mt-3.5 inline-flex items-center gap-2 px-3 py-1 rounded bg-surface border border-border text-xs font-semibold text-secondary shadow-subtle">
-                <span>Supports up to 500 CIs per batch</span>
+                <span>Supports all spreadsheet &amp; structured text formats · up to 500 CIs per batch</span>
               </div>
             </div>
           ) : (
-            /* Direct CSV Textarea Paste */
+            /* Direct Raw Data Paste */
             <div className="space-y-3">
               <label className="block text-xs font-bold text-foreground uppercase tracking-wider">
-                Paste CSV Contents (Header + Rows)
+                Paste CSV, TSV, JSON, YAML, XML, or Line List
               </label>
               <textarea
                 value={pastedText}
@@ -592,9 +381,14 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
           {/* Summary Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-elevated/40 border border-border rounded-lg">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-sm font-bold text-foreground">
-                {fileName || "CSV Import"}
+              <span className="text-sm font-bold text-foreground" data-testid="bulk-parsed-filename">
+                {fileName || "Bulk Import"}
               </span>
+              {detectedFormat && (
+                <Badge variant="neutral" size="sm">
+                  {detectedFormat}
+                </Badge>
+              )}
               <Badge variant="teal" size="sm">
                 {validCount} Valid Records
               </Badge>

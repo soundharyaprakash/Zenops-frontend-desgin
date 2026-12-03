@@ -46,6 +46,7 @@ import {
   InfoHint,
 } from "@/components/ui";
 import { useCMDB } from "@/context/cmdb-context";
+import { getLocationDisplayName } from "@/lib/cmdb/locations";
 import { formatDateTime } from "@/utils";
 import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
@@ -159,7 +160,7 @@ export function CMDBDashboardView() {
           escapeCSV(c.mac_address || c.identificationKeys?.macAddress || ""),
           escapeCSV(c.serialNumber || c.identificationKeys?.serialNumber || ""),
           escapeCSV(c.assetTag || ""),
-          escapeCSV(c.location || ""),
+          escapeCSV(getLocationDisplayName(c.location, "")),
           escapeCSV(c.vendor || ""),
           escapeCSV(c.model || ""),
           c.cost || 0,

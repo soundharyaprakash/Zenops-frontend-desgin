@@ -31,6 +31,7 @@ import {
   buildDiscoveryPayloadsForSource,
   type ReconcileInputRecord,
 } from "@/lib/cmdb/reconcileEngine";
+import { backfillZenDevLocations, normalizeCILocation } from "@/lib/cmdb/locations";
 import { can } from "@/lib/rbac/policy";
 import {
   INITIAL_CIS,
@@ -424,16 +425,38 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
             updated = { ...updated, rpoMinutes: init.rpoMinutes };
             hasChanges = true;
           }
+          if (
+            (updated.location === undefined || typeof updated.location === "string") &&
+            init.location !== undefined
+          ) {
+            updated = { ...updated, location: init.location };
+            hasChanges = true;
+          } else if (typeof updated.location === "string") {
+            updated = {
+              ...updated,
+              location: normalizeCILocation(updated.location) ?? undefined,
+            };
+            hasChanges = true;
+          }
           return updated;
         });
 
         // One-time sync of any newly seeded CIs missing from stale localStorage caches & backfill sources
-        const backfillSeedList = backfillCISources(
+        let backfillSeedList = backfillCISources(
           hydrated,
           stagingRecordsData as unknown as StagingDiscoveryRecord[],
           INITIAL_DISCOVERY_SOURCES
         );
-        if (hydrated.some((c, idx) => (c.sources?.length ?? 0) !== (backfillSeedList[idx].sources?.length ?? 0))) {
+        if (activeTenant.includes("ZenDev")) {
+          backfillSeedList = backfillZenDevLocations(backfillSeedList);
+        }
+        if (
+          hydrated.some(
+            (c, idx) =>
+              (c.sources?.length ?? 0) !== (backfillSeedList[idx].sources?.length ?? 0) ||
+              c.location !== backfillSeedList[idx].location
+          )
+        ) {
           hydrated = backfillSeedList;
           hasChanges = true;
         }

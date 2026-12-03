@@ -1,12 +1,11 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   Plus,
   Download,
   FileSpreadsheet,
-  Bookmark,
   Filter,
   X,
   Search,
@@ -28,6 +27,14 @@ import { usePermission } from "@/components/rbac/usePermission";
 import { Can } from "@/components/rbac/Can";
 import { AccessDenied } from "@/components/rbac/AccessDenied";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
+import {
+  buildLocationHierarchyForCIs,
+  getLocationDisplayName,
+  getLocationFullPath,
+  getLocationSearchText,
+  matchesLocationFilter,
+  validateLocationIdsForTenant,
+} from "@/lib/cmdb/locations";
 
 const initialFilters: CIFilterState = {
   search: "",
@@ -36,10 +43,11 @@ const initialFilters: CIFilterState = {
   operationalStatus: "",
   criticality: "",
   trustScoreMin: "",
+  locations: [],
 };
 
 export function CIInventoryView() {
-  const { cis, showToast, userRole, activeTenant, selectedEnvironment } = useCMDB();
+  const { cis, isLoaded, showToast, activeTenant, selectedEnvironment } = useCMDB();
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
   const [filters, setFilters] = useState<CIFilterState>(initialFilters);
   const [activeSavedView, setActiveSavedView] = useState<string>("all");
@@ -48,24 +56,95 @@ export function CIInventoryView() {
   const [bulkUploadOpen, setBulkUploadOpen] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
-  // Support deep-linking from Rule Impact Graph (?ciClass=...)
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const cls = params.get("ciClass") || params.get("class");
-    if (cls) {
-      setFilters((prev) => ({ ...prev, ciClass: cls }));
-    }
-  }, []);
+  const hydratedTenantRef = useRef<string | null>(null);
+  const initialUrlConsumedRef = useRef(false);
 
-  if (!canViewCI) {
-    return (
-      <AccessDenied
-        requiredPermission={PERMISSIONS.CI_VIEW}
-        reason={denyReason || "Executive / Report Viewer role has dashboard.view only and cannot access individual CI records or CI inventory."}
-      />
-    );
-  }
+  // Immediately clear location & tenant-scoped filters when switching tenants
+  useEffect(() => {
+    hydratedTenantRef.current = null;
+    setFilters(initialFilters);
+    setActiveSavedView("all");
+  }, [activeTenant]);
+
+  // Hydrate tenant-scoped filters & validate URL params strictly against the active tenant's CIs
+  useEffect(() => {
+    if (!isLoaded || hydratedTenantRef.current === activeTenant) return;
+    if (typeof window === "undefined") return;
+
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    const filterStorageKey = `zenops_cmdb_ci_filters_${tenantSlug}`;
+    const params = new URLSearchParams(window.location.search);
+
+    let nextFilters: CIFilterState = { ...initialFilters };
+
+    try {
+      const storedRaw = localStorage.getItem(filterStorageKey);
+      if (storedRaw) {
+        const parsed = JSON.parse(storedRaw) as Partial<CIFilterState>;
+        nextFilters = {
+          search: typeof parsed.search === "string" ? parsed.search : "",
+          ciClass: typeof parsed.ciClass === "string" ? parsed.ciClass : "",
+          environment: typeof parsed.environment === "string" ? parsed.environment : "",
+          operationalStatus:
+            typeof parsed.operationalStatus === "string" ? parsed.operationalStatus : "",
+          criticality: typeof parsed.criticality === "string" ? parsed.criticality : "",
+          trustScoreMin: typeof parsed.trustScoreMin === "string" ? parsed.trustScoreMin : "",
+          locations: Array.isArray(parsed.locations)
+            ? validateLocationIdsForTenant(
+                parsed.locations.filter((x): x is string => typeof x === "string"),
+                cis
+              )
+            : [],
+        };
+      }
+    } catch {
+      nextFilters = { ...initialFilters };
+    }
+
+    if (!initialUrlConsumedRef.current) {
+      initialUrlConsumedRef.current = true;
+      const clsParam = params.get("ciClass") || params.get("class");
+      if (clsParam) {
+        nextFilters.ciClass = clsParam;
+      }
+      const locParam = params.get("location");
+      if (locParam !== null) {
+        const requestedIds = locParam
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        nextFilters.locations = validateLocationIdsForTenant(requestedIds, cis);
+        if (nextFilters.locations.length > 0) {
+          setShowAdvancedFilters(true);
+        }
+      }
+    }
+
+    hydratedTenantRef.current = activeTenant;
+    setFilters(nextFilters);
+  }, [activeTenant, isLoaded, cis]);
+
+  // Persist per-tenant filters and sync validated location filter IDs to URL query params
+  useEffect(() => {
+    if (hydratedTenantRef.current !== activeTenant || typeof window === "undefined") return;
+
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    const filterStorageKey = `zenops_cmdb_ci_filters_${tenantSlug}`;
+    try {
+      localStorage.setItem(filterStorageKey, JSON.stringify(filters));
+    } catch {
+      // ignore storage quota errors
+    }
+
+    const url = new URL(window.location.href);
+    const validLocs = validateLocationIdsForTenant(filters.locations, cis);
+    if (validLocs.length > 0) {
+      url.searchParams.set("location", validLocs.join(","));
+    } else {
+      url.searchParams.delete("location");
+    }
+    window.history.replaceState({}, "", url.toString());
+  }, [filters, activeTenant, cis]);
 
   // ---------------------------------------------------------------------------
   // SAVED FILTER TABS (Section 4.A.2 Requirements)
@@ -135,12 +214,13 @@ export function CIInventoryView() {
         if (!isTier0) return false;
       }
 
-      // Search filter across ID, name, class, owner, IP, MAC, FQDN, serial
+      // Search filter across ID, name, class, owner, IP, MAC, FQDN, serial, location
       if (filters.search.trim()) {
         const q = filters.search.toLowerCase();
         const matchesName = ci.name.toLowerCase().includes(q);
         const matchesId = ci.id.toLowerCase().includes(q);
         const matchesOwner = ci.owner.toLowerCase().includes(q);
+        const matchesLocation = getLocationSearchText(ci.location).includes(q);
         const matchesIp =
           ci.attributes?.ipAddress?.includes(q) || ci.ip_address?.toLowerCase().includes(q);
         const matchesFqdn =
@@ -157,6 +237,7 @@ export function CIInventoryView() {
           !matchesName &&
           !matchesId &&
           !matchesOwner &&
+          !matchesLocation &&
           !matchesIp &&
           !matchesFqdn &&
           !matchesMac &&
@@ -196,7 +277,32 @@ export function CIInventoryView() {
 
       return true;
     });
-  }, [cis, filters, selectedEnvironment, activeSavedView]);
+  }, [cis, filters.search, filters.ciClass, filters.environment, filters.operationalStatus, filters.criticality, filters.trustScoreMin, selectedEnvironment, activeSavedView]);
+
+  // Note: compute non-location filtered CIs cleanly for counts + tree, then apply location filter
+  const cisMatchingNonLocationFilters = filteredCIs;
+
+  const locationTree = useMemo(
+    () => buildLocationHierarchyForCIs(cis, cisMatchingNonLocationFilters),
+    [cis, cisMatchingNonLocationFilters]
+  );
+
+  const locationFilteredCIs = useMemo(
+    () =>
+      cisMatchingNonLocationFilters.filter((ci) =>
+        matchesLocationFilter(ci, filters.locations)
+      ),
+    [cisMatchingNonLocationFilters, filters.locations]
+  );
+
+  if (!canViewCI) {
+    return (
+      <AccessDenied
+        requiredPermission={PERMISSIONS.CI_VIEW}
+        reason={denyReason || "Executive / Report Viewer role has dashboard.view only and cannot access individual CI records or CI inventory."}
+      />
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // EXPORT HANDLERS
@@ -207,7 +313,7 @@ export function CIInventoryView() {
       try {
         const dataStr =
           "data:text/json;charset=utf-8," +
-          encodeURIComponent(JSON.stringify(filteredCIs, null, 2));
+          encodeURIComponent(JSON.stringify(locationFilteredCIs, null, 2));
         const downloadAnchor = document.createElement("a");
         downloadAnchor.setAttribute("href", dataStr);
         downloadAnchor.setAttribute(
@@ -217,7 +323,7 @@ export function CIInventoryView() {
         document.body.appendChild(downloadAnchor);
         downloadAnchor.click();
         downloadAnchor.remove();
-        showToast("success", "Inventory Exported", `Exported ${filteredCIs.length} CIs as JSON.`);
+        showToast("success", "Inventory Exported", `Exported ${locationFilteredCIs.length} CIs as JSON.`);
       } catch {
         showToast("error", "Export Failed", "Could not trigger JSON export.");
       } finally {
@@ -240,6 +346,7 @@ export function CIInventoryView() {
           "Criticality",
           "Owner",
           "Support Group",
+          "Location",
           "Trust Score",
           "IP Address",
           "MAC Address",
@@ -247,7 +354,7 @@ export function CIInventoryView() {
           "Last Discovered",
         ];
 
-        const rows = filteredCIs.map((c) => [
+        const rows = locationFilteredCIs.map((c) => [
           `"${c.id}"`,
           `"${c.name}"`,
           `"${c.ciClass}"`,
@@ -257,6 +364,7 @@ export function CIInventoryView() {
           `"${c.businessCriticality}"`,
           `"${c.owner}"`,
           `"${c.supportGroup || ""}"`,
+          `"${getLocationFullPath(c.location)}"`,
           c.trustScore,
           `"${c.ip_address || c.attributes?.ipAddress || ""}"`,
           `"${c.mac_address || c.identificationKeys?.macAddress || ""}"`,
@@ -280,7 +388,7 @@ export function CIInventoryView() {
         downloadAnchor.click();
         downloadAnchor.remove();
         URL.revokeObjectURL(url);
-        showToast("success", "Excel CSV Exported", `Exported ${filteredCIs.length} CIs as Excel CSV.`);
+        showToast("success", "Excel CSV Exported", `Exported ${locationFilteredCIs.length} CIs as Excel CSV.`);
       } catch {
         showToast("error", "Export Failed", "Could not trigger CSV export.");
       } finally {
@@ -301,7 +409,7 @@ export function CIInventoryView() {
               Configuration Items
             </h1>
             <Lozenge appearance="subtle" variant="info" size="sm">
-              {filteredCIs.length} of {cis.length} CIs
+              {locationFilteredCIs.length} of {cis.length} CIs
             </Lozenge>
             <span className="inline-flex items-center gap-1.5 text-xs text-text-muted bg-sunken px-2.5 py-0.5 rounded border border-border/60">
               <Lock className="w-3.5 h-3.5 text-text-muted" />
@@ -388,7 +496,7 @@ export function CIInventoryView() {
         <div className="relative flex-1 max-w-md w-full">
           <input
             type="text"
-            placeholder="Filter by ID, Name, IP, MAC, Owner..."
+            placeholder="Filter by ID, Name, IP, Owner, Location..."
             value={filters.search}
             onChange={(e) => setFilters((prev) => ({ ...prev, search: e.target.value }))}
             className="w-full pl-9 pr-3.5 py-2 text-sm bg-surface border border-border hover:border-border-strong rounded-input focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent text-text-default placeholder:text-text-muted shadow-2xs"
@@ -420,6 +528,7 @@ export function CIInventoryView() {
             filters.operationalStatus ||
             filters.criticality ||
             filters.trustScoreMin ||
+            filters.locations.length > 0 ||
             activeSavedView !== "all") && (
             <Button
               variant="subtle"
@@ -440,17 +549,128 @@ export function CIInventoryView() {
       {showAdvancedFilters && (
         <CIFilters
           filters={filters}
+          locationTree={locationTree}
           onChange={setFilters}
-          onReset={() => setFilters(initialFilters)}
-          totalFiltered={filteredCIs.length}
+          onReset={() => {
+            setFilters(initialFilters);
+            setActiveSavedView("all");
+          }}
+          totalFiltered={locationFilteredCIs.length}
           totalAll={cis.length}
         />
+      )}
+
+      {/* Active Filter Chips */}
+      {(filters.search ||
+        filters.ciClass ||
+        filters.environment ||
+        filters.operationalStatus ||
+        filters.criticality ||
+        filters.trustScoreMin ||
+        filters.locations.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5 px-0.5 text-xs">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mr-1 flex items-center gap-1">
+            <Filter className="w-3 h-3" /> Active:
+          </span>
+
+          {filters.search && (
+            <button
+              type="button"
+              onClick={() => setFilters((prev) => ({ ...prev, search: "" }))}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sunken border border-border text-text-default hover:border-border-strong transition-colors"
+            >
+              <span>Search: {filters.search}</span>
+              <X className="w-3 h-3 text-text-muted" />
+            </button>
+          )}
+          {filters.ciClass && (
+            <button
+              type="button"
+              onClick={() => setFilters((prev) => ({ ...prev, ciClass: "" }))}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sunken border border-border text-text-default hover:border-border-strong transition-colors"
+            >
+              <span>Class: {filters.ciClass}</span>
+              <X className="w-3 h-3 text-text-muted" />
+            </button>
+          )}
+          {filters.environment && (
+            <button
+              type="button"
+              onClick={() => setFilters((prev) => ({ ...prev, environment: "" }))}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sunken border border-border text-text-default hover:border-border-strong transition-colors"
+            >
+              <span>Env: {filters.environment}</span>
+              <X className="w-3 h-3 text-text-muted" />
+            </button>
+          )}
+          {filters.operationalStatus && (
+            <button
+              type="button"
+              onClick={() => setFilters((prev) => ({ ...prev, operationalStatus: "" }))}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sunken border border-border text-text-default hover:border-border-strong transition-colors"
+            >
+              <span>Status: {filters.operationalStatus}</span>
+              <X className="w-3 h-3 text-text-muted" />
+            </button>
+          )}
+          {filters.criticality && (
+            <button
+              type="button"
+              onClick={() => setFilters((prev) => ({ ...prev, criticality: "" }))}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sunken border border-border text-text-default hover:border-border-strong transition-colors"
+            >
+              <span>Criticality: {filters.criticality.split(" - ")[0]}</span>
+              <X className="w-3 h-3 text-text-muted" />
+            </button>
+          )}
+          {filters.locations.map((locId) => {
+            const label =
+              locId === "unassigned"
+                ? "Unassigned"
+                : locationTree.leavesById.get(locId)?.name || locId;
+            return (
+              <button
+                key={locId}
+                type="button"
+                onClick={() =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    locations: prev.locations.filter((id) => id !== locId),
+                  }))
+                }
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 border border-primary/30 text-primary font-medium hover:bg-primary/15 transition-colors"
+              >
+                <span>Location: {label}</span>
+                <X className="w-3 h-3" />
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => {
+              setFilters(initialFilters);
+              setActiveSavedView("all");
+            }}
+            className="text-xs font-semibold text-primary hover:underline ml-1"
+          >
+            Clear all
+          </button>
+        </div>
       )}
 
       {/* ----------------------------------------------------------------------- */}
       {/* INVENTORY TABLE WITH COLUMN CHOOSER & BULK ACTIONS */}
       {/* ----------------------------------------------------------------------- */}
-      <CIListTable items={filteredCIs} onRetireCI={(ci) => setRetireTarget(ci)} />
+      <CIListTable
+        items={locationFilteredCIs}
+        hasLocationFilter={filters.locations.length > 0}
+        onClearFilters={() => {
+          setFilters(initialFilters);
+          setActiveSavedView("all");
+        }}
+        onRetireCI={(ci) => setRetireTarget(ci)}
+      />
 
       {/* ----------------------------------------------------------------------- */}
       {/* MODALS */}

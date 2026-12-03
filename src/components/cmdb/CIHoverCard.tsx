@@ -21,6 +21,7 @@ import {
 import { CIItem } from "@/types/cmdb";
 import { CriticalityBadge, Lozenge } from "@/components/ui/Lozenge";
 import { formatDate, formatDateTime, cn } from "@/lib/utils";
+import { getLocationDisplayName, getLocationFullPath, normalizeCILocation } from "@/lib/cmdb/locations";
 
 /**
  * Formats an ISO timestamp as a human-friendly relative duration
@@ -225,7 +226,9 @@ export function CIHoverCard({
     ci.ip_address ||
     ci.identificationKeys?.ipAddress ||
     (typeof ci.attributes?.ipAddress === "string" ? ci.attributes.ipAddress : undefined);
-  const location = ci.location?.trim() || undefined;
+  const normalizedLoc = normalizeCILocation(ci.location);
+  const location = normalizedLoc ? getLocationDisplayName(normalizedLoc) : undefined;
+  const locationPath = normalizedLoc ? getLocationFullPath(normalizedLoc) : undefined;
   const topComplianceTags = Array.isArray(ci.complianceFlags)
     ? ci.complianceFlags.filter(Boolean).slice(0, 2)
     : [];
@@ -382,7 +385,10 @@ export function CIHoverCard({
                   <span className="text-[11px] text-text-muted inline-flex items-center gap-1 flex-shrink-0">
                     <MapPin className="w-3 h-3" /> Location
                   </span>
-                  <span className="text-[11px] text-text-secondary truncate max-w-[180px]">
+                  <span
+                    title={locationPath}
+                    className="text-[11px] text-text-secondary truncate max-w-[180px]"
+                  >
                     {location}
                   </span>
                 </div>

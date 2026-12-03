@@ -18,6 +18,7 @@ import {
   UserCheck,
   FileCheck,
   FileSpreadsheet,
+  MapPin,
 } from "lucide-react";
 import { CIItem } from "@/types/cmdb";
 import { Lozenge, OperationalBadge, CriticalityBadge, TrustScoreBadge } from "@/components/ui/Lozenge";
@@ -27,10 +28,13 @@ import { formatDate } from "@/utils";
 import { useCMDB } from "@/context/cmdb-context";
 import { cn } from "@/lib/utils";
 import { CIHoverCard, CIClassIcon } from "@/components/cmdb/CIHoverCard";
+import { getLocationDisplayName, getLocationFullPath, normalizeCILocation } from "@/lib/cmdb/locations";
 
 interface CIListTableProps {
   items: CIItem[];
   onRetireCI: (ci: CIItem) => void;
+  hasLocationFilter?: boolean;
+  onClearFilters?: () => void;
 }
 
 type SortField =
@@ -41,12 +45,18 @@ type SortField =
   | "operationalStatus"
   | "environment"
   | "businessCriticality"
+  | "location"
   | "owner"
   | "supportGroup"
   | "trustScore"
   | "lastDiscovered";
 
-export function CIListTable({ items, onRetireCI }: CIListTableProps) {
+export function CIListTable({
+  items,
+  onRetireCI,
+  hasLocationFilter = false,
+  onClearFilters,
+}: CIListTableProps) {
   const router = useRouter();
   const { userRole, showToast, updateCI, activeTenant } = useCMDB();
 
@@ -79,7 +89,7 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
   const [assignOwnerModalOpen, setAssignOwnerModalOpen] = useState(false);
   const [newOwnerValue, setNewOwnerValue] = useState("Platform Reliability Engineering");
 
-  // Column visibility state (all 11 columns)
+  // Column visibility state (all 12 columns; Location hidden by default)
   const [visibleColumns, setVisibleColumns] = useState({
     id: true,
     name: true,
@@ -88,6 +98,7 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
     lifecycleStatus: true,
     operationalStatus: true,
     businessCriticality: true,
+    location: false,
     owner: true,
     supportGroup: true,
     trustScore: true,
@@ -105,11 +116,19 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
 
   const sortedItems = useMemo(() => {
     return [...items].sort((a, b) => {
-      let valA: any = a[sortField];
-      let valB: any = b[sortField];
+      let valA: string | number;
+      let valB: string | number;
 
-      if (typeof valA === "string") valA = valA.toLowerCase();
-      if (typeof valB === "string") valB = valB.toLowerCase();
+      if (sortField === "location") {
+        valA = getLocationDisplayName(a.location).toLowerCase();
+        valB = getLocationDisplayName(b.location).toLowerCase();
+      } else if (sortField === "trustScore") {
+        valA = a.trustScore;
+        valB = b.trustScore;
+      } else {
+        valA = String(a[sortField] ?? "").toLowerCase();
+        valB = String(b[sortField] ?? "").toLowerCase();
+      }
 
       if (valA < valB) return sortAsc ? -1 : 1;
       if (valA > valB) return sortAsc ? 1 : -1;
@@ -302,7 +321,7 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
           {columnChooserOpen && (
             <div className="absolute right-0 mt-1.5 w-56 bg-surface rounded-lg border border-border shadow-dropdown z-30 p-2.5 text-sm space-y-1 animate-in fade-in duration-100">
               <p className="text-xs font-bold text-text-muted uppercase tracking-wider px-1 pb-1 border-b border-border">
-                Toggle Columns (11 Total)
+                Toggle Columns (12 Total)
               </p>
               <div className="max-h-60 overflow-y-auto space-y-0.5 pt-1">
                 {Object.keys(visibleColumns).map((key) => {
@@ -411,6 +430,15 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
                     onClick={() => handleSort("businessCriticality")}
                   >
                     Criticality {renderSortIcon("businessCriticality")}
+                  </th>
+                )}
+
+                {visibleColumns.location && (
+                  <th
+                    className="py-2.5 px-3 cursor-pointer hover:text-text-default transition-colors whitespace-nowrap"
+                    onClick={() => handleSort("location")}
+                  >
+                    Location {renderSortIcon("location")}
                   </th>
                 )}
 
@@ -565,6 +593,33 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
                         </td>
                       )}
 
+                      {/* Optional Location Column */}
+                      {visibleColumns.location && (
+                        <td
+                          className="py-2.5 px-3.5 whitespace-nowrap"
+                          title={getLocationFullPath(ci.location)}
+                        >
+                          <div className="flex items-center gap-1.5 text-sm">
+                            <MapPin
+                              className={cn(
+                                "w-3.5 h-3.5 flex-shrink-0",
+                                normalizeCILocation(ci.location) ? "text-primary" : "text-text-muted"
+                              )}
+                            />
+                            <span
+                              className={cn(
+                                "truncate max-w-[160px]",
+                                normalizeCILocation(ci.location)
+                                  ? "text-text-default font-medium"
+                                  : "text-text-muted italic"
+                              )}
+                            >
+                              {getLocationDisplayName(ci.location)}
+                            </span>
+                          </div>
+                        </td>
+                      )}
+
                       {/* 8. Owner */}
                       {visibleColumns.owner && (
                         <td className="py-2.5 px-3.5 whitespace-nowrap">
@@ -642,11 +697,24 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
                 })
               ) : (
                 <tr>
-                  <td colSpan={13} className="py-12 text-center text-text-secondary">
-                    <p className="text-xs font-semibold">No Configuration Items match current filters.</p>
-                    <p className="text-[11px] text-text-muted mt-1">
-                      Try relaxing search terms or changing selected class/environment.
+                  <td colSpan={14} className="py-12 text-center text-text-secondary">
+                    <p className="text-xs font-semibold">
+                      {hasLocationFilter
+                        ? "No CIs found in selected locations"
+                        : "No Configuration Items match current filters."}
                     </p>
+                    <p className="text-[11px] text-text-muted mt-1">
+                      {hasLocationFilter
+                        ? "Try choosing another site or clearing active location filters."
+                        : "Try relaxing search terms or changing selected class/environment."}
+                    </p>
+                    {onClearFilters && (
+                      <div className="mt-3">
+                        <Button variant="secondary" size="xs" onClick={onClearFilters}>
+                          Clear filters
+                        </Button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               )}

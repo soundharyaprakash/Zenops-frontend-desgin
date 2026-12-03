@@ -51,6 +51,7 @@ import {
   DISCOVERY_SOURCES,
 } from "@/lib/constants";
 import { useCMDB } from "@/context/cmdb-context";
+import { getLocationDisplayName } from "@/lib/cmdb/locations";
 import { cn } from "@/lib/utils";
 
 interface CIFormProps {
@@ -94,7 +95,9 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
   const [model, setModel] = useState(initialCI?.model || "Enterprise Tier");
   const [serialNumber, setSerialNumber] = useState(initialCI?.serialNumber || "");
   const [assetTag, setAssetTag] = useState(initialCI?.assetTag || "");
-  const [location, setLocation] = useState(initialCI?.location || "AWS us-east-1");
+  const [location, setLocation] = useState(
+    getLocationDisplayName(initialCI?.location, "AWS us-east-1")
+  );
   const [costCenter, setCostCenter] = useState(initialCI?.costCenter || "CC-INFRA-01");
   const [cost, setCost] = useState(initialCI?.cost ? String(initialCI.cost) : "1200");
   const [currency, setCurrency] = useState(initialCI?.currency || "USD");

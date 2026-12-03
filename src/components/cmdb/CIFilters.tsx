@@ -6,6 +6,8 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 import { CI_CLASSES, ENVIRONMENTS, OPERATIONAL_STATUSES, BUSINESS_CRITICALITIES } from "@/lib/constants";
+import { TenantLocationTree } from "@/lib/cmdb/locations";
+import { LocationFilterDropdown } from "@/components/cmdb/LocationFilterDropdown";
 
 export interface CIFilterState {
   search: string;
@@ -14,10 +16,12 @@ export interface CIFilterState {
   operationalStatus: string;
   criticality: string;
   trustScoreMin: string;
+  locations: string[];
 }
 
 interface CIFiltersProps {
   filters: CIFilterState;
+  locationTree: TenantLocationTree;
   onChange: (filters: CIFilterState) => void;
   onReset: () => void;
   totalFiltered: number;
@@ -26,12 +30,13 @@ interface CIFiltersProps {
 
 export function CIFilters({
   filters,
+  locationTree,
   onChange,
   onReset,
   totalFiltered,
   totalAll,
 }: CIFiltersProps) {
-  const handleChange = (key: keyof CIFilterState, value: string) => {
+  const handleChange = <K extends keyof CIFilterState>(key: K, value: CIFilterState[K]) => {
     onChange({ ...filters, [key]: value });
   };
 
@@ -41,15 +46,16 @@ export function CIFilters({
     filters.environment !== "" ||
     filters.operationalStatus !== "" ||
     filters.criticality !== "" ||
-    filters.trustScoreMin !== "";
+    filters.trustScoreMin !== "" ||
+    filters.locations.length > 0;
 
   return (
     <div className="bg-surface rounded-lg border border-border p-3.5 shadow-subtle space-y-2.5 text-foreground">
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 items-center">
         {/* Search Input */}
-        <div className="sm:col-span-2 md:col-span-3 lg:col-span-2">
+        <div className="sm:col-span-2 md:col-span-3 lg:col-span-2 xl:col-span-2">
           <Input
-            placeholder="Search CIs (Name, ID, IP, or Owner)..."
+            placeholder="Filter by ID, Name, IP, Owner, Location..."
             value={filters.search}
             onChange={(e) => handleChange("search", e.target.value)}
             leftIcon={<Search className="w-3.5 h-3.5 text-muted" />}
@@ -114,6 +120,15 @@ export function CIFilters({
               </option>
             ))}
           </Select>
+        </div>
+
+        {/* Tenant-Scoped Hierarchical Location Filter */}
+        <div>
+          <LocationFilterDropdown
+            tree={locationTree}
+            selectedIds={filters.locations}
+            onChange={(nextLocations) => handleChange("locations", nextLocations)}
+          />
         </div>
       </div>
 

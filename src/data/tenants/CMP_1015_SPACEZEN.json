@@ -31,7 +31,15 @@
     "serial_number": "SN-HPE-SPZ-0091",
     "assetTag": "AST-SPZ-001",
     "asset_tag": "AST-SPZ-001",
-    "location": "Colorado Ground Station DC",
+    "location": {
+      "id": "loc-us-cos-dc1",
+      "name": "Colorado Ground Station DC",
+      "type": "Data Center",
+      "parentId": "loc-us-cos",
+      "city": "Colorado Springs",
+      "country": "United States",
+      "region": "US Mountain"
+    },
     "costCenter": "CC-SPZ-MISSION-01",
     "cost_center": "CC-SPZ-MISSION-01",
     "installDate": "2023-01-20",

@@ -37,7 +37,9 @@ import {
   Calendar,
   Tag,
   Paperclip,
+  MapPin,
 } from "lucide-react";
+import { getLocationDisplayName, getLocationFullPath, normalizeCILocation } from "@/lib/cmdb/locations";
 import { CIItem, CIRelationship } from "@/types/cmdb";
 import { Button } from "@/components/ui/Button";
 import {
@@ -171,6 +173,15 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
                 <Lock className="w-3 h-3 text-text-muted" />
                 {activeTenant}
               </span>
+              {normalizeCILocation(ci.location) && (
+                <span
+                  title={getLocationFullPath(ci.location)}
+                  className="inline-flex items-center gap-1 text-[11px] text-text-secondary bg-sunken px-2 py-0.5 rounded border border-border/60"
+                >
+                  <MapPin className="w-3 h-3 text-primary" />
+                  {getLocationDisplayName(ci.location)}
+                </span>
+              )}
             </div>
 
             {/* Inline Editable CI Name */}
@@ -706,6 +717,19 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
                   Primary Support Group
                 </span>
                 <p className="font-semibold text-text-default">{ci.supportGroup}</p>
+              </div>
+
+              <div className="pt-2.5 border-t border-border/60">
+                <span className="text-xs font-semibold uppercase tracking-wider text-text-muted block mb-0.5">
+                  Location
+                </span>
+                <p
+                  title={getLocationFullPath(ci.location)}
+                  className="text-text-default font-medium flex items-center gap-1.5"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+                  <span>{getLocationFullPath(ci.location)}</span>
+                </p>
               </div>
 
               <div className="pt-2.5 border-t border-border/60">

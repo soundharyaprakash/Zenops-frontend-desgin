@@ -13,6 +13,7 @@ import {
   BusinessCriticality,
   CIClass,
   CIItem,
+  CILocation,
   CIRelationship,
   DiscoverySource,
   Environment,
@@ -58,7 +59,7 @@ export interface ReconcileInputRecord {
   lifecycleStatus?: LifecycleStatus;
   businessCriticality?: BusinessCriticality;
   description?: string;
-  location?: string;
+  location?: CILocation | string;
   costCenter?: string;
   serialNumber?: string;
   vendor?: string;
@@ -514,7 +515,16 @@ export function reconcileRecords(
       if (typeof incomingVal === "string" && incomingVal.trim() === "") continue;
 
       const existingVal = existing[field];
-      if (String(existingVal ?? "") === String(incomingVal)) continue;
+      const formatScalarVal = (v: unknown): string => {
+        if (v === undefined || v === null) return "";
+        if (field === "location" && typeof v === "object" && "name" in v) {
+          return String((v as CILocation).name ?? "").trim();
+        }
+        return String(v);
+      };
+      const existingDisplay = formatScalarVal(existingVal);
+      const incomingDisplay = formatScalarVal(incomingVal);
+      if (existingDisplay === incomingDisplay) continue;
 
       const currentFieldSource =
         nextFieldSources[field]?.source || existing.discoverySource;
@@ -533,8 +543,8 @@ export function reconcileRecords(
         (updatedFields as Record<string, unknown>)[field] = incomingVal;
         diffs.push({
           field: String(field),
-          before: String(existingVal ?? "—"),
-          after: String(incomingVal),
+          before: existingDisplay || "—",
+          after: incomingDisplay || "—",
           winningSource: sourceName,
           previousSource: currentFieldSource,
         });
@@ -548,17 +558,17 @@ export function reconcileRecords(
           ciName: existing.name,
           ciClass: existing.ciClass,
           field: String(field),
-          currentValue: String(existingVal ?? "—"),
+          currentValue: existingDisplay || "—",
           currentSource: currentFieldSource,
-          incomingValue: String(incomingVal),
+          incomingValue: incomingDisplay || "—",
           incomingSource: sourceName,
           issueType: "Attribute Conflict",
           severity: rule?.mergeAction === "Require Approval" ? "High" : "Medium",
-          proposedFix: `Source "${sourceName}" reported ${String(field)}="${String(
-            incomingVal
-          )}" conflicting with higher-precedence "${currentFieldSource}" value "${String(
-            existingVal ?? "—"
-          )}".`,
+          proposedFix: `Source "${sourceName}" reported ${String(field)}="${
+            incomingDisplay || "—"
+          }" conflicting with higher-precedence "${currentFieldSource}" value "${
+            existingDisplay || "—"
+          }".`,
           confidence: 86,
         });
         nextFieldSources[String(field)] = {

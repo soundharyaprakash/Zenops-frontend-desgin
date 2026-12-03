@@ -237,6 +237,25 @@ export interface IRESimulationResult {
 export type ConfigurationItem = CIItem;
 export type BusinessService = BusinessServiceItem;
 
+export type CILocationType =
+  | "Country"
+  | "City"
+  | "Region"
+  | "Site"
+  | "Data Center"
+  | "Office"
+  | "Cloud Region";
+
+export interface CILocation {
+  id: string;
+  name: string;
+  type: CILocationType;
+  parentId?: string;
+  city?: string;
+  country?: string;
+  region?: string;
+}
+
 export interface CISourceLink {
   sourceId: string;
   externalId: string;
@@ -277,7 +296,7 @@ export interface CIItem {
   serial_number?: string;
   assetTag?: string;
   asset_tag?: string;
-  location?: string;
+  location?: CILocation | string;
   costCenter?: string;
   cost_center?: string;
   installDate?: string;

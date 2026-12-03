@@ -15,6 +15,7 @@ import {
   backfillCISources,
   deriveDiscoverySourceStats,
 } from "../lib/discovery/sourceSelectors";
+import { backfillZenDevLocations } from "../lib/cmdb/locations";
 
 const RAW_INITIAL_CIS: CIItem[] = [
   {
@@ -2594,10 +2595,12 @@ const RAW_DISCOVERY_SOURCES: DiscoverySource[] = [
   },
 ];
 
-export const INITIAL_CIS: CIItem[] = backfillCISources(
-  RAW_INITIAL_CIS,
-  stagingRecordsData as unknown as StagingDiscoveryRecord[],
-  RAW_DISCOVERY_SOURCES
+export const INITIAL_CIS: CIItem[] = backfillZenDevLocations(
+  backfillCISources(
+    RAW_INITIAL_CIS,
+    stagingRecordsData as unknown as StagingDiscoveryRecord[],
+    RAW_DISCOVERY_SOURCES
+  )
 );
 
 export const INITIAL_DISCOVERY_SOURCES: DiscoverySource[] = RAW_DISCOVERY_SOURCES.map((src) => {

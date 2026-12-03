@@ -22,6 +22,7 @@ import {
   computeImpactAnalysis,
   getNodeRelationships,
 } from "../relationships/impact-logic";
+import { getLocationFullPath } from "../cmdb/locations";
 import type { CIItem, CIRelationship, DataQualityTask } from "../../types/cmdb";
 import type {
   CICardData,
@@ -144,7 +145,7 @@ export function buildCICard(ci: CIItem): CICardData {
     trustScore: Number(ci.trustScore || 0),
     ipAddress: ip,
     macAddress: mac,
-    location: ci.location,
+    location: ci.location ? getLocationFullPath(ci.location) : undefined,
     href: `/cis/${ci.id}`,
   };
 }

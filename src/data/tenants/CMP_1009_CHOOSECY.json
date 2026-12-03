@@ -31,7 +31,15 @@
     "serial_number": "CHOOSECY-APP-001",
     "assetTag": "AST-CCY-001",
     "asset_tag": "AST-CCY-001",
-    "location": "AWS us-east-1",
+    "location": {
+      "id": "loc-uk-lon-hub",
+      "name": "London FinOps Hub",
+      "type": "Office",
+      "parentId": "loc-uk-lon",
+      "city": "London",
+      "country": "United Kingdom",
+      "region": "EU-West"
+    },
     "costCenter": "CC-CCY-PROD",
     "cost_center": "CC-CCY-PROD",
     "installDate": "2023-03-01",
@@ -115,7 +123,15 @@
     "serial_number": "SN-RDS-CCY-8819",
     "assetTag": "AST-CCY-002",
     "asset_tag": "AST-CCY-002",
-    "location": "AWS us-east-1a",
+    "location": {
+      "id": "loc-de-fra-eu-central-1",
+      "name": "AWS eu-central-1",
+      "type": "Cloud Region",
+      "parentId": "loc-de-fra",
+      "city": "Frankfurt",
+      "country": "Germany",
+      "region": "eu-central-1"
+    },
     "costCenter": "CC-CCY-DATA",
     "cost_center": "CC-CCY-DATA",
     "installDate": "2023-03-01",

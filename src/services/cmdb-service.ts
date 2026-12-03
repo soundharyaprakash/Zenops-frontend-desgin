@@ -26,6 +26,7 @@ import spaceZenData from "@/data/tenants/CMP_1015_SPACEZEN.json";
 import businessServicesData from "@/data/business-services.json";
 import stagingRecordsData from "@/data/staging-records.json";
 import { backfillCISources } from "@/lib/discovery/sourceSelectors";
+import { backfillZenDevLocations, normalizeCILocation } from "@/lib/cmdb/locations";
 import { buildSeededCampaignsForTenant } from "@/lib/attestation/seed";
 import {
   INITIAL_CIS,
@@ -71,14 +72,20 @@ export class CMDBService {
         chooseCyData as unknown as CIItem[],
         stagingList,
         INITIAL_DISCOVERY_SOURCES
-      );
+      ).map((ci) => ({
+        ...ci,
+        location: normalizeCILocation(ci.location) ?? undefined,
+      }));
     }
     if (t.includes("space")) {
       return backfillCISources(
         spaceZenData as unknown as CIItem[],
         stagingList,
         INITIAL_DISCOVERY_SOURCES
-      );
+      ).map((ci) => ({
+        ...ci,
+        location: normalizeCILocation(ci.location) ?? undefined,
+      }));
     }
     // Default to ZenDev Software Technologies: combine seeded 58-column data with baseline demo CIs
     const combined = [...(zendevData as unknown as CIItem[])];
@@ -92,7 +99,9 @@ export class CMDBService {
         });
       }
     });
-    return backfillCISources(combined, stagingList, INITIAL_DISCOVERY_SOURCES);
+    return backfillZenDevLocations(
+      backfillCISources(combined, stagingList, INITIAL_DISCOVERY_SOURCES)
+    );
   }
 
   // ---------------------------------------------------------------------------

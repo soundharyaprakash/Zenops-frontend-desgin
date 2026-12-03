@@ -46,7 +46,8 @@ export function ServiceInsightsBar({
   onInspectService,
   onRequestRevenue,
 }: ServiceInsightsBarProps) {
-  const { displayCurrency, convertAmount, formatDisplayMoney, ratesTable } = useDisplayCurrency();
+  const { displayCurrency, compactNumbers, convertAmount, formatDisplayMoney, ratesTable } =
+    useDisplayCurrency();
 
   const [heatmapOpen, setHeatmapOpen] = useState(false);
   const [simulatorOpen, setSimulatorOpen] = useState(false);
@@ -83,7 +84,7 @@ export function ServiceInsightsBar({
         );
         const revSum = canViewRevenue
           ? sumConvertedServiceRevenue(matching, displayCurrency, {
-              compact: true,
+              compact: compactNumbers,
               unit: "hr",
               rateTable: ratesTable,
             })
@@ -96,7 +97,7 @@ export function ServiceInsightsBar({
         };
       }),
     }));
-  }, [allServices, canViewRevenue, displayCurrency, ratesTable]);
+  }, [allServices, canViewRevenue, displayCurrency, compactNumbers, ratesTable]);
 
   // 3. Outage Impact Simulator
   const effectiveSimService = useMemo(() => {
@@ -112,12 +113,11 @@ export function ServiceInsightsBar({
     const rateFormatted = formatDisplayMoney(
       effectiveSimService.revenueRisk.sourceAmount,
       effectiveSimService.revenueRisk.sourceCurrency,
-      { compact: false, unit: "hr" }
+      { unit: "hr" }
     );
     const lossFormatted = formatDisplayMoney(
       rawLoss,
-      effectiveSimService.revenueRisk.sourceCurrency,
-      { compact: false }
+      effectiveSimService.revenueRisk.sourceCurrency
     );
     return { rateFormatted, lossFormatted };
   }, [effectiveSimService, canViewRevenue, outageMinutes, formatDisplayMoney]);
@@ -167,9 +167,15 @@ export function ServiceInsightsBar({
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-2">
             {needsAttention.map(({ service: s }) => {
+              const revConv =
+                canViewRevenue && s.revenueRisk.isKnown
+                  ? formatDisplayMoney(s.revenueRisk.sourceAmount, s.revenueRisk.sourceCurrency, {
+                      unit: "hr",
+                    })
+                  : null;
               const rtoConv =
                 canViewRevenue && s.revenueRisk.isKnown && s.rtoExposure !== null
-                  ? formatDisplayMoney(s.rtoExposure, s.revenueRisk.sourceCurrency, { compact: true })
+                  ? formatDisplayMoney(s.rtoExposure, s.revenueRisk.sourceCurrency)
                   : null;
               const reasonParts = [
                 `Score ${s.trustScore}`,
@@ -177,14 +183,15 @@ export function ServiceInsightsBar({
                 s.unassignedCount > 0 ? `${s.unassignedCount} without owner` : null,
                 !canViewRevenue
                   ? "exposure Restricted"
-                  : rtoConv
-                  ? `exposure ${rtoConv.formatted} over RTO`
+                  : revConv
+                  ? `${revConv.formatted}${rtoConv ? ` · ${rtoConv.formatted} over RTO` : ""}`
                   : null,
               ].filter(Boolean);
 
               return (
                 <div
                   key={s.id}
+                  data-testid={`needs-attention-card-${s.id}`}
                   className="p-2.5 rounded-md bg-sunken/70 border border-border/80 flex items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
@@ -194,9 +201,17 @@ export function ServiceInsightsBar({
                         {s.band.label}
                       </Lozenge>
                     </div>
-                    <p className="text-[11px] text-text-secondary truncate mt-0.5">
+                    <p className="text-[11px] text-text-secondary truncate mt-0.5 tabular-nums">
                       {reasonParts.join(" · ")}
                     </p>
+                    {canViewRevenue && revConv?.caption && (
+                      <p
+                        className="text-[10px] font-mono text-text-muted truncate tabular-nums"
+                        title={revConv.caption}
+                      >
+                        {revConv.caption}
+                      </p>
+                    )}
                   </div>
                   <Button
                     size="xs"
@@ -284,7 +299,7 @@ export function ServiceInsightsBar({
                                 {cell.count} svc{cell.count === 1 ? "" : "s"}
                               </span>
                               {!isEmpty && (
-                                <span className="font-mono text-[11px] text-warning font-semibold">
+                                <span className="font-mono text-[11px] text-warning font-semibold tabular-nums">
                                   {cell.revenueFormatted}
                                 </span>
                               )}
@@ -376,13 +391,18 @@ export function ServiceInsightsBar({
                   <span className="text-[10px] text-text-muted uppercase block">
                     Estimated Loss ({displayCurrency})
                   </span>
-                  <span className="text-lg font-bold font-mono text-danger block">
+                  <span className="text-lg font-bold font-mono text-danger block tabular-nums">
                     {simEstimate.lossFormatted.formatted}
                   </span>
-                  <span className="text-[10px] font-mono text-text-muted block">
+                  <span className="text-[10px] font-mono text-text-muted block tabular-nums">
                     Formula: {simEstimate.rateFormatted.formatted.replace(" / hr", "")} &times; (
                     {outageMinutes} min &divide; 60)
                   </span>
+                  {simEstimate.rateFormatted.caption && (
+                    <span className="text-[10px] font-mono text-text-muted block tabular-nums">
+                      {simEstimate.rateFormatted.caption}
+                    </span>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-1">

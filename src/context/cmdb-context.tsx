@@ -163,7 +163,8 @@ interface CMDBContextType {
     ciId: string,
     mode?: "upstream" | "downstream",
     maxDepth?: number,
-    weights?: BlastRadiusWeights
+    weights?: BlastRadiusWeights,
+    displayCurrency?: string
   ) => ImpactAnalysisResult | null;
 
   // Data Quality
@@ -544,6 +545,30 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           const init = initialMap.get(ci.id);
           if (!init) return ci;
           let updated = ci;
+          const isLegacyInrSeed =
+            ci.id === "CI-1009" &&
+            updated.revenuePerHour === 42000 &&
+            (!updated.revenueCurrency || updated.revenueCurrency === "USD") &&
+            (!updated.currency || updated.currency === "USD");
+          const isLegacyEurSeed =
+            ci.id === "CI-1040" &&
+            updated.revenuePerHour === 28000 &&
+            (!updated.revenueCurrency || updated.revenueCurrency === "USD") &&
+            (!updated.currency || updated.currency === "USD");
+          if (isLegacyInrSeed || isLegacyEurSeed) {
+            updated = {
+              ...updated,
+              revenuePerHour: init.revenuePerHour,
+              currency: init.currency,
+              revenueCurrency: init.revenueCurrency,
+              revenueSource: init.revenueSource,
+              revenueValidFrom: init.revenueValidFrom,
+              revenueDeclaredBy: init.revenueDeclaredBy,
+              revenueDeclaredAt: init.revenueDeclaredAt,
+              businessUnit: init.businessUnit,
+              businessCapability: init.businessCapability,
+            };
+          }
           if (updated.revenuePerHour === undefined && init.revenuePerHour !== undefined) {
             updated = { ...updated, revenuePerHour: init.revenuePerHour };
           }
@@ -1587,9 +1612,18 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     ciId: string,
     mode: "upstream" | "downstream" = "upstream",
     maxDepth = 6,
-    weights: BlastRadiusWeights = DEFAULT_BLAST_RADIUS_WEIGHTS
+    weights: BlastRadiusWeights = DEFAULT_BLAST_RADIUS_WEIGHTS,
+    displayCurrency: string = "USD"
   ): ImpactAnalysisResult | null => {
-    return computeImpactAnalysis(ciId, cis, relationships, mode, maxDepth, weights);
+    return computeImpactAnalysis(
+      ciId,
+      cis,
+      relationships,
+      mode,
+      maxDepth,
+      weights,
+      displayCurrency as any
+    );
   };
 
   // Optimistic DQ mutation helper with immediate persistence & rollback on error

@@ -2,7 +2,7 @@ import { CIItem, CIRelationship, RevenueFigureSource } from "../../types/cmdb";
 import businessServicesSeed from "../../data/business-services.json";
 import { isCIStale } from "../cmdb-metrics/stale-thresholds";
 import {
-  formatConvertedMoney,
+  convertDetailed,
   formatMoney,
   getRates,
   roundForCurrency,
@@ -491,18 +491,18 @@ export function sumConvertedServiceRevenue(
 
   for (const svc of services) {
     if (!svc.revenueRisk.isKnown) continue;
-    const conv = formatConvertedMoney(
+    const conv = convertDetailed(
       svc.revenueRisk.sourceAmount,
       svc.revenueRisk.sourceCurrency,
       displayCurrency,
-      { rateTable }
+      rateTable
     );
     if (conv.isStale) isStale = true;
-    if (!conv.rateAvailable) {
+    if (!conv.rateAvailable || conv.amount === null) {
       hasMissingRate = true;
       continue;
     }
-    sum += conv.displayAmount;
+    sum += conv.amount;
   }
 
   const rounded = roundForCurrency(sum, displayCurrency);
@@ -515,6 +515,22 @@ export function sumConvertedServiceRevenue(
     hasMissingRate,
     isStale,
   };
+}
+
+export function getServiceDisplayRevenue(
+  svc: ServiceRecord,
+  displayCurrency: string,
+  rateTable: FxRateTable = getRates()
+): number | null {
+  if (!svc.revenueRisk.isKnown) return null;
+  const conv = convertDetailed(
+    svc.revenueRisk.sourceAmount,
+    svc.revenueRisk.sourceCurrency,
+    displayCurrency,
+    rateTable
+  );
+  if (!conv.rateAvailable || conv.amount === null) return null;
+  return roundForCurrency(conv.amount, displayCurrency);
 }
 
 export function sumConvertedRtoExposure(
@@ -532,17 +548,17 @@ export function sumConvertedRtoExposure(
 
   for (const svc of services) {
     if (!svc.revenueRisk.isKnown || svc.rtoExposure === null) continue;
-    const conv = formatConvertedMoney(
+    const conv = convertDetailed(
       svc.rtoExposure,
       svc.revenueRisk.sourceCurrency,
       displayCurrency,
-      { rateTable }
+      rateTable
     );
-    if (!conv.rateAvailable) {
+    if (!conv.rateAvailable || conv.amount === null) {
       hasMissingRate = true;
       continue;
     }
-    sum += conv.displayAmount;
+    sum += conv.amount;
   }
 
   const rounded = roundForCurrency(sum, displayCurrency);

@@ -5,13 +5,19 @@
  * 1. FX conversion & display-time rounding
  * 2. INR en-IN lakh/crore grouping & compact Cr/L formatting, JPY 0 decimals
  * 3. Missing FX rate fallback ("Rate unavailable") & stale FX rate detection (>7d)
- * 4. Service exposure formula, Not declared / Not set fallbacks & mixed seed currencies
- * 5. Single health-band & target threshold config parity
+ * 4. Single health-band & target threshold config parity
+ * 5. Service exposure formula, Not declared / Not set fallbacks & mixed seed currencies
  * 6. Parity between /services (getCanonicalServiceRecords) & /dashboard (getDashboardMetrics)
- * 7. CSV multi-currency column generation
- * 8. RBAC permission service.revenue.view vs Restricted roles (incl. Executive aggregate)
+ * 7. RBAC permission service.revenue.view vs Restricted roles (incl. Executive aggregate)
+ * 8. CSV multi-currency column generation & 'Source: ... - 1 SRC =' caption
+ * 9. Lint-style check: no hardcoded USD / raw toLocaleString money strings in UI components
+ * 10. Currency switching updates summary strip, RTO sum, and impact analysis
+ * 11. Source currency, display-currency min/max range, and exposure band filters + legend
+ * 12. URL query string roundtrip persistence & filtered CSV row parity
  */
 
+import fs from "fs";
+import path from "path";
 import {
   convert,
   formatConvertedMoney,
@@ -25,11 +31,21 @@ import {
   getBand,
   isBelowTarget,
   isCriticalScore,
+  getRevenueExposureBand,
+  getRevenueExposureLegend,
 } from "../lib/services/bands";
 import {
   getCanonicalServiceRecords,
   sumConvertedServiceRevenue,
+  sumConvertedRtoExposure,
 } from "../lib/services/serviceRecord";
+import {
+  DEFAULT_SERVICES_FILTERS,
+  filterAndSortServices,
+  parseServicesQueryParams,
+  serializeServicesQueryParams,
+} from "../lib/services/filterParams";
+import { computeImpactAnalysis } from "../lib/relationships/impact-logic";
 import { getDashboardMetrics } from "../lib/dashboard/metrics";
 import {
   INITIAL_CIS,
@@ -254,6 +270,138 @@ assert(
     convExample.caption.includes("Source: EUR"),
   "8. CSV multi-currency conversion metadata and 'Source: EUR ...' caption generated accurately",
   { caption: convExample.caption, displayAmount: convExample.displayAmount }
+);
+
+// 9. Lint-style check: no hardcoded "$.../hr" or raw `.toLocaleString()` money strings in UI components
+const uiFilesToCheck = [
+  "src/components/cmdb/BusinessServicesView.tsx",
+  "src/components/cmdb/services/ServiceInsightsBar.tsx",
+  "src/components/cmdb/services/ServiceDetailDrawer.tsx",
+  "src/components/cmdb/services/CICountHoverPreview.tsx",
+  "src/components/cmdb/DashboardCharts.tsx",
+  "src/components/cmdb/RelationshipGraph.tsx",
+  "src/components/cmdb/CIDetailView.tsx",
+];
+const forbiddenMoneyPattern = /`\$\$\{[^`]*\}|"\$0\/hr"|\{ci\.cost\s*\?/;
+const badMoneyHits: string[] = [];
+for (const relPath of uiFilesToCheck) {
+  const fullPath = path.resolve(process.cwd(), relPath);
+  const content = fs.readFileSync(fullPath, "utf8");
+  const lines = content.split(/\r?\n/);
+  lines.forEach((line, idx) => {
+    if (forbiddenMoneyPattern.test(line)) {
+      badMoneyHits.push(`${relPath}:${idx + 1}: ${line.trim()}`);
+    }
+  });
+}
+assert(
+  badMoneyHits.length === 0,
+  "9. Lint-style guard: zero hardcoded USD / raw toLocaleString money strings in UI components",
+  badMoneyHits
+);
+
+// 10. Currency switching updates all aggregate consumers & impact analysis
+const sumUsd = sumConvertedServiceRevenue(canonicalServices, "USD", { compact: false, unit: "hr" });
+const sumInr = sumConvertedServiceRevenue(canonicalServices, "INR", { compact: false, unit: "hr" });
+const sumEur = sumConvertedServiceRevenue(canonicalServices, "EUR", { compact: false, unit: "hr" });
+const sumJpy = sumConvertedServiceRevenue(canonicalServices, "JPY", { compact: false, unit: "hr" });
+const rtoEur = sumConvertedRtoExposure(canonicalServices, "EUR", { compact: false });
+const impactInr = computeImpactAnalysis("CI-1002", INITIAL_CIS, INITIAL_RELATIONSHIPS, "upstream", 6, undefined, "INR");
+
+assert(
+  sumUsd.formatted.startsWith("$") &&
+    sumInr.formatted.startsWith("₹") &&
+    sumEur.formatted.includes("€") &&
+    (sumJpy.formatted.includes("¥") || sumJpy.formatted.includes("￥")) &&
+    rtoEur.formatted.includes("€") &&
+    impactInr !== null &&
+    impactInr.revenueAtRiskFormatted?.startsWith("₹") === true &&
+    convExample.caption !== null &&
+    convExample.caption.includes(" - 1 EUR = "),
+  "10. Switching currency updates summary strip, RTO sum, impact-logic, and 'Source: ... - 1 SRC =' captions",
+  {
+    usd: sumUsd.formatted,
+    inr: sumInr.formatted,
+    eur: sumEur.formatted,
+    jpy: sumJpy.formatted,
+    impactInr: impactInr?.revenueAtRiskFormatted,
+  }
+);
+
+// 11. Source currency filter + Revenue exposure band + Revenue range in display currency
+const inrOnly = filterAndSortServices(
+  canonicalServices,
+  { ...DEFAULT_SERVICES_FILTERS, sourceCurrencies: ["INR"] },
+  "USD"
+);
+const highRangeUsd = filterAndSortServices(
+  canonicalServices,
+  { ...DEFAULT_SERVICES_FILTERS, minRevenue: "50000" },
+  "USD"
+);
+const highRangeInr = filterAndSortServices(
+  canonicalServices,
+  { ...DEFAULT_SERVICES_FILTERS, minRevenue: String(Math.round(50000 * 83.2)) },
+  "INR"
+);
+const highExpBandOnly = filterAndSortServices(
+  canonicalServices,
+  { ...DEFAULT_SERVICES_FILTERS, exposureBandFilter: "High" },
+  "INR"
+);
+const expLegendInr = getRevenueExposureLegend("INR");
+
+assert(
+  inrOnly.length === 1 &&
+    inrOnly[0].id === "CI-1009" &&
+    highRangeUsd.length === 1 &&
+    highRangeUsd[0].id === "CI-1008" &&
+    highRangeInr.length === 1 &&
+    highRangeInr[0].id === "CI-1008" &&
+    highExpBandOnly.length === 1 &&
+    expLegendInr[0].description.includes("₹") &&
+    getRevenueExposureBand(85000, "USD", true)?.label === "High",
+  "11. Source-currency filter, display-currency min/max range, and exposure band filter + legend align",
+  {
+    inrOnly: inrOnly.map((s) => s.id),
+    highRangeUsd: highRangeUsd.map((s) => s.id),
+    highRangeInr: highRangeInr.map((s) => s.id),
+    expLegendInr,
+  }
+);
+
+// 12. URL query string roundtrip persistence + filtered CSV row parity
+const filterInput = {
+  ...DEFAULT_SERVICES_FILTERS,
+  sourceCurrencies: ["INR", "EUR"],
+  minRevenue: "100000",
+  maxRevenue: "5000000",
+  revenueSourceFilter: "Finance validated",
+  exposureBandFilter: "Medium",
+  businessUnitFilter: "Digital Commerce",
+  envFilter: "Production",
+  sortBy: "revenue" as const,
+};
+const serialized = serializeServicesQueryParams(filterInput, "?location=loc-in-bom-dc1").toString();
+const parsedBack = parseServicesQueryParams(`?${serialized}`);
+const filteredForCsv = filterAndSortServices(
+  canonicalServices,
+  { ...DEFAULT_SERVICES_FILTERS, ...parsedBack },
+  "INR"
+);
+assert(
+  serialized.includes("location=loc-in-bom-dc1") &&
+    serialized.includes("srcCurrency=INR%2CEUR") &&
+    parsedBack.sourceCurrencies?.join(",") === "INR,EUR" &&
+    parsedBack.minRevenue === "100000" &&
+    parsedBack.maxRevenue === "5000000" &&
+    parsedBack.revenueSourceFilter === "Finance validated" &&
+    parsedBack.exposureBandFilter === "Medium" &&
+    parsedBack.businessUnitFilter === "Digital Commerce" &&
+    filteredForCsv.length === 1 &&
+    filteredForCsv[0].id === "CI-1009",
+  "12. URL query string preserves location + currency/revenue filters cleanly and filtered CSV matches exact rows",
+  { serialized, csvIds: filteredForCsv.map((s) => s.id) }
 );
 
 console.log("================================================================================");

@@ -22,6 +22,7 @@ import {
   computeImpactAnalysis,
   getNodeRelationships,
 } from "../relationships/impact-logic";
+import { formatMoney } from "../currency";
 import { getLocationFullPath } from "../cmdb/locations";
 import type { CIItem, CIRelationship, DataQualityTask } from "../../types/cmdb";
 import type {
@@ -201,7 +202,8 @@ export function buildDependencyCard(
       downstreamCount,
       blastRadiusScore: upstreamImpact.blastRadiusScore,
       riskLevel: upstreamImpact.riskLevel,
-      revenueAtRiskFormatted: upstreamImpact.revenueAtRiskFormatted || "$0/hr",
+      revenueAtRiskFormatted:
+        upstreamImpact.revenueAtRiskFormatted || formatMoney(0, "USD", { unit: "hr" }),
       topBusinessServices: topServices,
       href: `/relationships?ci=${encodeURIComponent(ci.id)}`,
     };
@@ -224,7 +226,7 @@ export function buildDependencyCard(
     depth: idx === 0 ? 1 : 2,
     revenueDisplay:
       typeof svc.revenuePerHour === "number"
-        ? `$${svc.revenuePerHour.toLocaleString()}/hr`
+        ? formatMoney(svc.revenuePerHour, "USD", { unit: "hr" })
         : undefined,
   }));
 
@@ -241,7 +243,7 @@ export function buildDependencyCard(
     downstreamCount: 2,
     blastRadiusScore: isTier1 ? 86 : 48,
     riskLevel: isTier1 ? "Severe" : "High",
-    revenueAtRiskFormatted: `$${fallbackRevenue.toLocaleString()}/hr`,
+    revenueAtRiskFormatted: formatMoney(fallbackRevenue, "USD", { unit: "hr" }),
     topBusinessServices: mappedServices,
     href: `/relationships?ci=${encodeURIComponent(ci.id)}`,
   };

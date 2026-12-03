@@ -63,6 +63,7 @@ import { InlineEdit } from "@/components/ui/InlineEdit";
 import { TrustScoreRing } from "@/components/ui/TrustScoreRing";
 import { CIRetireModal } from "@/components/cmdb/CIRetireModal";
 import { useCMDB } from "@/context/cmdb-context";
+import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { formatDateTime, formatDate, cn } from "@/lib/utils";
 
 interface CIDetailViewProps {
@@ -93,6 +94,7 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
   );
   const [draftExactPos, setDraftExactPos] = useState(initialCI.exactPosition || "");
   const { locationsById } = useLocationFilter();
+  const { formatDisplayMoney } = useDisplayCurrency();
   const resolvedLocation = resolveCILocation(ci, locationsById);
 
   // Sync when prop updates
@@ -579,9 +581,25 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
                     <div className="p-2.5 rounded bg-sunken/60 border border-border/80">
                       <span className="text-text-muted text-[11px] block">Acquisition Cost</span>
-                      <p className="font-mono font-bold text-text-default text-sm mt-0.5">
-                        {ci.currency || "USD"} ${ci.cost ? ci.cost.toLocaleString() : "1,200"}
-                      </p>
+                      {(() => {
+                        const costConv = formatDisplayMoney(
+                          ci.cost || 1200,
+                          ci.currency || "USD",
+                          { compact: false }
+                        );
+                        return (
+                          <>
+                            <p className="font-mono font-bold text-text-default text-sm mt-0.5 tabular-nums">
+                              {costConv.formatted}
+                            </p>
+                            {costConv.caption && (
+                              <p className="text-[10px] font-mono text-text-muted mt-0.5">
+                                {costConv.caption}
+                              </p>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
 
                     <div className="p-2.5 rounded bg-sunken/60 border border-border/80">

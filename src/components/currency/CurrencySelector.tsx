@@ -14,13 +14,17 @@ import {
 interface CurrencySelectorProps {
   className?: string;
   compactTrigger?: boolean;
+  showFullLabel?: boolean;
   align?: "start" | "center" | "end";
+  triggerTestId?: string;
 }
 
 export function CurrencySelector({
   className,
   compactTrigger = false,
+  showFullLabel = false,
   align = "end",
+  triggerTestId,
 }: CurrencySelectorProps) {
   const {
     displayCurrency,
@@ -61,18 +65,23 @@ export function CurrencySelector({
       <Popover.Trigger asChild>
         <button
           type="button"
-          aria-label={`Display currency: ${activeMeta.code} (${activeMeta.name})`}
-          title={`Display currency: ${activeMeta.name} (${activeMeta.code}). ${ratesTable.label} as of ${ratesTable.asOf.slice(0, 10)}`}
+          data-testid={triggerTestId || (compactTrigger ? "header-currency-trigger" : "currency-selector-trigger")}
+          aria-label={`Display currency: ${activeMeta.symbol} ${activeMeta.code} - ${activeMeta.name}`}
+          title={`Display currency: ${activeMeta.symbol} ${activeMeta.code} - ${activeMeta.name}. ${ratesTable.label} as of ${ratesTable.asOf.slice(0, 10)}`}
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-button border border-border/80 bg-surface hover:bg-sunken text-xs font-semibold text-default transition-colors focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer",
+            "inline-flex items-center gap-1.5 rounded-button border border-border/80 bg-surface hover:bg-sunken text-xs font-semibold text-default transition-colors focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer tabular-nums",
             compactTrigger ? "px-2 py-1.5" : "px-2.5 py-1.5",
             className
           )}
         >
-          <span className="font-mono text-primary font-bold">{activeMeta.symbol}</span>
-          <span className={cn("font-mono", compactTrigger && "hidden sm:inline")}>
-            {activeMeta.code}
-          </span>
+          <span className="font-mono text-primary font-bold">{activeMeta.symbol}</span>{" "}
+          <span className="font-mono">{activeMeta.code}</span>
+          {showFullLabel && (
+            <span className="text-text-secondary font-normal truncate max-w-[140px]">
+              {" "}
+              - {activeMeta.name}
+            </span>
+          )}
           {ratesStale && (
             <AlertTriangle
               className="w-3 h-3 text-warning flex-shrink-0"
@@ -136,13 +145,14 @@ export function CurrencySelector({
                     key={code}
                     type="button"
                     role="option"
+                    data-currency-option={code}
                     aria-selected={isSelected}
                     onClick={() => {
                       setDisplayCurrency(code as CurrencyCode);
                       setOpen(false);
                     }}
                     className={cn(
-                      "w-full px-2.5 py-1.5 rounded-md flex items-center justify-between text-xs transition-colors text-left",
+                      "w-full px-2.5 py-1.5 rounded-md flex items-center justify-between text-xs transition-colors text-left tabular-nums",
                       isSelected
                         ? "bg-selected text-primary font-semibold"
                         : "hover:bg-sunken text-default"
@@ -152,9 +162,9 @@ export function CurrencySelector({
                       <span className="w-7 text-center font-mono font-bold text-primary">
                         {meta.symbol}
                       </span>
-                      <div className="min-w-0">
+                      <div className="min-w-0 truncate">
                         <span className="font-mono font-semibold">{meta.code}</span>
-                        <span className="text-muted ml-1.5 truncate">{meta.name}</span>
+                        <span className="text-muted ml-1">- {meta.name}</span>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">

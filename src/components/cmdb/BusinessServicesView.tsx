@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as Popover from "@radix-ui/react-popover";
@@ -59,6 +59,7 @@ import { PERMISSIONS } from "@/lib/rbac/permissions";
 import {
   ServiceRecord,
   getCanonicalServiceRecords,
+  getServiceDisplayRevenue,
   sumConvertedServiceRevenue,
   sumConvertedRtoExposure,
 } from "@/lib/services/serviceRecord";
@@ -67,6 +68,7 @@ import {
   CURRENCY_METADATA,
   SUPPORTED_CURRENCIES,
 } from "@/lib/currency/currency-context";
+import { convert, formatMoney } from "@/lib/currency";
 import { CurrencySelector } from "@/components/currency/CurrencySelector";
 import {
   RevenueFormulaPopover,
@@ -80,11 +82,19 @@ import { RevenueFigureSource } from "@/types/cmdb";
 import {
   TRUST_TARGET,
   HEALTH_BANDS,
+  REVENUE_EXPOSURE_BANDS,
   getBand,
+  getRevenueExposureLegend,
   isBelowTarget,
   isCriticalScore,
   BAND_LEGEND_ITEMS,
 } from "@/lib/services/bands";
+import {
+  DEFAULT_SERVICES_FILTERS,
+  filterAndSortServices,
+  parseServicesQueryParams,
+  serializeServicesQueryParams,
+} from "@/lib/services/filterParams";
 
 export function BusinessServicesView() {
   const router = useRouter();
@@ -100,6 +110,8 @@ export function BusinessServicesView() {
   };
   const {
     displayCurrency,
+    hydrated: currencyHydrated,
+    setDisplayCurrency,
     compactNumbers,
     setCompactNumbers,
     formatDisplayMoney,
@@ -159,10 +171,116 @@ export function BusinessServicesView() {
   const [ownerFilter, setOwnerFilter] = useState<string>("All");
   const [businessUnitFilter, setBusinessUnitFilter] = useState<string>("All");
   const [envFilter, setEnvFilter] = useState<string>("All");
+  const [sourceCurrencies, setSourceCurrencies] = useState<string[]>([]);
+  const [minRevenue, setMinRevenue] = useState<string>("");
+  const [maxRevenue, setMaxRevenue] = useState<string>("");
+  const [revenueSourceFilter, setRevenueSourceFilter] = useState<string>("All");
+  const [exposureBandFilter, setExposureBandFilter] = useState<string>("All");
   const [savedView, setSavedView] = useState<"all" | "my-tier0" | "below-target">("all");
   const [sortBy, setSortBy] = useState<"risk" | "score" | "revenue" | "tier" | "name">(
     "risk"
   );
+  const urlHydratedRef = useRef(false);
+  const currencyInitDoneRef = useRef(false);
+  const prevCurrencyRef = useRef(displayCurrency);
+
+  // Hydrate filter state from URL query string on initial client mount
+  useEffect(() => {
+    try {
+      const parsed = parseServicesQueryParams(window.location.search);
+      if (parsed.searchQuery !== undefined) setSearchQuery(parsed.searchQuery);
+      if (parsed.tierFilter !== undefined) setTierFilter(parsed.tierFilter);
+      if (parsed.bandFilter !== undefined) setBandFilter(parsed.bandFilter);
+      if (parsed.statusFilter !== undefined) setStatusFilter(parsed.statusFilter);
+      if (parsed.ownerFilter !== undefined) setOwnerFilter(parsed.ownerFilter);
+      if (parsed.businessUnitFilter !== undefined) setBusinessUnitFilter(parsed.businessUnitFilter);
+      if (parsed.envFilter !== undefined) setEnvFilter(parsed.envFilter);
+      if (parsed.sourceCurrencies !== undefined) setSourceCurrencies(parsed.sourceCurrencies);
+      if (parsed.minRevenue !== undefined) setMinRevenue(parsed.minRevenue);
+      if (parsed.maxRevenue !== undefined) setMaxRevenue(parsed.maxRevenue);
+      if (parsed.revenueSourceFilter !== undefined) setRevenueSourceFilter(parsed.revenueSourceFilter);
+      if (parsed.exposureBandFilter !== undefined) setExposureBandFilter(parsed.exposureBandFilter);
+      if (parsed.savedView !== undefined) setSavedView(parsed.savedView);
+      if (parsed.sortBy !== undefined) setSortBy(parsed.sortBy);
+    } catch {
+      // ignore URL errors
+    }
+    urlHydratedRef.current = true;
+  }, []);
+
+  // Re-express active min/max revenue range filters when user switches display currency (after hydration)
+  useEffect(() => {
+    if (!currencyHydrated) return;
+    if (!currencyInitDoneRef.current) {
+      currencyInitDoneRef.current = true;
+      prevCurrencyRef.current = displayCurrency;
+      return;
+    }
+    const prev = prevCurrencyRef.current;
+    if (prev !== displayCurrency) {
+      prevCurrencyRef.current = displayCurrency;
+      setMinRevenue((curr) => {
+        if (!curr.trim()) return curr;
+        const num = Number(curr);
+        if (!Number.isFinite(num)) return curr;
+        const c = convert(num, prev, displayCurrency, ratesTable);
+        return c !== null ? String(Math.round(c)) : curr;
+      });
+      setMaxRevenue((curr) => {
+        if (!curr.trim()) return curr;
+        const num = Number(curr);
+        if (!Number.isFinite(num)) return curr;
+        const c = convert(num, prev, displayCurrency, ratesTable);
+        return c !== null ? String(Math.round(c)) : curr;
+      });
+    }
+  }, [currencyHydrated, displayCurrency, ratesTable]);
+
+  // Persist active filter state in URL query string
+  useEffect(() => {
+    if (!urlHydratedRef.current) return;
+    try {
+      const nextParams = serializeServicesQueryParams(
+        {
+          searchQuery,
+          tierFilter,
+          bandFilter,
+          statusFilter,
+          ownerFilter,
+          businessUnitFilter,
+          envFilter,
+          sourceCurrencies,
+          minRevenue,
+          maxRevenue,
+          revenueSourceFilter,
+          exposureBandFilter,
+          savedView,
+          sortBy,
+        },
+        window.location.search
+      );
+      const url = new URL(window.location.href);
+      url.search = nextParams.toString();
+      window.history.replaceState({}, "", url.toString());
+    } catch {
+      // ignore history errors
+    }
+  }, [
+    searchQuery,
+    tierFilter,
+    bandFilter,
+    statusFilter,
+    ownerFilter,
+    businessUnitFilter,
+    envFilter,
+    sourceCurrencies,
+    minRevenue,
+    maxRevenue,
+    revenueSourceFilter,
+    exposureBandFilter,
+    savedView,
+    sortBy,
+  ]);
 
   // Table enterprise controls (Phase 3)
   const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
@@ -200,6 +318,11 @@ export function BusinessServicesView() {
     ownerFilter,
     businessUnitFilter,
     envFilter,
+    sourceCurrencies,
+    minRevenue,
+    maxRevenue,
+    revenueSourceFilter,
+    exposureBandFilter,
     sortBy,
     groupBy,
   ]);
@@ -322,6 +445,34 @@ export function BusinessServicesView() {
     return Array.from(set).sort();
   }, [allServices]);
 
+  const sourceCurrencyCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    allServices.forEach((s) => {
+      if (!s.revenueRisk.isKnown) return;
+      const code = s.revenueRisk.sourceCurrency.toUpperCase();
+      counts.set(code, (counts.get(code) || 0) + 1);
+    });
+    return counts;
+  }, [allServices]);
+
+  const availableSourceCurrencies = useMemo(() => {
+    const codes = new Set<string>(Array.from(sourceCurrencyCounts.keys()));
+    return SUPPORTED_CURRENCIES.filter((c) => codes.has(c)).concat(
+      Array.from(codes).filter((c) => !(SUPPORTED_CURRENCIES as readonly string[]).includes(c)) as any
+    );
+  }, [sourceCurrencyCounts]);
+
+  const maxCatalogRevenueInDisplay = useMemo(() => {
+    let maxVal = 0;
+    for (const s of allServices) {
+      const disp = getServiceDisplayRevenue(s, displayCurrency, ratesTable);
+      if (disp !== null && disp > maxVal) maxVal = disp;
+    }
+    if (maxVal <= 0) return 100000;
+    const magnitude = Math.pow(10, Math.max(0, Math.floor(Math.log10(maxVal)) - 1));
+    return Math.ceil(maxVal / magnitude) * magnitude;
+  }, [allServices, displayCurrency, ratesTable]);
+
   const applySavedView = (view: "all" | "my-tier0" | "below-target") => {
     setSavedView(view);
     if (view === "all") {
@@ -331,6 +482,11 @@ export function BusinessServicesView() {
       setOwnerFilter("All");
       setBusinessUnitFilter("All");
       setEnvFilter("All");
+      setSourceCurrencies([]);
+      setMinRevenue("");
+      setMaxRevenue("");
+      setRevenueSourceFilter("All");
+      setExposureBandFilter("All");
       setSearchQuery("");
       return;
     }
@@ -340,6 +496,11 @@ export function BusinessServicesView() {
       setStatusFilter("All");
       setBusinessUnitFilter("All");
       setEnvFilter("All");
+      setSourceCurrencies([]);
+      setMinRevenue("");
+      setMaxRevenue("");
+      setRevenueSourceFilter("All");
+      setExposureBandFilter("All");
       const actorName = session?.name?.trim();
       setOwnerFilter(actorName && uniqueOwners.includes(actorName) ? actorName : "All");
       return;
@@ -351,6 +512,11 @@ export function BusinessServicesView() {
       setOwnerFilter("All");
       setBusinessUnitFilter("All");
       setEnvFilter("All");
+      setSourceCurrencies([]);
+      setMinRevenue("");
+      setMaxRevenue("");
+      setRevenueSourceFilter("All");
+      setExposureBandFilter("All");
     }
   };
 
@@ -358,14 +524,56 @@ export function BusinessServicesView() {
     applySavedView("all");
   };
 
-  // Top Summary Strip Metrics (Single bands/target config + Display Currency)
-  const summaryStrip = useMemo(() => {
-    const totalCount = allServices.length;
-    const belowTargetServices = allServices.filter((s) => isBelowTarget(s.trustScore));
-    const belowTargetCount = belowTargetServices.length;
-    const criticalCount = allServices.filter((s) => isCriticalScore(s.trustScore)).length;
+  // Filtered and Sorted Services (using single canonical filter pipeline)
+  const filteredServices = useMemo(() => {
+    return filterAndSortServices(
+      allServices,
+      {
+        searchQuery,
+        tierFilter,
+        bandFilter,
+        statusFilter,
+        ownerFilter,
+        businessUnitFilter,
+        envFilter,
+        sourceCurrencies,
+        minRevenue,
+        maxRevenue,
+        revenueSourceFilter,
+        exposureBandFilter,
+        savedView,
+        sortBy,
+      },
+      displayCurrency
+    );
+  }, [
+    allServices,
+    searchQuery,
+    tierFilter,
+    bandFilter,
+    statusFilter,
+    businessUnitFilter,
+    envFilter,
+    ownerFilter,
+    sourceCurrencies,
+    minRevenue,
+    maxRevenue,
+    revenueSourceFilter,
+    exposureBandFilter,
+    savedView,
+    sortBy,
+    displayCurrency,
+  ]);
 
-    const totalRevSum = sumConvertedServiceRevenue(allServices, displayCurrency, {
+  // Top Summary Strip Metrics (reacts dynamically to active filters & Display Currency)
+  const summaryStrip = useMemo(() => {
+    const scopeList = filteredServices;
+    const totalCount = scopeList.length;
+    const belowTargetServices = scopeList.filter((s) => isBelowTarget(s.trustScore));
+    const belowTargetCount = belowTargetServices.length;
+    const criticalCount = scopeList.filter((s) => isCriticalScore(s.trustScore)).length;
+
+    const totalRevSum = sumConvertedServiceRevenue(scopeList, displayCurrency, {
       compact: compactNumbers,
       unit: "hr",
       rateTable: ratesTable,
@@ -379,16 +587,16 @@ export function BusinessServicesView() {
         rateTable: ratesTable,
       }
     );
-    const totalRtoSum = sumConvertedRtoExposure(allServices, displayCurrency, {
+    const totalRtoSum = sumConvertedRtoExposure(scopeList, displayCurrency, {
       compact: compactNumbers,
       rateTable: ratesTable,
     });
 
-    const timeBasis = allServices[0]?.revenueRisk.basis || "per hour";
-    const timeUnit = allServices[0]?.revenueRisk.timeUnit || "hr";
+    const timeBasis = scopeList[0]?.revenueRisk.basis || allServices[0]?.revenueRisk.basis || "per hour";
+    const timeUnit = scopeList[0]?.revenueRisk.timeUnit || allServices[0]?.revenueRisk.timeUnit || "hr";
 
     const avgScore = totalCount
-      ? Number((allServices.reduce((sum, s) => sum + s.trustScore, 0) / totalCount).toFixed(1))
+      ? Number((scopeList.reduce((sum, s) => sum + s.trustScore, 0) / totalCount).toFixed(1))
       : 0;
     const avgBand = getBand(avgScore);
 
@@ -407,101 +615,7 @@ export function BusinessServicesView() {
       avgScore,
       avgBand,
     };
-  }, [allServices, displayCurrency, compactNumbers, ratesTable]);
-
-  // Filtered and Sorted Services (Priority 3, Item 11 & Item 6)
-  const filteredServices = useMemo(() => {
-    return allServices
-      .filter((s) => {
-        // Search query
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase();
-          const matchName = s.canonicalName.toLowerCase().includes(q);
-          const matchId = s.id.toLowerCase().includes(q);
-          const matchDesc = s.description.toLowerCase().includes(q);
-          const matchBizOwner = s.businessOwner?.name.toLowerCase().includes(q);
-          const matchTechOwner = s.technicalOwner?.name.toLowerCase().includes(q);
-          if (!matchName && !matchId && !matchDesc && !matchBizOwner && !matchTechOwner) {
-            return false;
-          }
-        }
-
-        // Tier filter
-        if (tierFilter !== "All" && String(s.tier) !== tierFilter) {
-          return false;
-        }
-
-        // Health band filter (also supports saved view "__BELOW_TARGET__")
-        if (bandFilter === "__BELOW_TARGET__") {
-          if (!isBelowTarget(s.trustScore)) return false;
-        } else if (bandFilter !== "All" && s.band.label !== bandFilter) {
-          return false;
-        }
-
-        // Status filter
-        if (statusFilter !== "All" && s.operationalStatus !== statusFilter) {
-          return false;
-        }
-
-        // Business unit filter
-        if (businessUnitFilter !== "All" && s.businessUnit !== businessUnitFilter) {
-          return false;
-        }
-
-        // Environment filter
-        if (envFilter !== "All" && s.environment !== envFilter) {
-          return false;
-        }
-
-        // Owner filter
-        if (ownerFilter !== "All") {
-          const isBiz = s.businessOwner?.name === ownerFilter;
-          const isTech = s.technicalOwner?.name === ownerFilter;
-          if (!isBiz && !isTech) return false;
-        }
-
-        return true;
-      })
-      .sort((a, b) => {
-        // Item 6: Explicit sort dropdown (Risk (default), Trust Score, Revenue exposure, Tier, Name)
-        if (sortBy === "risk") {
-          if (a.trustScore !== b.trustScore) {
-            return a.trustScore - b.trustScore;
-          }
-          const revA = convertAmount(a.revenueRisk.sourceAmount, a.revenueRisk.sourceCurrency) ?? 0;
-          const revB = convertAmount(b.revenueRisk.sourceAmount, b.revenueRisk.sourceCurrency) ?? 0;
-          const riskImpactA = revA * (TRUST_TARGET - a.trustScore);
-          const riskImpactB = revB * (TRUST_TARGET - b.trustScore);
-          return riskImpactB - riskImpactA;
-        }
-        if (sortBy === "score") {
-          return a.trustScore - b.trustScore;
-        }
-        if (sortBy === "revenue") {
-          const revA = convertAmount(a.revenueRisk.sourceAmount, a.revenueRisk.sourceCurrency) ?? 0;
-          const revB = convertAmount(b.revenueRisk.sourceAmount, b.revenueRisk.sourceCurrency) ?? 0;
-          return revB - revA;
-        }
-        if (sortBy === "tier") {
-          return a.tier - b.tier;
-        }
-        if (sortBy === "name") {
-          return a.canonicalName.localeCompare(b.canonicalName);
-        }
-        return 0;
-      });
-  }, [
-    allServices,
-    searchQuery,
-    tierFilter,
-    bandFilter,
-    statusFilter,
-    businessUnitFilter,
-    envFilter,
-    ownerFilter,
-    sortBy,
-    convertAmount,
-  ]);
+  }, [filteredServices, allServices, displayCurrency, compactNumbers, ratesTable]);
 
   const totalPages = Math.max(1, Math.ceil(filteredServices.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -562,8 +676,56 @@ export function BusinessServicesView() {
     if (ownerFilter !== "All") {
       chips.push({ key: "owner", label: `Owner: ${ownerFilter}`, clear: () => setOwnerFilter("All") });
     }
+    if (sourceCurrencies.length > 0) {
+      chips.push({
+        key: "srcCurrency",
+        label: `Source currency: ${sourceCurrencies.join(", ")}`,
+        clear: () => setSourceCurrencies([]),
+      });
+    }
+    if (minRevenue.trim() || maxRevenue.trim()) {
+      const sym = (CURRENCY_METADATA[displayCurrency] || CURRENCY_METADATA.USD).symbol;
+      const minLbl = minRevenue.trim() ? `${sym}${minRevenue.trim()}` : "0";
+      const maxLbl = maxRevenue.trim() ? `${sym}${maxRevenue.trim()}` : "∞";
+      chips.push({
+        key: "revRange",
+        label: `Revenue (${displayCurrency}): ${minLbl} – ${maxLbl} / hr`,
+        clear: () => {
+          setMinRevenue("");
+          setMaxRevenue("");
+        },
+      });
+    }
+    if (revenueSourceFilter !== "All") {
+      chips.push({
+        key: "revSource",
+        label: `Revenue source: ${revenueSourceFilter}`,
+        clear: () => setRevenueSourceFilter("All"),
+      });
+    }
+    if (exposureBandFilter !== "All") {
+      chips.push({
+        key: "expBand",
+        label: `Exposure band: ${exposureBandFilter}`,
+        clear: () => setExposureBandFilter("All"),
+      });
+    }
     return chips;
-  }, [searchQuery, tierFilter, bandFilter, businessUnitFilter, envFilter, statusFilter, ownerFilter]);
+  }, [
+    searchQuery,
+    tierFilter,
+    bandFilter,
+    businessUnitFilter,
+    envFilter,
+    statusFilter,
+    ownerFilter,
+    sourceCurrencies,
+    minRevenue,
+    maxRevenue,
+    revenueSourceFilter,
+    exposureBandFilter,
+    displayCurrency,
+  ]);
 
   // Export CSV (Priority 3, Item 11) - Exports only rows currently visible (or selected)
   const handleExportCSV = (overrideRows?: ServiceRecord[]) => {
@@ -691,7 +853,35 @@ export function BusinessServicesView() {
               Aggregate revenue exposure and health-band counts (individual CI details restricted by RBAC).
             </p>
           </div>
-          <CurrencySelector />
+          <div className="flex items-center gap-2 flex-wrap">
+            <CurrencySelector showFullLabel triggerTestId="exec-currency-trigger" />
+            <div className="inline-flex rounded-md border border-border bg-sunken p-0.5 select-none">
+              <button
+                type="button"
+                onClick={() => setCompactNumbers(false)}
+                className={cn(
+                  "px-2 py-1 rounded text-[11px] font-medium transition-all",
+                  !compactNumbers
+                    ? "bg-surface text-primary shadow-xs font-semibold"
+                    : "text-text-muted hover:text-text-default"
+                )}
+              >
+                Full
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompactNumbers(true)}
+                className={cn(
+                  "px-2 py-1 rounded text-[11px] font-medium transition-all",
+                  compactNumbers
+                    ? "bg-surface text-primary shadow-xs font-semibold"
+                    : "text-text-muted hover:text-text-default"
+                )}
+              >
+                Compact
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -863,10 +1053,16 @@ export function BusinessServicesView() {
               </div>
             ) : (
               <>
-                <span className="text-lg font-bold font-mono text-warning tracking-tight block">
+                <span
+                  data-testid="summary-revenue-at-risk"
+                  className="text-lg font-bold font-mono tabular-nums text-warning tracking-tight block"
+                >
                   {summaryStrip.totalRevRiskFormatted}
                 </span>
-                <span className="text-xs font-semibold font-mono text-danger block">
+                <span
+                  data-testid="summary-below-target-rev"
+                  className="text-xs font-semibold font-mono tabular-nums text-danger block"
+                >
                   Below target: {summaryStrip.belowTargetRevRiskFormatted}
                 </span>
                 <p className="text-[10px] text-text-muted flex items-center gap-1 flex-wrap">
@@ -932,7 +1128,10 @@ export function BusinessServicesView() {
               </div>
             ) : (
               <>
-                <span className="text-lg font-bold font-mono text-danger tracking-tight block">
+                <span
+                  data-testid="summary-rto-exposure"
+                  className="text-lg font-bold font-mono tabular-nums text-danger tracking-tight block"
+                >
                   {summaryStrip.totalRtoExposureFormatted}
                 </span>
                 <p className="text-[11px] text-text-secondary">
@@ -947,8 +1146,8 @@ export function BusinessServicesView() {
         </Card>
       </div>
 
-      {/* Band Legend Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-sunken/70 border border-border/70 text-[11px] text-text-secondary">
+      {/* Band & Exposure Legend Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 rounded-lg bg-sunken/70 border border-border/70 text-[11px] text-text-secondary">
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px]">
             Health Bands:
@@ -965,14 +1164,30 @@ export function BusinessServicesView() {
             </span>
           ))}
         </div>
-        <span className="font-mono text-[10px] text-text-muted">
-          Trust Target: &ge;{TRUST_TARGET}%
-        </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px]">
+            Exposure Bands:
+          </span>
+          {getRevenueExposureLegend(displayCurrency).map((item) => (
+            <span key={item.key} className="inline-flex items-center gap-1.5 tabular-nums">
+              <span
+                className="w-2 h-2 rounded-full flex-shrink-0"
+                style={{ backgroundColor: item.color }}
+                aria-hidden="true"
+              />
+              <span className="font-semibold text-text-default">{item.label}</span>
+              <span className="text-text-muted">({item.description})</span>
+            </span>
+          ))}
+          <span className="font-mono text-[10px] text-text-muted border-l border-border/70 pl-2">
+            Trust Target: &ge;{TRUST_TARGET}%
+          </span>
+        </div>
       </div>
 
       {/* Phase 4: Needs Attention + Collapsible Risk Heatmap + Outage Impact Simulator */}
       <ServiceInsightsBar
-        allServices={allServices}
+        allServices={filteredServices}
         canViewRevenue={canViewRevenue}
         activeTierFilter={tierFilter}
         activeBandFilter={bandFilter}
@@ -1174,35 +1389,251 @@ export function BusinessServicesView() {
             <option value="name">Sort: Name</option>
           </select>
 
-          {/* Global Currency Selector & Compact/Full Toggle */}
-          <CurrencySelector />
-          <div className="inline-flex rounded-md border border-border bg-sunken p-0.5 select-none">
-            <button
-              type="button"
-              onClick={() => setCompactNumbers(false)}
-              className={cn(
-                "px-2 py-1 rounded text-[11px] font-medium transition-all",
-                !compactNumbers
-                  ? "bg-surface text-primary shadow-xs font-semibold"
-                  : "text-text-muted hover:text-text-default"
-              )}
-              title="Full currency precision"
+          {/* Display Currency Control Bar + Quick Chips + Compact/Full */}
+          <div className="w-full flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/50 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted">
+                Display currency
+              </span>
+              <CurrencySelector
+                showFullLabel
+                align="start"
+                triggerTestId="services-currency-trigger"
+              />
+              <div className="inline-flex items-center gap-1" role="group" aria-label="Quick currency switcher">
+                {(["USD", "INR", "EUR", "GBP"] as const).map((code) => {
+                  const meta = CURRENCY_METADATA[code];
+                  const active = displayCurrency === code;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      data-currency-chip={code}
+                      aria-pressed={active}
+                      onClick={() => setDisplayCurrency(code)}
+                      className={cn(
+                        "px-2 py-1 rounded border text-[11px] font-mono font-semibold transition-colors cursor-pointer",
+                        active
+                          ? "bg-primary text-white border-primary shadow-xs"
+                          : "bg-sunken hover:bg-border/50 text-text-secondary border-border"
+                      )}
+                      title={`Switch display currency to ${meta.name} (${code})`}
+                    >
+                      {meta.symbol} {code}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="inline-flex rounded-md border border-border bg-sunken p-0.5 select-none">
+              <button
+                type="button"
+                data-testid="toggle-full"
+                onClick={() => setCompactNumbers(false)}
+                className={cn(
+                  "px-2 py-1 rounded text-[11px] font-medium transition-all",
+                  !compactNumbers
+                    ? "bg-surface text-primary shadow-xs font-semibold"
+                    : "text-text-muted hover:text-text-default"
+                )}
+                title="Full currency precision"
+              >
+                Full
+              </button>
+              <button
+                type="button"
+                data-testid="toggle-compact"
+                onClick={() => setCompactNumbers(true)}
+                className={cn(
+                  "px-2 py-1 rounded text-[11px] font-medium transition-all",
+                  compactNumbers
+                    ? "bg-surface text-primary shadow-xs font-semibold"
+                    : "text-text-muted hover:text-text-default"
+                )}
+                title="Compact K/M/Cr display"
+              >
+                Compact
+              </button>
+            </div>
+          </div>
+
+          {/* Currency & Revenue Filters (Source currency, Display-currency range, Provenance, Exposure band) */}
+          <div className="w-full flex flex-wrap items-center gap-2 pt-2 border-t border-border/50 text-xs">
+            <Popover.Root>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  data-testid="filter-source-currency-trigger"
+                  className={cn(
+                    "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs transition-colors cursor-pointer",
+                    sourceCurrencies.length > 0
+                      ? "bg-primary/10 border-primary/40 text-primary font-semibold"
+                      : "bg-sunken border-border text-text-default hover:bg-border/40"
+                  )}
+                >
+                  <Filter className="w-3 h-3" />
+                  <span>
+                    {sourceCurrencies.length === 0
+                      ? "Source Currency: All"
+                      : `Source: ${sourceCurrencies.join(", ")}`}
+                  </span>
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content
+                  align="start"
+                  sideOffset={6}
+                  className="z-50 w-56 rounded-card border border-border bg-surface text-default shadow-dropdown p-2.5 text-xs space-y-1.5"
+                >
+                  <div className="flex items-center justify-between pb-1 border-b border-border/60">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted">
+                      Declared Source Currency
+                    </span>
+                    {sourceCurrencies.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSourceCurrencies([])}
+                        className="text-[10px] text-primary hover:underline font-semibold"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  {availableSourceCurrencies.map((code) => {
+                    const checked = sourceCurrencies.includes(code);
+                    const count = sourceCurrencyCounts.get(code) || 0;
+                    const meta = CURRENCY_METADATA[code as keyof typeof CURRENCY_METADATA];
+                    return (
+                      <label
+                        key={code}
+                        className="flex items-center justify-between gap-2 py-0.5 cursor-pointer hover:text-primary"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            data-source-currency-checkbox={code}
+                            checked={checked}
+                            onChange={(e) => {
+                              setSavedView("all");
+                              if (e.target.checked) {
+                                setSourceCurrencies((prev) =>
+                                  prev.includes(code) ? prev : [...prev, code]
+                                );
+                              } else {
+                                setSourceCurrencies((prev) => prev.filter((c) => c !== code));
+                              }
+                            }}
+                            className="rounded border-border text-primary"
+                          />
+                          <span className="font-mono font-semibold">
+                            {meta ? `${meta.symbol} ${code}` : code}
+                          </span>
+                        </span>
+                        <span className="text-[10px] font-mono text-text-muted">{count}</span>
+                      </label>
+                    );
+                  })}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+
+            {/* Revenue Source Provenance Filter */}
+            <select
+              aria-label="Filter by Revenue Source"
+              data-testid="filter-revenue-source"
+              value={revenueSourceFilter}
+              onChange={(e) => {
+                setSavedView("all");
+                setRevenueSourceFilter(e.target.value);
+              }}
+              className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
             >
-              Full
-            </button>
-            <button
-              type="button"
-              onClick={() => setCompactNumbers(true)}
-              className={cn(
-                "px-2 py-1 rounded text-[11px] font-medium transition-all",
-                compactNumbers
-                  ? "bg-surface text-primary shadow-xs font-semibold"
-                  : "text-text-muted hover:text-text-default"
-              )}
-              title="Compact K/M/Cr display"
+              <option value="All">All Revenue Sources</option>
+              <option value="Finance validated">Finance validated</option>
+              <option value="Declared by owner">Declared by owner</option>
+              <option value="Estimated">Estimated</option>
+              <option value="Not declared">Not declared</option>
+            </select>
+
+            {/* Revenue Exposure Band Filter */}
+            <select
+              aria-label="Filter by Revenue Exposure Band"
+              data-testid="filter-exposure-band"
+              value={exposureBandFilter}
+              onChange={(e) => {
+                setSavedView("all");
+                setExposureBandFilter(e.target.value);
+              }}
+              className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
             >
-              Compact
-            </button>
+              <option value="All">All Exposure Bands</option>
+              <option value={REVENUE_EXPOSURE_BANDS.HIGH.label}>High Exposure</option>
+              <option value={REVENUE_EXPOSURE_BANDS.MEDIUM.label}>Medium Exposure</option>
+              <option value={REVENUE_EXPOSURE_BANDS.LOW.label}>Low Exposure</option>
+            </select>
+
+            {/* Revenue per hour Range (Min/Max + Slider in active Display Currency) */}
+            <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-md bg-sunken border border-border tabular-nums">
+              <span className="text-[11px] font-semibold text-text-muted">
+                Rev/hr ({(CURRENCY_METADATA[displayCurrency] || CURRENCY_METADATA.USD).symbol}):
+              </span>
+              <input
+                type="number"
+                min={0}
+                placeholder="Min"
+                aria-label={`Minimum hourly revenue in ${displayCurrency}`}
+                data-testid="filter-min-revenue"
+                value={minRevenue}
+                onChange={(e) => {
+                  setSavedView("all");
+                  setMinRevenue(e.target.value);
+                }}
+                className="w-24 px-1.5 py-0.5 rounded bg-surface border border-border text-xs font-mono text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+              <span className="text-text-muted">–</span>
+              <input
+                type="number"
+                min={0}
+                placeholder="Max"
+                aria-label={`Maximum hourly revenue in ${displayCurrency}`}
+                data-testid="filter-max-revenue"
+                value={maxRevenue}
+                onChange={(e) => {
+                  setSavedView("all");
+                  setMaxRevenue(e.target.value);
+                }}
+                className="w-24 px-1.5 py-0.5 rounded bg-surface border border-border text-xs font-mono text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+              <input
+                type="range"
+                aria-label={`Maximum hourly revenue slider in ${displayCurrency}`}
+                data-testid="filter-max-revenue-slider"
+                min={0}
+                max={maxCatalogRevenueInDisplay}
+                step={Math.max(100, Math.round(maxCatalogRevenueInDisplay / 100))}
+                value={
+                  maxRevenue.trim() !== "" && Number.isFinite(Number(maxRevenue))
+                    ? Math.min(maxCatalogRevenueInDisplay, Math.max(0, Number(maxRevenue)))
+                    : maxCatalogRevenueInDisplay
+                }
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setSavedView("all");
+                  if (val >= maxCatalogRevenueInDisplay) {
+                    setMaxRevenue("");
+                  } else {
+                    setMaxRevenue(String(val));
+                  }
+                }}
+                className="w-24 accent-primary cursor-pointer"
+                title={`Slide to cap max hourly revenue (up to ${formatMoney(
+                  maxCatalogRevenueInDisplay,
+                  displayCurrency,
+                  { compact: true, unit: "hr" }
+                )})`}
+              />
+            </div>
           </div>
 
           {/* Group By Selector */}
@@ -1575,7 +2006,10 @@ export function BusinessServicesView() {
                           </span>
                         ) : revDisplay ? (
                           <>
-                            <span className="font-bold text-warning block">
+                            <span
+                              data-testid={`card-revenue-${svc.id}`}
+                              className="font-bold font-mono tabular-nums text-warning block"
+                            >
                               {revDisplay.formatted}
                             </span>
                             {!revDisplay.rateAvailable && (
@@ -1583,7 +2017,7 @@ export function BusinessServicesView() {
                                 Rate unavailable
                               </Lozenge>
                             )}
-                            <span className="text-[10px] text-text-muted block">
+                            <span className="text-[10px] text-text-muted block tabular-nums">
                               {rtoDisplay
                                 ? `${rtoDisplay.formatted} exposure over RTO`
                                 : svc.rtoMinutes === null
@@ -1592,7 +2026,7 @@ export function BusinessServicesView() {
                             </span>
                             {revDisplay.caption && (
                               <span
-                                className="text-[10px] text-text-muted block truncate"
+                                className="text-[10px] text-text-muted block truncate tabular-nums"
                                 title={revDisplay.caption}
                               >
                                 {revDisplay.caption}
@@ -1824,7 +2258,7 @@ export function BusinessServicesView() {
                   </div>
                   <div className="flex items-center justify-between text-xs text-text-secondary">
                     <span>{svc.ciCount} CIs</span>
-                    <span className="font-mono font-semibold text-warning">
+                    <span className="font-mono font-semibold text-warning tabular-nums">
                       {!canViewRevenue
                         ? "Restricted"
                         : revDisplay
@@ -2033,7 +2467,7 @@ export function BusinessServicesView() {
 
                             {visibleColumns.dependentCIs && (
                               <td className={cn("px-3", padY)} onClick={(e) => e.stopPropagation()}>
-                                <CICountHoverPreview service={svc}>
+                                <CICountHoverPreview service={svc} canViewRevenue={canViewRevenue}>
                                   <button
                                     type="button"
                                     onClick={() => setSelectedServiceForModal(svc)}
@@ -2054,7 +2488,10 @@ export function BusinessServicesView() {
                                 ) : revDisplay ? (
                                   <div>
                                     <div className="flex items-center gap-1">
-                                      <span className="font-mono font-semibold text-warning">
+                                      <span
+                                        data-testid={`table-revenue-${svc.id}`}
+                                        className="font-mono font-semibold text-warning tabular-nums"
+                                      >
                                         {revDisplay.formatted}
                                       </span>
                                       <RevenueFormulaPopover service={svc} />
@@ -2069,7 +2506,7 @@ export function BusinessServicesView() {
                                         Rate unavailable
                                       </Lozenge>
                                     )}
-                                    <span className="text-[10px] text-text-muted block">
+                                    <span className="text-[10px] text-text-muted block tabular-nums">
                                       {rtoDisplay
                                         ? `${rtoDisplay.formatted} over RTO`
                                         : svc.rtoMinutes === null
@@ -2078,7 +2515,7 @@ export function BusinessServicesView() {
                                     </span>
                                     {revDisplay.caption && (
                                       <span
-                                        className="text-[10px] text-text-muted block truncate max-w-[190px]"
+                                        className="text-[10px] text-text-muted block truncate max-w-[210px] tabular-nums"
                                         title={revDisplay.caption}
                                       >
                                         {revDisplay.caption}
@@ -2386,7 +2823,7 @@ export function BusinessServicesView() {
                   ? formatDisplayMoney(
                       selectedServiceForModal.revenueRisk.sourceAmount,
                       selectedServiceForModal.revenueRisk.sourceCurrency,
-                      { compact: false, unit: "hr" }
+                      { unit: "hr" }
                     )
                   : null;
                 const modalRto =
@@ -2394,8 +2831,7 @@ export function BusinessServicesView() {
                   selectedServiceForModal.rtoExposure !== null
                     ? formatDisplayMoney(
                         selectedServiceForModal.rtoExposure,
-                        selectedServiceForModal.revenueRisk.sourceCurrency,
-                        { compact: false }
+                        selectedServiceForModal.revenueRisk.sourceCurrency
                       )
                     : null;
                 const conf = getRevenueConfidenceMeta(selectedServiceForModal.revenueRisk.source);
@@ -2404,19 +2840,22 @@ export function BusinessServicesView() {
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <div className="p-2.5 rounded bg-surface border border-border">
                         <span className="text-[11px] text-text-muted block">Per hour</span>
-                        <span className="font-mono font-bold text-warning text-sm">
+                        <span
+                          data-testid="modal-revenue-per-hour"
+                          className="font-mono font-bold text-warning text-sm tabular-nums"
+                        >
                           {modalRev ? modalRev.formatted : "Not declared"}
                         </span>
                       </div>
                       <div className="p-2.5 rounded bg-surface border border-border">
                         <span className="text-[11px] text-text-muted block">RTO window</span>
-                        <span className="font-mono font-bold text-text-default text-sm">
+                        <span className="font-mono font-bold text-text-default text-sm tabular-nums">
                           {selectedServiceForModal.rtoFormatted}
                         </span>
                       </div>
                       <div className="p-2.5 rounded bg-surface border border-border">
                         <span className="text-[11px] text-text-muted block">Exposure over RTO</span>
-                        <span className="font-mono font-bold text-danger text-sm">
+                        <span className="font-mono font-bold text-danger text-sm tabular-nums">
                           {modalRto
                             ? modalRto.formatted
                             : selectedServiceForModal.rtoMinutes === null

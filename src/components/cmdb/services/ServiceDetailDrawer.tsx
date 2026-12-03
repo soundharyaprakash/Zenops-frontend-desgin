@@ -111,14 +111,12 @@ export function ServiceDetailDrawer({
       ? formatDisplayMoney(
           service.revenueRisk.sourceAmount,
           service.revenueRisk.sourceCurrency,
-          { compact: false, unit: "hr" }
+          { unit: "hr" }
         )
       : null;
   const rtoConv =
     canViewRevenue && service.revenueRisk.isKnown && service.rtoExposure !== null
-      ? formatDisplayMoney(service.rtoExposure, service.revenueRisk.sourceCurrency, {
-          compact: false,
-        })
+      ? formatDisplayMoney(service.rtoExposure, service.revenueRisk.sourceCurrency)
       : null;
   const confMeta = getRevenueConfidenceMeta(service.revenueRisk.source);
 
@@ -384,19 +382,25 @@ export function ServiceDetailDrawer({
                 <div className="grid grid-cols-3 gap-2">
                   <div className="p-2 rounded bg-surface border border-border">
                     <span className="text-[10px] text-text-muted block">Per hour</span>
-                    <span className="font-mono font-bold text-warning">
+                    <span
+                      data-testid="drawer-revenue-per-hour"
+                      className="font-mono font-bold text-warning tabular-nums"
+                    >
                       {revConv ? revConv.formatted : "Not declared"}
                     </span>
                   </div>
                   <div className="p-2 rounded bg-surface border border-border">
                     <span className="text-[10px] text-text-muted block">RTO window</span>
-                    <span className="font-mono font-bold text-text-default">
+                    <span className="font-mono font-bold text-text-default tabular-nums">
                       {service.rtoFormatted}
                     </span>
                   </div>
                   <div className="p-2 rounded bg-surface border border-border">
                     <span className="text-[10px] text-text-muted block">Exposure over RTO</span>
-                    <span className="font-mono font-bold text-danger">
+                    <span
+                      data-testid="drawer-rto-exposure"
+                      className="font-mono font-bold text-danger tabular-nums"
+                    >
                       {rtoConv
                         ? rtoConv.formatted
                         : service.rtoMinutes === null

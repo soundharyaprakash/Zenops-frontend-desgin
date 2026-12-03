@@ -69,7 +69,8 @@ import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { useCMDB, detectDependencyCycle, getNormalizedDependencies } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
-import { getNodeRelationships, NodeNeighborRelationship, formatRevenuePerHour } from "@/lib/relationships/impact-logic";
+import { getNodeRelationships, NodeNeighborRelationship } from "@/lib/relationships/impact-logic";
+import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { N8nGraphCanvas } from "./graph/N8nGraphCanvas";
 import { computeHighestImpactCi } from "./graph/graph-layout";
 import { cn } from "@/lib/utils";
@@ -153,6 +154,7 @@ export function RelationshipGraph() {
     filteredCIIdSet,
     isLocationFilterActive,
   } = useLocationFilter();
+  const { displayCurrency, formatDisplayMoney, formatExactMoney, convertAmount } = useDisplayCurrency();
 
   const scopedRelationships = useMemo(
     () =>
@@ -290,13 +292,13 @@ export function RelationshipGraph() {
   // Dual Impact Analysis: Upstream (Change Impact) & Downstream (Root Cause)
   const upstreamImpact = useMemo(() => {
     if (!selectedCi) return null;
-    return getImpactAnalysis(selectedCi.id, "upstream", 6);
-  }, [selectedCi, getImpactAnalysis]);
+    return getImpactAnalysis(selectedCi.id, "upstream", 6, undefined, displayCurrency);
+  }, [selectedCi, getImpactAnalysis, displayCurrency]);
 
   const downstreamImpact = useMemo(() => {
     if (!selectedCi) return null;
-    return getImpactAnalysis(selectedCi.id, "downstream", 6);
-  }, [selectedCi, getImpactAnalysis]);
+    return getImpactAnalysis(selectedCi.id, "downstream", 6, undefined, displayCurrency);
+  }, [selectedCi, getImpactAnalysis, displayCurrency]);
 
   const selectedImpact = useMemo(() => {
     if (graphMode === "downstream") return downstreamImpact;
@@ -552,24 +554,30 @@ export function RelationshipGraph() {
           (r) => r.parentCiId === svc.id || r.childCiId === svc.id
         ).length;
 
-        const { display, value, isConfigured } = formatRevenuePerHour(
-          svc.revenuePerHour,
-          svc.currency
-        );
+        const rawRev =
+          typeof svc.revenuePerHour === "number"
+            ? svc.revenuePerHour
+            : Number(svc.revenuePerHour);
+        const isConfigured = Number.isFinite(rawRev);
+        const srcCurr = svc.revenueCurrency || svc.currency || "USD";
+        const conv = isConfigured
+          ? formatDisplayMoney(rawRev, srcCurr, { compact: false, unit: "hr" })
+          : null;
+        const usdVal = isConfigured ? convertAmount(rawRev, srcCurr, displayCurrency) : null;
 
         return {
           id: svc.id,
           serviceName: svc.name,
           ciCount: linkedCount > 0 ? linkedCount : 1,
-          revenueDisplay: display,
-          revenueValue: value ?? -1,
+          revenueDisplay: conv ? conv.formatted : "Revenue impact not configured",
+          revenueValue: usdVal ?? -1,
           isRevenueConfigured: isConfigured,
           topologyLayer: "Layer 0 • Business Service",
           criticality: svc.businessCriticality || "Tier 1 - Mission Critical",
         };
       })
       .sort((a, b) => b.revenueValue - a.revenueValue);
-  }, [cis, relationships]);
+  }, [cis, relationships, formatDisplayMoney, convertAmount, displayCurrency]);
 
   // Banner text calculation
   const bannerInfo = useMemo(() => {
@@ -590,7 +598,10 @@ export function RelationshipGraph() {
       const upCount = upstreamImpact?.dependentCis.length || 0;
 
       if (tier0Count > 0) {
-        const revFormatted = revenue > 0 ? `$${revenue.toLocaleString()}/hr` : "unquantified revenue impact";
+        const revFormatted =
+          revenue > 0
+            ? formatExactMoney(revenue, displayCurrency, { compact: false, unit: "hr" })
+            : "unquantified revenue impact";
         return {
           headline: `All Relations: If ${selectedCi.name} fails, ${tier0Count} business service${
             tier0Count === 1 ? "" : "s"
@@ -600,10 +611,11 @@ export function RelationshipGraph() {
           isWarning: true,
         };
       } else {
+        const zeroRev = formatExactMoney(0, displayCurrency, { compact: false, unit: "hr" });
         return {
           headline: `All Relations: ${upCount} upstream consumer${
             upCount === 1 ? "" : "s"
-          } affected ($0/hr direct revenue risk) • Tracing ${downCount} downstream infrastructure root cause dependenc${
+          } affected (${zeroRev} direct revenue risk) • Tracing ${downCount} downstream infrastructure root cause dependenc${
             downCount === 1 ? "y" : "ies"
           }.`,
           isWarning: false,
@@ -618,7 +630,7 @@ export function RelationshipGraph() {
       if (tier0Count > 0) {
         const revText =
           revenue > 0
-            ? `the company loses $${revenue.toLocaleString()} every hour.`
+            ? `the company loses ${formatExactMoney(revenue, displayCurrency, { compact: false })} every hour.`
             : `financial downtime exposure is unconfigured.`;
         return {
           headline: `If ${selectedCi.name} goes down, ${tier0Count} business service${
@@ -628,10 +640,11 @@ export function RelationshipGraph() {
         };
       } else {
         const count = upstreamImpact?.dependentCis.length || 0;
+        const zeroRev = formatExactMoney(0, displayCurrency, { compact: false, unit: "hr" });
         return {
           headline: `If ${selectedCi.name} goes down, ${count} component${
             count === 1 ? "" : "s"
-          } are affected with no direct business service revenue disruption ($0/hr).`,
+          } are affected with no direct business service revenue disruption (${zeroRev}).`,
           isWarning: false,
         };
       }
@@ -644,7 +657,7 @@ export function RelationshipGraph() {
         isWarning: false,
       };
     }
-  }, [selectedCi, graphMode, upstreamImpact, downstreamImpact]);
+  }, [selectedCi, graphMode, upstreamImpact, downstreamImpact, formatExactMoney, displayCurrency]);
 
   // Node selection handler (opens drawer, updates single source of truth)
   const handleNodeClick = (id: string) => {
@@ -1682,8 +1695,11 @@ export function RelationshipGraph() {
                         <span className="text-[10px] text-text-muted uppercase block font-semibold">
                           Revenue At Risk
                         </span>
-                        <span className="font-mono font-bold text-xl text-warning">
-                          ${upstreamImpact.revenueAtRisk?.toLocaleString() || 0}/hr
+                        <span className="font-mono font-bold text-xl text-warning tabular-nums">
+                          {formatExactMoney(upstreamImpact.revenueAtRisk || 0, displayCurrency, {
+                            compact: false,
+                            unit: "hr",
+                          })}
                         </span>
                         <span className="text-[10px] text-text-muted block mt-0.5">instant downtime exposure</span>
                       </div>

@@ -170,12 +170,17 @@ export function TrustScoreAnalyticsCard() {
                 CI Distribution Across Health Bands
               </span>
               <span className="text-text-muted text-[10px] sm:text-[11px]">
-                Threshold: &ge;80 Healthy &bull; 70–79 At risk &bull; &lt;70 Critical
+                Threshold: &ge;80 Healthy &bull; 60–79 At risk &bull; &lt;60 Critical
               </span>
             </div>
 
             {/* Vertical Bar Histogram */}
-            <div className="grid grid-cols-5 gap-1.5 sm:gap-2.5 items-end pt-2 pb-1 select-none w-full min-w-0">
+            <div
+              className={cn(
+                "grid gap-2 sm:gap-3 items-end pt-2 pb-1 select-none w-full min-w-0",
+                bands.length <= 3 ? "grid-cols-3" : "grid-cols-5"
+              )}
+            >
               {bands.map((band) => {
                 const isHovered = hoveredBand === band.range;
                 const barHeightPct = Math.max(14, Math.round((band.count / maxBandCount) * 100));
@@ -236,15 +241,15 @@ export function TrustScoreAnalyticsCard() {
             <div className="pt-2.5 mt-2.5 border-t border-border/70 flex flex-wrap items-center justify-between text-[10px] sm:text-[11px] text-text-muted gap-2">
               <span className="flex items-center gap-1.5 text-success font-medium">
                 <span className="w-2.5 h-2.5 rounded-full bg-success shrink-0" />
-                &ge;80 Healthy ({bands[0].count} CIs)
+                &ge;80 Healthy ({bands[0]?.count ?? 0} CIs)
               </span>
               <span className="flex items-center gap-1.5 text-warning font-medium">
                 <span className="w-2.5 h-2.5 rounded-full bg-warning shrink-0" />
-                60–79 At risk ({bands[1].count} CIs)
+                60–79 At risk ({bands[1]?.count ?? 0} CIs)
               </span>
               <span className="flex items-center gap-1.5 text-danger font-medium">
                 <span className="w-2.5 h-2.5 rounded-full bg-danger shrink-0" />
-                &lt;60 Critical ({bands[2].count + bands[3].count + bands[4].count} CIs)
+                &lt;60 Critical ({bands.slice(2).reduce((sum, b) => sum + b.count, 0)} CIs)
               </span>
             </div>
           </div>

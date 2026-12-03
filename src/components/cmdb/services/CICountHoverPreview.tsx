@@ -3,6 +3,7 @@
 import React from "react";
 import * as HoverCard from "@radix-ui/react-hover-card";
 import { ServiceRecord } from "@/lib/services/serviceRecord";
+import { useDisplayCurrency } from "@/lib/currency/currency-context";
 
 const CLASS_COLORS: Record<string, string> = {
   "Server/VM": "#2563EB",
@@ -17,12 +18,24 @@ const CLASS_COLORS: Record<string, string> = {
 
 interface CICountHoverPreviewProps {
   service: ServiceRecord;
+  canViewRevenue?: boolean;
   children: React.ReactNode;
 }
 
-export function CICountHoverPreview({ service, children }: CICountHoverPreviewProps) {
+export function CICountHoverPreview({
+  service,
+  canViewRevenue = true,
+  children,
+}: CICountHoverPreviewProps) {
+  const { formatDisplayMoney } = useDisplayCurrency();
   const entries = Object.entries(service.ciCountByClass).sort((a, b) => b[1] - a[1]);
   const total = Math.max(1, service.ciCount);
+  const revConv =
+    canViewRevenue && service.revenueRisk.isKnown
+      ? formatDisplayMoney(service.revenueRisk.sourceAmount, service.revenueRisk.sourceCurrency, {
+          unit: "hr",
+        })
+      : null;
 
   return (
     <HoverCard.Root openDelay={200} closeDelay={100}>
@@ -74,12 +87,18 @@ export function CICountHoverPreview({ service, children }: CICountHoverPreviewPr
                       />
                       {cls}
                     </span>
-                    <span className="font-mono font-semibold text-text-default">{count}</span>
+                    <span className="font-mono font-semibold text-text-default tabular-nums">{count}</span>
                   </div>
                 ))}
               </div>
             </>
           )}
+          <div className="pt-1.5 border-t border-border/60 flex items-center justify-between text-[11px]">
+            <span className="text-text-muted">Exposure</span>
+            <span className="font-mono font-semibold text-warning tabular-nums">
+              {!canViewRevenue ? "Restricted" : revConv ? revConv.formatted : "Not declared"}
+            </span>
+          </div>
           <HoverCard.Arrow className="fill-border" />
         </HoverCard.Content>
       </HoverCard.Portal>

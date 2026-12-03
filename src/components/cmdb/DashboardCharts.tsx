@@ -494,17 +494,17 @@ export function DashboardCharts() {
 
                   return (
                     <div key={svc.name} className="space-y-1.5" title={`${svc.name} · ${revTooltip}`}>
-                      <div className="flex items-center justify-between text-sm">
-                        <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-sm">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-semibold text-text-default truncate">
                             {svc.name}
                           </span>
-                          <span className="text-xs text-text-muted font-mono">
+                          <span className="text-xs text-text-muted font-mono whitespace-nowrap shrink-0">
                             ({svc.count} CIs)
                           </span>
                           {!canViewRevenue ? (
                             <span
-                              className="hidden sm:inline-block text-[10px] font-semibold text-text-muted bg-sunken px-1.5 py-0.5 rounded border border-border/50"
+                              className="hidden sm:inline-block text-[10px] font-semibold text-text-muted bg-sunken px-1.5 py-0.5 rounded border border-border/50 whitespace-nowrap shrink-0"
                               title={revTooltip}
                             >
                               Restricted
@@ -512,7 +512,8 @@ export function DashboardCharts() {
                           ) : (
                             revDisplay && (
                               <span
-                                className="hidden sm:inline-block text-[11px] font-mono text-text-secondary bg-sunken px-1.5 py-0.5 rounded border border-border/50"
+                                data-testid={`dashboard-service-rev-${svc.id}`}
+                                className="hidden sm:inline-block text-[11px] font-mono tabular-nums text-text-secondary bg-sunken px-1.5 py-0.5 rounded border border-border/50 whitespace-nowrap shrink-0"
                                 title={revTooltip}
                               >
                                 {revDisplay.formatted}

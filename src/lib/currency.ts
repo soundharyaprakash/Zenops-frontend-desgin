@@ -341,8 +341,9 @@ export function formatConvertedMoney(
   const dateLabel = res.asOf.slice(0, 10);
   const srcFull = formatMoney(sourceAmount, srcCode, { compact: false, unit: fmtOpts.unit });
   const rateDigits = res.rate >= 10 ? 2 : 4;
+  const formattedRate = Number(res.rate.toFixed(rateDigits)).toString();
   const caption = isConverted
-    ? `Source: ${srcCode} ${srcFull.replace(/^[^\d-]+/, "")} · 1 ${srcCode} = ${res.rate.toFixed(rateDigits)} ${dstCode} (as of ${dateLabel})`
+    ? `Source: ${srcCode} ${srcFull.replace(/^[^\d-]+/, "")} - 1 ${srcCode} = ${formattedRate} ${dstCode} (as of ${dateLabel})`
     : null;
 
   return {

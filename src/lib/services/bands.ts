@@ -1,3 +1,5 @@
+import { convert, formatMoney } from "../currency";
+
 /**
  * Single Source of Truth for Service & CMDB Health Bands and Trust Targets.
  *
@@ -120,3 +122,91 @@ export const BAND_LEGEND_ITEMS = [
     variant: HEALTH_BANDS.CRITICAL.lozengeVariant,
   },
 ] as const;
+
+/**
+ * Single Source of Truth for Revenue Exposure Bands (USD-normalized base thresholds
+ * so classification remains invariant across display currencies).
+ * - High:   >= $50,000 / hr equivalent
+ * - Medium: $10,000 – $49,999 / hr equivalent
+ * - Low:    < $10,000 / hr equivalent
+ */
+export const REVENUE_EXPOSURE_THRESHOLDS_USD = {
+  HIGH_MIN: 50000,
+  MEDIUM_MIN: 10000,
+} as const;
+
+export const REVENUE_EXPOSURE_BANDS = {
+  HIGH: {
+    key: "High" as const,
+    label: "High" as const,
+    minUsd: REVENUE_EXPOSURE_THRESHOLDS_USD.HIGH_MIN,
+    maxUsd: Infinity,
+    color: "#C9372C",
+    lozengeVariant: "danger" as const,
+  },
+  MEDIUM: {
+    key: "Medium" as const,
+    label: "Medium" as const,
+    minUsd: REVENUE_EXPOSURE_THRESHOLDS_USD.MEDIUM_MIN,
+    maxUsd: REVENUE_EXPOSURE_THRESHOLDS_USD.HIGH_MIN,
+    color: "#F59E0B",
+    lozengeVariant: "warning" as const,
+  },
+  LOW: {
+    key: "Low" as const,
+    label: "Low" as const,
+    minUsd: 0,
+    maxUsd: REVENUE_EXPOSURE_THRESHOLDS_USD.MEDIUM_MIN,
+    color: "#1F845A",
+    lozengeVariant: "success" as const,
+  },
+} as const;
+
+export type RevenueExposureBandKey = "High" | "Medium" | "Low";
+
+export function getRevenueExposureBand(
+  sourceAmount: number,
+  sourceCurrency: string = "USD",
+  isKnown: boolean = true
+): (typeof REVENUE_EXPOSURE_BANDS)[keyof typeof REVENUE_EXPOSURE_BANDS] | null {
+  if (!isKnown || !Number.isFinite(sourceAmount)) return null;
+  const usdEquivalent = convert(sourceAmount, sourceCurrency, "USD");
+  const amt = usdEquivalent !== null ? usdEquivalent : sourceAmount;
+  if (amt >= REVENUE_EXPOSURE_THRESHOLDS_USD.HIGH_MIN) return REVENUE_EXPOSURE_BANDS.HIGH;
+  if (amt >= REVENUE_EXPOSURE_THRESHOLDS_USD.MEDIUM_MIN) return REVENUE_EXPOSURE_BANDS.MEDIUM;
+  return REVENUE_EXPOSURE_BANDS.LOW;
+}
+
+export function getRevenueExposureLegend(displayCurrency: string = "USD") {
+  const highConv = convert(REVENUE_EXPOSURE_THRESHOLDS_USD.HIGH_MIN, "USD", displayCurrency);
+  const medConv = convert(REVENUE_EXPOSURE_THRESHOLDS_USD.MEDIUM_MIN, "USD", displayCurrency);
+  const targetCur = highConv !== null && medConv !== null ? displayCurrency : "USD";
+  const highAmt = highConv !== null ? highConv : REVENUE_EXPOSURE_THRESHOLDS_USD.HIGH_MIN;
+  const medAmt = medConv !== null ? medConv : REVENUE_EXPOSURE_THRESHOLDS_USD.MEDIUM_MIN;
+  const highFmt = formatMoney(highAmt, targetCur, { compact: true, unit: "hr" });
+  const medFmt = formatMoney(medAmt, targetCur, { compact: true, unit: "hr" });
+
+  return [
+    {
+      key: REVENUE_EXPOSURE_BANDS.HIGH.key,
+      label: REVENUE_EXPOSURE_BANDS.HIGH.label,
+      description: `>= ${highFmt}`,
+      color: REVENUE_EXPOSURE_BANDS.HIGH.color,
+      variant: REVENUE_EXPOSURE_BANDS.HIGH.lozengeVariant,
+    },
+    {
+      key: REVENUE_EXPOSURE_BANDS.MEDIUM.key,
+      label: REVENUE_EXPOSURE_BANDS.MEDIUM.label,
+      description: `${medFmt} – <${highFmt}`,
+      color: REVENUE_EXPOSURE_BANDS.MEDIUM.color,
+      variant: REVENUE_EXPOSURE_BANDS.MEDIUM.lozengeVariant,
+    },
+    {
+      key: REVENUE_EXPOSURE_BANDS.LOW.key,
+      label: REVENUE_EXPOSURE_BANDS.LOW.label,
+      description: `< ${medFmt}`,
+      color: REVENUE_EXPOSURE_BANDS.LOW.color,
+      variant: REVENUE_EXPOSURE_BANDS.LOW.lozengeVariant,
+    },
+  ];
+}

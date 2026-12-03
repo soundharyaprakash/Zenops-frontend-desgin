@@ -23,6 +23,7 @@ export const COMPACT_NUMBER_STORAGE_KEY = "zenops_currency_compact";
 
 interface CurrencyContextValue {
   displayCurrency: CurrencyCode;
+  hydrated: boolean;
   setDisplayCurrency: (code: CurrencyCode) => void;
   resetToTenantDefault: () => void;
   tenantDefaultCurrency: CurrencyCode;
@@ -115,6 +116,7 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
         : isSupportedCurrency(tenantDefaultCurrency)
         ? tenantDefaultCurrency
         : "USD",
+      hydrated,
       setDisplayCurrency,
       resetToTenantDefault,
       tenantDefaultCurrency: isSupportedCurrency(tenantDefaultCurrency)
@@ -168,6 +170,7 @@ export function useDisplayCurrency(): CurrencyContextValue {
     const ratesTable = getRates();
     return {
       displayCurrency: "USD",
+      hydrated: true,
       setDisplayCurrency: () => {},
       resetToTenantDefault: () => {},
       tenantDefaultCurrency: "USD",

@@ -550,6 +550,21 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           if (updated.currency === undefined && init.currency !== undefined) {
             updated = { ...updated, currency: init.currency };
           }
+          if (updated.revenueCurrency === undefined && init.revenueCurrency !== undefined) {
+            updated = { ...updated, revenueCurrency: init.revenueCurrency };
+          }
+          if (updated.revenueSource === undefined && init.revenueSource !== undefined) {
+            updated = { ...updated, revenueSource: init.revenueSource };
+          }
+          if (updated.revenueValidFrom === undefined && init.revenueValidFrom !== undefined) {
+            updated = { ...updated, revenueValidFrom: init.revenueValidFrom };
+          }
+          if (updated.businessUnit === undefined && init.businessUnit !== undefined) {
+            updated = { ...updated, businessUnit: init.businessUnit };
+          }
+          if (updated.businessCapability === undefined && init.businessCapability !== undefined) {
+            updated = { ...updated, businessCapability: init.businessCapability };
+          }
           if (updated.rtoMinutes === undefined && init.rtoMinutes !== undefined) {
             updated = { ...updated, rtoMinutes: init.rtoMinutes };
           }

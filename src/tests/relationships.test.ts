@@ -520,7 +520,7 @@ assert(ac1Result?.riskLevel === "Severe", "7.3: CI-1002 risk level is Severe");
 assert(ac1Result?.affectedBusinessServices.length === 3, "7.4: CI-1002 reaches 3 Tier 0 business services", {
   services: ac1Result?.affectedBusinessServices.map((s) => s.name),
 });
-assert(ac1Result?.revenueAtRisk === 155000, "7.5: CI-1002 revenue at risk is exactly $155,000/hr", {
+assert(ac1Result?.revenueAtRisk === 155328, "7.5: CI-1002 revenue at risk converts mixed USD/INR/EUR seeds to $155,328/hr", {
   revenue: ac1Result?.revenueAtRisk,
   formatted: ac1Result?.revenueAtRiskFormatted,
 });

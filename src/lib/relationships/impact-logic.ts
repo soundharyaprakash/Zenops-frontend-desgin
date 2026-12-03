@@ -5,6 +5,7 @@ import {
   ImpactAnalysisDependent,
   BlastRadiusWeights,
 } from "../../types/cmdb";
+import { convertDetailed, CurrencyCode, formatMoney } from "../currency";
 
 export const DEFAULT_BLAST_RADIUS_WEIGHTS: BlastRadiusWeights = {
   baseScore: 20,
@@ -154,7 +155,8 @@ export function computeImpactAnalysis(
   relationships: CIRelationship[],
   mode: "upstream" | "downstream" = "upstream",
   maxDepth = 6,
-  weights: BlastRadiusWeights = DEFAULT_BLAST_RADIUS_WEIGHTS
+  weights: BlastRadiusWeights = DEFAULT_BLAST_RADIUS_WEIGHTS,
+  displayCurrency: CurrencyCode = "USD"
 ): ImpactAnalysisResult | null {
   const target = cis.find((c) => c.id === ciId);
   if (!target) return null;
@@ -274,12 +276,18 @@ export function computeImpactAnalysis(
   else if (blastRadiusScore > 0) riskLevel = "Moderate";
   else riskLevel = "Low";
 
-  // Revenue at risk: sum of revenue/hr of the business services reached
-  const revenueAtRisk = affectedBusinessServices.reduce((sum, svc) => {
-    const { value } = formatRevenuePerHour(svc.revenuePerHour, svc.currency);
-    return sum + (value ?? 0);
+  // Revenue at risk: sum of revenue/hr of the business services reached (converted to displayCurrency)
+  const rawRevenueAtRisk = affectedBusinessServices.reduce((sum, svc) => {
+    const srcCurr = svc.revenueCurrency || svc.currency || "USD";
+    const { value } = formatRevenuePerHour(svc.revenuePerHour, srcCurr);
+    if (value === null) return sum;
+    const conv = convertDetailed(value, srcCurr, displayCurrency);
+    return sum + (conv.rateAvailable && conv.amount !== null ? conv.amount : value);
   }, 0);
-  const revenueAtRiskFormatted = `$${revenueAtRisk.toLocaleString()}/hr`;
+  const revenueAtRisk = Math.round(rawRevenueAtRisk);
+  const revenueAtRiskFormatted = `${formatMoney(revenueAtRisk, displayCurrency, {
+    showDecimals: false,
+  })}/hr`;
 
   // Actual maximum hop count reached among affected business services (or all dependents)
   const actualHops =

@@ -88,7 +88,7 @@ import {
 
 export function BusinessServicesView() {
   const router = useRouter();
-  const { cis, relationships, activeTenant, showToast, updateCI, canEdit, session } = useCMDB();
+  const { cis, relationships, activeTenant, showToast, updateCI, canEdit, session, isLoaded } = useCMDB();
   const { filteredCIsByLocation } = useLocationFilter();
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
   const { allowed: canViewRevenue } = usePermission(PERMISSIONS.SERVICE_REVENUE_VIEW);
@@ -815,29 +815,25 @@ export function BusinessServicesView() {
       </div>
 
       {/* ------------------------------------------------------------------- */}
-      {/* SUMMARY STRIP AT TOP (Priority 3, Item 10 & Item 1, 3) */}
+      {/* SUMMARY STRIP AT TOP (4 KPI Tiles)                                  */}
       {/* ------------------------------------------------------------------- */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4">
-        {/* Metric 1: Below-Target Status (Item 1) */}
-        <Card className="p-4 sm:p-5 bg-surface border-border flex items-center justify-between shadow-card">
-          <div className="space-y-1.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+        {/* Metric 1: Below-Target Status */}
+        <Card className="p-4 bg-surface border-border flex items-center justify-between shadow-card">
+          <div className="space-y-1">
             <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
-              Services Trust Target Status
+              Below Target
             </span>
-            <div className="space-y-1 pt-0.5">
-              <div className="flex items-baseline gap-2">
-                <span className="text-base sm:text-lg font-bold font-mono text-warning">
-                  Below target (&lt;{TRUST_TARGET}): {summaryStrip.belowTargetCount} of {summaryStrip.totalCount}
-                </span>
-              </div>
-              <div className="flex items-baseline gap-2">
-                <span className="text-sm font-semibold font-mono text-danger">
-                  Critical (&lt;{HEALTH_BANDS.AT_RISK.min}): {summaryStrip.criticalCount} of {summaryStrip.totalCount}
-                </span>
-              </div>
+            <div className="space-y-0.5 pt-0.5">
+              <span className="text-lg font-bold font-mono text-warning block">
+                {summaryStrip.belowTargetCount} of {summaryStrip.totalCount}
+              </span>
+              <span className="text-xs font-semibold font-mono text-danger block">
+                Critical (&lt;{HEALTH_BANDS.AT_RISK.min}): {summaryStrip.criticalCount}
+              </span>
             </div>
-            <p className="text-[11px] text-text-secondary mt-0.5">
-              Enterprise trust target threshold: &ge;{TRUST_TARGET}% {HEALTH_BANDS.HEALTHY.label}
+            <p className="text-[11px] text-text-secondary">
+              Target threshold: &ge;{TRUST_TARGET}%
             </p>
           </div>
           <div className="w-10 h-10 rounded-lg bg-warning/10 border border-warning/20 text-warning flex items-center justify-center flex-shrink-0">
@@ -845,12 +841,12 @@ export function BusinessServicesView() {
           </div>
         </Card>
 
-        {/* Metric 2: Revenue Exposure (Item 3) */}
-        <Card className="p-4 sm:p-5 bg-surface border-border flex items-center justify-between shadow-card">
-          <div className="space-y-1.5">
+        {/* Metric 2: Revenue at Risk */}
+        <Card className="p-4 bg-surface border-border flex items-center justify-between shadow-card">
+          <div className="space-y-1">
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
-                Revenue Exposure
+                Revenue at Risk
               </span>
               {canViewRevenue && (
                 <RevenueFormulaPopover
@@ -861,34 +857,19 @@ export function BusinessServicesView() {
               )}
             </div>
             {!canViewRevenue ? (
-              <div className="py-2 flex items-center gap-2 text-xs text-text-muted">
-                <Lock className="w-4 h-4 text-text-muted" />
-                <div>
-                  <span className="font-semibold text-text-default block">Restricted</span>
-                  <span className="text-[11px]">Requires permission: service.revenue.view</span>
-                </div>
+              <div className="py-1 flex items-center gap-1.5 text-xs text-text-muted">
+                <Lock className="w-3.5 h-3.5" />
+                <span className="font-semibold text-text-default">Restricted</span>
               </div>
             ) : (
               <>
-                <div className="space-y-1 pt-0.5">
-                  <div>
-                    <span className="text-[11px] text-text-muted block">
-                      Total exposure ({displayCurrency} / {summaryStrip.timeUnit}):
-                    </span>
-                    <span className="text-base sm:text-lg font-bold font-mono text-warning tracking-tight">
-                      {summaryStrip.totalRevRiskFormatted}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[11px] text-text-muted block">
-                      Exposure in below-target services ({displayCurrency} / {summaryStrip.timeUnit}):
-                    </span>
-                    <span className="text-sm font-semibold font-mono text-danger">
-                      {summaryStrip.belowTargetRevRiskFormatted}
-                    </span>
-                  </div>
-                </div>
-                <p className="text-[11px] text-text-secondary mt-0.5 flex items-center gap-1.5 flex-wrap">
+                <span className="text-lg font-bold font-mono text-warning tracking-tight block">
+                  {summaryStrip.totalRevRiskFormatted}
+                </span>
+                <span className="text-xs font-semibold font-mono text-danger block">
+                  Below target: {summaryStrip.belowTargetRevRiskFormatted}
+                </span>
+                <p className="text-[10px] text-text-muted flex items-center gap-1 flex-wrap">
                   <span>
                     {ratesTable.label} &middot; {ratesTable.asOf.slice(0, 10)}
                   </span>
@@ -911,14 +892,14 @@ export function BusinessServicesView() {
           </div>
         </Card>
 
-        {/* Metric 3: Average Trust Score (Item 2) */}
-        <Card className="p-4 sm:p-5 bg-surface border-border flex items-center justify-between shadow-card">
+        {/* Metric 3: Average Trust Score */}
+        <Card className="p-4 bg-surface border-border flex items-center justify-between shadow-card">
           <div className="space-y-1">
             <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
-              Catalog Avg Trust Score
+              Avg Trust Score
             </span>
             <div className="flex items-baseline gap-2 pt-0.5">
-              <span className="text-2xl sm:text-3xl font-bold font-mono text-text-default">
+              <span className="text-2xl font-bold font-mono text-text-default">
                 {summaryStrip.avgScore}%
               </span>
               <Lozenge
@@ -929,12 +910,39 @@ export function BusinessServicesView() {
                 {summaryStrip.avgBand.label}
               </Lozenge>
             </div>
-            <p className="text-[11px] text-text-secondary mt-0.5">
-              Dynamically derived across all {summaryStrip.totalCount} canonical services
+            <p className="text-[11px] text-text-secondary">
+              Across {summaryStrip.totalCount} canonical services
             </p>
           </div>
           <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 text-primary flex items-center justify-center flex-shrink-0">
             <Award className="w-5 h-5" />
+          </div>
+        </Card>
+
+        {/* Metric 4: Exposure over RTO */}
+        <Card className="p-4 bg-surface border-border flex items-center justify-between shadow-card">
+          <div className="space-y-1">
+            <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
+              Exposure over RTO
+            </span>
+            {!canViewRevenue ? (
+              <div className="py-1 flex items-center gap-1.5 text-xs text-text-muted">
+                <Lock className="w-3.5 h-3.5" />
+                <span className="font-semibold text-text-default">Restricted</span>
+              </div>
+            ) : (
+              <>
+                <span className="text-lg font-bold font-mono text-danger tracking-tight block">
+                  {summaryStrip.totalRtoExposureFormatted}
+                </span>
+                <p className="text-[11px] text-text-secondary">
+                  Sum of hourly rate &times; (RTO / 60) ({displayCurrency})
+                </p>
+              </>
+            )}
+          </div>
+          <div className="w-10 h-10 rounded-lg bg-danger/10 border border-danger/20 text-danger flex items-center justify-center flex-shrink-0">
+            <Clock className="w-5 h-5" />
           </div>
         </Card>
       </div>
@@ -1312,6 +1320,16 @@ export function BusinessServicesView() {
               <List className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => handleExportCSV()}
+            leftIcon={<Download className="w-3.5 h-3.5" />}
+            aria-label="Export visible services CSV"
+          >
+            Export
+          </Button>
         </div>
 
         {/* Active Filter Chips */}
@@ -1382,9 +1400,32 @@ export function BusinessServicesView() {
       </Card>
 
       {/* ------------------------------------------------------------------- */}
-      {/* SERVICES CONTENT: CARDS VIEW */}
+      {/* LOADING / EMPTY / CARDS OR TABLE VIEW                               */}
       {/* ------------------------------------------------------------------- */}
-      {viewMode === "cards" ? (
+      {!isLoaded ? (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4" aria-busy="true">
+          {[1, 2, 3].map((i) => (
+            <Card key={i} className="p-5 bg-surface border-border animate-pulse space-y-3">
+              <div className="h-4 w-2/3 bg-sunken rounded" />
+              <div className="h-3 w-full bg-sunken rounded" />
+              <div className="h-16 w-full bg-sunken rounded" />
+            </Card>
+          ))}
+        </div>
+      ) : filteredServices.length === 0 ? (
+        <Card className="p-10 bg-surface border-border text-center space-y-3">
+          <Boxes className="w-9 h-9 text-text-muted mx-auto" />
+          <p className="text-sm font-semibold text-text-default">
+            No business services match the current filters or location scope.
+          </p>
+          <p className="text-xs text-text-muted max-w-md mx-auto">
+            Try clearing active search/tier/band filters or resetting the global location scope.
+          </p>
+          <Button size="xs" variant="outline" onClick={clearAllFilters}>
+            Clear filters
+          </Button>
+        </Card>
+      ) : viewMode === "cards" ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filteredServices.map((svc) => {
             const belowTarget = isBelowTarget(svc.trustScore);
@@ -2433,46 +2474,52 @@ export function BusinessServicesView() {
             </div>
           )}
 
-          {/* List of Connected CIs */}
-          <div className="space-y-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block">
-              Connected CI Nodes
-            </span>
-            <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-              {selectedServiceForModal.dependentCIs.map((ci) => (
-                <div
-                  key={ci.id}
-                  className="p-2.5 rounded-md border border-border bg-surface hover:bg-sunken flex items-center justify-between gap-3 text-xs transition-colors"
-                >
-                  <div className="space-y-0.5 min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-text-default shrink-0">
-                        {ci.id}
-                      </span>
-                      <span className="text-text-secondary truncate">{ci.name}</span>
-                      <Lozenge appearance="subtle" variant="neutral" size="xs">
-                        {ci.ciClass}
-                      </Lozenge>
-                    </div>
-                    <p className="text-[11px] text-text-muted truncate">
-                      Owner: {ci.owner || "Unassigned"} &bull; {ci.supportGroup || "No group"}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <span className="font-mono font-bold text-text-default">
-                      {ci.trustScore || 80}%
-                    </span>
-                    <Link href={`/cis/${ci.id}`}>
-                      <Button size="xs" variant="secondary" className="h-6 text-[10px] px-2">
-                        Inspect
-                      </Button>
-                    </Link>
-                  </div>
-                </div>
-              ))}
+          {/* List of Connected CIs (hidden when empty) */}
+          {selectedServiceForModal.dependentCIs.length === 0 ? (
+            <div className="p-4 rounded-md bg-sunken border border-border text-xs text-text-muted text-center">
+              No dependent CIs are currently linked to this business service.
             </div>
-          </div>
+          ) : (
+            <div className="space-y-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block">
+                Connected CI Nodes
+              </span>
+              <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                {selectedServiceForModal.dependentCIs.map((ci) => (
+                  <div
+                    key={ci.id}
+                    className="p-2.5 rounded-md border border-border bg-surface hover:bg-sunken flex items-center justify-between gap-3 text-xs transition-colors"
+                  >
+                    <div className="space-y-0.5 min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-text-default shrink-0">
+                          {ci.id}
+                        </span>
+                        <span className="text-text-secondary truncate">{ci.name}</span>
+                        <Lozenge appearance="subtle" variant="neutral" size="xs">
+                          {ci.ciClass}
+                        </Lozenge>
+                      </div>
+                      <p className="text-[11px] text-text-muted truncate">
+                        Owner: {ci.owner || "Unassigned"} &bull; {ci.supportGroup || "No group"}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <span className="font-mono font-bold text-text-default">
+                        {ci.trustScore || 80}%
+                      </span>
+                      <Link href={`/cis/${ci.id}`}>
+                        <Button size="xs" variant="secondary" className="h-6 text-[10px] px-2">
+                          Inspect
+                        </Button>
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </Modal>
       )}
 

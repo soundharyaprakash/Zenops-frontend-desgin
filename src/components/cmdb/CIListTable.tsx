@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowUpDown,
   ArrowUp,
@@ -11,29 +12,21 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
-  ShieldAlert,
-  Server,
-  Database,
-  Layers,
-  Radio,
-  Cloud,
   Download,
-  CheckCircle,
   SlidersHorizontal,
   X,
-  AlertTriangle,
   UserCheck,
   FileCheck,
   FileSpreadsheet,
-  Check,
 } from "lucide-react";
 import { CIItem } from "@/types/cmdb";
 import { Lozenge, OperationalBadge, CriticalityBadge, TrustScoreBadge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
-import { formatDate, formatDateTime } from "@/utils";
+import { formatDate } from "@/utils";
 import { useCMDB } from "@/context/cmdb-context";
 import { cn } from "@/lib/utils";
+import { CIHoverCard, CIClassIcon } from "@/components/cmdb/CIHoverCard";
 
 interface CIListTableProps {
   items: CIItem[];
@@ -54,7 +47,28 @@ type SortField =
   | "lastDiscovered";
 
 export function CIListTable({ items, onRetireCI }: CIListTableProps) {
+  const router = useRouter();
   const { userRole, showToast, updateCI, activeTenant } = useCMDB();
+
+  const [isScrolling, setIsScrolling] = useState(false);
+  const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const markScrolling = useCallback(() => {
+    setIsScrolling(true);
+    if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
+    scrollTimeoutRef.current = setTimeout(() => {
+      setIsScrolling(false);
+    }, 160);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.addEventListener("scroll", markScrolling, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", markScrolling);
+      if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
+    };
+  }, [markScrolling]);
 
   const [sortField, setSortField] = useState<SortField>("trustScore");
   const [sortAsc, setSortAsc] = useState<boolean>(false);
@@ -197,20 +211,7 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
   };
 
   const getClassIcon = (ciClass: string) => {
-    switch (ciClass) {
-      case "Server/VM":
-        return <Server className="w-3.5 h-3.5 text-primary" />;
-      case "Database":
-        return <Database className="w-3.5 h-3.5 text-success" />;
-      case "Container/Pod":
-        return <Layers className="w-3.5 h-3.5 text-brand-cyan" />;
-      case "Network Device":
-        return <Radio className="w-3.5 h-3.5 text-warning" />;
-      case "Cloud Resource":
-        return <Cloud className="w-3.5 h-3.5 text-brand-blue" />;
-      default:
-        return <Server className="w-3.5 h-3.5 text-text-muted" />;
-    }
+    return <CIClassIcon ciClass={ciClass} />;
   };
 
   const renderSortIcon = (field: SortField) => {
@@ -336,7 +337,7 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
       {/* MAIN TABLE */}
       {/* ----------------------------------------------------------------------- */}
       <div className="bg-surface rounded-lg border border-border dark:border-transparent shadow-card dark:shadow-none overflow-hidden">
-        <div className="overflow-x-auto min-w-0">
+        <div className="overflow-x-auto min-w-0" onScroll={markScrolling}>
           <table className="w-full text-left border-collapse text-sm min-w-[880px]">
             <thead className="bg-sunken dark:bg-elevated/70 border-b border-border dark:border-transparent select-none sticky top-0 z-10">
               <tr className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
@@ -460,8 +461,15 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
                   return (
                     <tr
                       key={ci.id}
+                      onClick={(e) => {
+                        const target = e.target as HTMLElement | null;
+                        if (target?.closest("a, button, input, label, select, [role='button']")) {
+                          return;
+                        }
+                        router.push(`/cis/${ci.id}`);
+                      }}
                       className={cn(
-                        "hover:bg-sunken/60 dark:hover:bg-white/[0.03] transition-colors group",
+                        "hover:bg-sunken/60 dark:hover:bg-white/[0.03] transition-colors group cursor-pointer",
                         isSelected && "bg-selected-bg/40 dark:bg-primary/10"
                       )}
                     >
@@ -477,9 +485,14 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
                       {/* 1. CI ID */}
                       {visibleColumns.id && (
                         <td className="py-2.5 px-3.5 font-mono text-xs text-text-muted whitespace-nowrap">
-                          <Link href={`/cis/${ci.id}`} className="hover:text-primary hover:underline">
-                            {ci.id}
-                          </Link>
+                          <CIHoverCard ci={ci} isScrolling={isScrolling}>
+                            <Link
+                              href={`/cis/${ci.id}`}
+                              className="block w-full py-0.5 hover:text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded-sm"
+                            >
+                              {ci.id}
+                            </Link>
+                          </CIHoverCard>
                         </td>
                       )}
 
@@ -487,12 +500,14 @@ export function CIListTable({ items, onRetireCI }: CIListTableProps) {
                       {visibleColumns.name && (
                         <td className="py-2.5 px-3.5">
                           <div className="flex flex-col">
-                            <Link
-                              href={`/cis/${ci.id}`}
-                              className="font-semibold text-text-default hover:text-primary transition-colors truncate max-w-xs text-sm"
-                            >
-                              {ci.name}
-                            </Link>
+                            <CIHoverCard ci={ci} isScrolling={isScrolling}>
+                              <Link
+                                href={`/cis/${ci.id}`}
+                                className="block w-full font-semibold text-text-default hover:text-primary transition-colors truncate max-w-xs text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded-sm"
+                              >
+                                {ci.name}
+                              </Link>
+                            </CIHoverCard>
                             {/* Quality Flags Chips */}
                             {ci.qualityFlags && ci.qualityFlags.length > 0 && (
                               <div className="flex flex-wrap gap-1 mt-0.5">

@@ -40,7 +40,12 @@ import {
   INITIAL_RECONCILIATION_RULES,
   INITIAL_DATA_QUALITY_TASKS,
 } from "../services/mock-data";
-import { CIItem } from "../types/cmdb";
+import { CIItem, DataQualityTask } from "../types/cmdb";
+import {
+  computeDataQualityCounts,
+  enrichAndReconcileTasks,
+  isResolvedDQStatus,
+} from "../lib/governance/dataQuality";
 import crypto from "crypto";
 
 let passedCount = 0;
@@ -391,6 +396,126 @@ assert(
     conflictsDetected: simulation.conflictsDetected,
     isSample: simulation.isSample,
   }
+);
+
+// -----------------------------------------------------------------------------
+// Test 12: Shared computeDataQualityCounts keeps Open/Resolved, KPI, chips & sidebar parity
+// -----------------------------------------------------------------------------
+const enrichedSample = enrichAndReconcileTasks(INITIAL_DATA_QUALITY_TASKS, INITIAL_CIS);
+const sampleWith2Applied: DataQualityTask[] = enrichedSample.map((t) =>
+  t.id === "DQ-202" || t.id === "DQ-203"
+    ? { ...t, status: "Applied", decidedAt: "2026-12-03T08:00:00Z" }
+    : t.id === "DQ-204"
+    ? { ...t, status: "Dismissed", decidedAt: "2026-12-03T08:05:00Z" }
+    : t.id === "DQ-201"
+    ? { ...t, status: "Awaiting owner acceptance" }
+    : t
+);
+
+const openCounts = computeDataQualityCounts(sampleWith2Applied, {
+  viewScope: "open",
+  bulkThreshold: 85,
+  cis: INITIAL_CIS,
+});
+const resolvedCounts = computeDataQualityCounts(sampleWith2Applied, {
+  viewScope: "resolved",
+  bulkThreshold: 85,
+  cis: INITIAL_CIS,
+});
+
+const expectedMissingOwnerOpen = sampleWith2Applied.filter(
+  (t) =>
+    !isResolvedDQStatus(t.status) &&
+    (t.issueType === "Missing Required Ownership" || t.issueType === "Unassigned Support Group")
+).length;
+const expectedMissingOwnerResolved = sampleWith2Applied.filter(
+  (t) =>
+    isResolvedDQStatus(t.status) &&
+    (t.issueType === "Missing Required Ownership" || t.issueType === "Unassigned Support Group")
+).length;
+
+assert(
+  openCounts.openCount + openCounts.resolvedCount === sampleWith2Applied.length &&
+    openCounts.allInViewCount === openCounts.openCount &&
+    resolvedCounts.allInViewCount === resolvedCounts.resolvedCount &&
+    openCounts.categoryCounts["missing-owner"] === expectedMissingOwnerOpen &&
+    resolvedCounts.categoryCounts["missing-owner"] === expectedMissingOwnerResolved &&
+    openCounts.approvedNotAppliedCount === 1 &&
+    openCounts.categoryCounts["conflicts"] === 0 &&
+    resolvedCounts.categoryCounts["conflicts"] === 1 &&
+    openCounts.scorePointsRecovered > 0 &&
+    openCounts.bulkEvaluation.eligibleTasks.length === 0,
+  "Shared Data Quality selector: Open/Resolved toggle, category chips, zero-count tabs, Score Points Recovered & bulk counts derive from one store",
+  {
+    openCount: openCounts.openCount,
+    resolvedCount: resolvedCounts.resolvedCount,
+    missingOwnerOpen: openCounts.categoryCounts["missing-owner"],
+    missingOwnerResolved: resolvedCounts.categoryCounts["missing-owner"],
+    conflictsOpen: openCounts.categoryCounts["conflicts"],
+    conflictsResolved: resolvedCounts.categoryCounts["conflicts"],
+    approvedNotAppliedCount: openCounts.approvedNotAppliedCount,
+    scorePointsRecovered: openCounts.scorePointsRecovered,
+  }
+);
+
+// -----------------------------------------------------------------------------
+// Test 13: Apply & Dismiss transitions update counts immediately; location filter scopes uniformly
+// -----------------------------------------------------------------------------
+const afterApplyDQ206 = sampleWith2Applied.map((t) =>
+  t.id === "DQ-206" ? { ...t, status: "Applied" as const, decidedAt: "2026-12-03T08:10:00Z" } : t
+);
+const postApplyCounts = computeDataQualityCounts(afterApplyDQ206, {
+  viewScope: "open",
+  bulkThreshold: 85,
+  cis: INITIAL_CIS,
+});
+const locationScopedCounts = computeDataQualityCounts(afterApplyDQ206, {
+  viewScope: "open",
+  isLocationFilterActive: true,
+  filteredCIIdSet: new Set(["CI-1010"]),
+  bulkThreshold: 85,
+  cis: INITIAL_CIS,
+});
+
+assert(
+  postApplyCounts.openCount === openCounts.openCount - 1 &&
+    postApplyCounts.resolvedCount === openCounts.resolvedCount + 1 &&
+    postApplyCounts.categoryCounts["missing-owner"] === openCounts.categoryCounts["missing-owner"] - 1 &&
+    postApplyCounts.scorePointsRecovered > openCounts.scorePointsRecovered &&
+    locationScopedCounts.scopedTasks.every((t) => t.ciId === "CI-1010") &&
+    locationScopedCounts.openCount <= postApplyCounts.openCount,
+  "Applying DQ-206 decrements Open & Missing Owner chip, increments Resolved & Score Points Recovered; location scoping restricts all counts uniformly",
+  {
+    beforeOpen: openCounts.openCount,
+    afterOpen: postApplyCounts.openCount,
+    beforeMissingOwner: openCounts.categoryCounts["missing-owner"],
+    afterMissingOwner: postApplyCounts.categoryCounts["missing-owner"],
+    beforeScore: openCounts.scorePointsRecovered,
+    afterScore: postApplyCounts.scorePointsRecovered,
+    locationOpen: locationScopedCounts.openCount,
+  }
+);
+
+// -----------------------------------------------------------------------------
+// Test 14: enrichAndReconcileTasks preserves Dismissed Missing Location tasks on reload
+// -----------------------------------------------------------------------------
+const unlocatedCI: CIItem = {
+  ...INITIAL_CIS[0],
+  id: "CI-DISMISS-LOC-1",
+  name: "dismissed-loc-node",
+  locationId: null,
+  location: undefined,
+};
+const initialLocDQ = enrichAndReconcileTasks([], [unlocatedCI]).map((t) =>
+  t.issueType === "Missing Location" ? { ...t, status: "Dismissed" as const } : t
+);
+const rehydratedLocDQ = enrichAndReconcileTasks(initialLocDQ, [unlocatedCI]);
+const preservedDismissed = rehydratedLocDQ.find((t) => t.ciId === "CI-DISMISS-LOC-1" && t.issueType === "Missing Location");
+
+assert(
+  preservedDismissed?.status === "Dismissed",
+  "enrichAndReconcileTasks preserves Dismissed Missing Location tasks across reloads",
+  { status: preservedDismissed?.status }
 );
 
 console.log("================================================================================");

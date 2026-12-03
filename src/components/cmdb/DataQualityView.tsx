@@ -42,7 +42,6 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
-import { useLocationFilter } from "@/lib/location/location-context";
 import { formatDateTime, cn } from "@/lib/utils";
 import { canApproveTask } from "@/lib/rbac-lite/canApproveTask";
 import {
@@ -50,27 +49,18 @@ import {
   DQ_CATEGORIES,
   CANONICAL_CATEGORY_LIST,
   DQCategoryTab,
-  calculateTaskScoreGain,
+  isResolvedDQStatus,
   getTaskScoreGainDetail,
   calculateCombinedCIEffect,
-  evaluateBulkApply,
   DEFAULT_BULK_CONFIDENCE_THRESHOLD,
   DISMISSAL_REASONS,
   DismissalReasonCategory,
-  HEALTH_BANDS,
-  getHealthBand,
 } from "@/lib/governance/dataQuality";
+import { useDataQualityCounts } from "@/lib/governance/useDataQualityCounts";
 import { DataQualityTask } from "@/types/cmdb";
-import {
-  CANONICAL_REMEDIATION_TASKS,
-  getTaskQueueMetrics,
-} from "@/lib/cmdb-metrics";
 
 export function DataQualityView() {
   const {
-    dataQualityTasks,
-    approveDQTask,
-    rejectDQTask,
     dismissDQTask,
     applyDQTask,
     requestOwnerAcceptance,
@@ -82,21 +72,16 @@ export function DataQualityView() {
     userRole,
     cis,
   } = useCMDB();
-  const { filteredCIIdSet, isLocationFilterActive } = useLocationFilter();
-
-  const scopedDataQualityTasks = useMemo(
-    () =>
-      isLocationFilterActive
-        ? dataQualityTasks.filter((t) => filteredCIIdSet.has(t.ciId))
-        : dataQualityTasks,
-    [dataQualityTasks, isLocationFilterActive, filteredCIIdSet]
-  );
 
   // Navigation & Category Tab state (Priority 4, Item 17)
   const searchParams = useSearchParams();
   const [activeTab, setActiveTab] = useState<DQCategoryTab>("all");
   const [viewScope, setViewScope] = useState<"open" | "resolved">("open");
   const [isGroupedByCI, setIsGroupedByCI] = useState<boolean>(false);
+  const [bulkThreshold, setBulkThreshold] = useState<number>(DEFAULT_BULK_CONFIDENCE_THRESHOLD);
+
+  const dqCounts = useDataQualityCounts({ viewScope, bulkThreshold });
+  const scopedDataQualityTasks = dqCounts.scopedTasks;
 
   // Sync with URL query parameters (?tab=stale, ?tab=missing-owner, ?type=...)
   useEffect(() => {
@@ -126,7 +111,6 @@ export function DataQualityView() {
 
   // Modals & Safety Dialogs state
   const [isSweeping, setIsSweeping] = useState(false);
-  const [bulkThreshold, setBulkThreshold] = useState<number>(DEFAULT_BULK_CONFIDENCE_THRESHOLD);
   const [showBulkConfirmModal, setShowBulkConfirmModal] = useState(false);
   const [dismissingTask, setDismissingTask] = useState<DataQualityTask | null>(null);
   const [dismissCategory, setDismissCategory] = useState<DismissalReasonCategory>("False Positive Detection");
@@ -150,17 +134,27 @@ export function DataQualityView() {
   // Central isolated RBAC check for bulk action (Follow-up Item 5)
   const globalApprovalCheck = useMemo(() => canApproveTask(userRole), [userRole]);
 
+  // Prune selections when tasks resolve or viewScope/location changes
+  useEffect(() => {
+    const visibleIds = new Set(dqCounts.activeScopeTasks.map((t) => t.id));
+    setSelectedTaskIds((prev) => {
+      if (prev.length === 0) return prev;
+      const filtered = prev.filter((id) => visibleIds.has(id));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [dqCounts.activeScopeTasks]);
+
   // Distinct Owners for Owner Filter dropdown (Follow-up Item 2)
   const distinctOwners = useMemo(() => {
     const set = new Set<string>();
-    dataQualityTasks.forEach((t) => {
+    scopedDataQualityTasks.forEach((t) => {
       if (t.proposedOwner?.name) set.add(t.proposedOwner.name);
       if (t.approver) set.add(t.approver);
       const ci = cis.find((c) => c.id === t.ciId);
       if (ci?.owner && ci.owner !== "Unassigned") set.add(ci.owner);
     });
     return Array.from(set).sort();
-  }, [dataQualityTasks, cis]);
+  }, [scopedDataQualityTasks, cis]);
 
   // ---------------------------------------------------------------------------
   // 1. ACTION HANDLERS
@@ -230,7 +224,11 @@ export function DataQualityView() {
 
   // Execute Bulk Apply from Confirmation Modal (Priority 2, Item 3 & Follow-up Item 3)
   const handleExecuteBulkApply = () => {
-    bulkApplyEligibleTasks(bulkThreshold, "Bulk Auto-Remediator");
+    bulkApplyEligibleTasks(
+      bulkThreshold,
+      "Bulk Auto-Remediator",
+      dqCounts.scopedTasks.map((t) => t.id)
+    );
     setShowBulkConfirmModal(false);
   };
 
@@ -257,19 +255,10 @@ export function DataQualityView() {
 
   const filteredTasks = useMemo(() => {
     return scopedDataQualityTasks.filter((task) => {
-      // 1. View Scope: Open vs Resolved (Priority 4, Item 13)
-      const isResolved =
-        task.status === "Applied" ||
-        task.status === "Approved" ||
-        task.status === "Dismissed" ||
-        task.status === "Rejected";
-
-      if (viewScope === "open") {
-        if (task.status === "Applied" || task.status === "Dismissed" || task.status === "Rejected") {
-          return false;
-        }
-      } else {
-        if (!isResolved) return false;
+      // 1. View Scope: Open vs Resolved (mutually exclusive)
+      const resolved = isResolvedDQStatus(task.status);
+      if (viewScope === "open" ? resolved : !resolved) {
+        return false;
       }
 
       // 2. Category Tab Filter (Priority 4, Item 17)
@@ -390,7 +379,7 @@ export function DataQualityView() {
 
   // Selected Tasks Safety Breakdown (Follow-up Item 2)
   const selectedTasksBreakdown = useMemo(() => {
-    const selectedTasks = dataQualityTasks.filter((t) => selectedTaskIds.includes(t.id));
+    const selectedTasks = scopedDataQualityTasks.filter((t) => selectedTaskIds.includes(t.id));
     const safeToApply: DataQualityTask[] = [];
     const skipped: { task: DataQualityTask; reason: string }[] = [];
 
@@ -415,61 +404,34 @@ export function DataQualityView() {
     });
 
     return { selectedTasks, safeToApply, skipped };
-  }, [selectedTaskIds, dataQualityTasks, cis]);
+  }, [selectedTaskIds, scopedDataQualityTasks, cis]);
 
   // ---------------------------------------------------------------------------
-  // 3. HEADER METRICS COMPUTATION (Priority 3, Items 10 & 11)
+  // 3. HEADER METRICS COMPUTATION (Single Source of Truth via useDataQualityCounts)
   // ---------------------------------------------------------------------------
+  const {
+    pendingCount,
+    criticalOpenCount: criticalCount,
+    approvedNotAppliedCount,
+    appliedCount,
+    scorePointsRecovered,
+    avgPendingConfidence: avgFixConfidence,
+    dismissedCount: dismissedTasksCount,
+    autoResolvedSharePct,
+    bulkEvaluation,
+  } = dqCounts;
 
-  // Open pending tasks (location-scoped)
-  const pendingTasksList = scopedDataQualityTasks.filter((t) => t.status === "Pending");
-  const pendingCount = pendingTasksList.length;
-
-  // Critical open tasks
-  const criticalTasks = pendingTasksList.filter((t) => t.severity === "Critical");
-  const criticalCount = criticalTasks.length;
-
-  // Approved, not yet applied count (Priority 3, Item 10)
-  const approvedNotAppliedCount = scopedDataQualityTasks.filter(
-    (t) => t.status === "Approved" || t.status === "Awaiting owner acceptance"
-  ).length;
-
-  // Score points recovered from applied tasks (Priority 3, Item 10)
-  const appliedTasksList = scopedDataQualityTasks.filter((t) => t.status === "Applied");
-  const scorePointsRecovered = appliedTasksList.reduce(
-    (sum, t) => sum + (t.scoreGain || calculateTaskScoreGain(t)),
-    0
-  );
-
-  // Average confidence across pending tasks ONLY (Follow-up Item 8c)
-  const avgFixConfidence =
-    pendingTasksList.length > 0
-      ? (
-          pendingTasksList.reduce((sum, t) => sum + t.confidence, 0) / pendingTasksList.length
-        ).toFixed(1)
-      : "91.8";
-
-  // Additional governance metrics (Priority 4, Item 21)
+  // Oldest open pending anomaly
   const oldestPendingTask = useMemo(() => {
-    if (pendingTasksList.length === 0) return null;
-    const sorted = [...pendingTasksList].sort(
+    const pendingList = dqCounts.openTasks.filter((t) => t.status === "Pending");
+    if (pendingList.length === 0) return null;
+    const sorted = [...pendingList].sort(
       (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
     );
     const oldest = sorted[0];
     const diffDays = Math.max(1, Math.round((Date.now() - new Date(oldest.createdAt).getTime()) / 86400000));
     return { task: oldest, daysAgo: diffDays };
-  }, [pendingTasksList]);
-
-  const dismissedTasksCount = scopedDataQualityTasks.filter((t) => t.status === "Dismissed").length;
-  const autoResolvedSharePct =
-    scopedDataQualityTasks.length > 0
-      ? Math.round((appliedTasksList.length / Math.max(1, appliedTasksList.length + dismissedTasksCount)) * 100)
-      : 80;
-
-  // Bulk Apply Safety Evaluation (Follow-up Item 3)
-  const bulkEvaluation = useMemo(() => {
-    return evaluateBulkApply(scopedDataQualityTasks, bulkThreshold, cis);
-  }, [scopedDataQualityTasks, bulkThreshold, cis]);
+  }, [dqCounts.openTasks]);
 
   // Helper for task age string
   const formatAge = (dateStr: string) => {
@@ -605,7 +567,7 @@ export function DataQualityView() {
           <div className="flex items-baseline gap-2 mt-1">
             <span className="text-2xl font-bold font-mono text-success">+{scorePointsRecovered} pts</span>
             <span className="text-xs text-success font-semibold">
-              {appliedTasksList.length} remediations applied
+              {appliedCount} remediations applied
             </span>
           </div>
           <p className="text-[11px] text-text-muted mt-2">
@@ -646,17 +608,18 @@ export function DataQualityView() {
       {/* SCOPE TOGGLE & CATEGORY TABS (Canonical: Missing Owner, Stale Discovery, etc.) */}
       {/* ----------------------------------------------------------------------- */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-2">
-        {/* Category Tabs: Exactly 5 canonical categories + All */}
+        {/* Category Tabs: Derived from active Open/Resolved view */}
         <div className="flex items-center gap-1 overflow-x-auto pb-1 max-w-full">
           {[
-            { id: "all" as const, label: "All Tasks", count: scopedDataQualityTasks.length },
+            { id: "all" as const, label: "All Tasks", count: dqCounts.allInViewCount },
             ...CANONICAL_CATEGORY_LIST.map((c) => ({
               id: c.id,
               label: c.canonicalName,
-              count: scopedDataQualityTasks.filter((t) => c.issueTypes.includes(t.issueType)).length,
+              count: dqCounts.categoryCounts[c.id] ?? 0,
             })),
           ].map((tab) => {
             const isActive = activeTab === tab.id;
+            const isEmpty = tab.count === 0;
             return (
               <button
                 key={tab.id}
@@ -665,6 +628,8 @@ export function DataQualityView() {
                   "px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap flex items-center gap-1.5 border",
                   isActive
                     ? "bg-primary text-white border-primary shadow-sm"
+                    : isEmpty
+                    ? "bg-surface/60 hover:bg-sunken text-text-muted opacity-65 border-border/70"
                     : "bg-surface hover:bg-sunken text-text-secondary border-border"
                 )}
               >
@@ -682,7 +647,7 @@ export function DataQualityView() {
           })}
         </div>
 
-        {/* View Scope Toggle: Active vs Resolved (Priority 4, Item 13) */}
+        {/* View Scope Toggle: Open vs Resolved */}
         <div className="flex items-center gap-2 flex-shrink-0">
           <div className="inline-flex rounded-md border border-border p-0.5 bg-sunken text-xs">
             <button
@@ -694,7 +659,7 @@ export function DataQualityView() {
                   : "text-text-muted hover:text-text-default"
               )}
             >
-              Open Tasks ({dataQualityTasks.filter((t) => t.status !== "Applied" && t.status !== "Dismissed" && t.status !== "Rejected").length})
+              Open Tasks ({dqCounts.openCount})
             </button>
             <button
               onClick={() => setViewScope("resolved")}
@@ -705,7 +670,7 @@ export function DataQualityView() {
                   : "text-text-muted hover:text-text-default"
               )}
             >
-              Resolved ({dataQualityTasks.filter((t) => t.status === "Applied" || t.status === "Approved" || t.status === "Dismissed" || t.status === "Rejected").length})
+              Resolved ({dqCounts.resolvedCount})
             </button>
           </div>
 
@@ -1055,7 +1020,9 @@ export function DataQualityView() {
         <Card className="bg-surface border-border p-12 text-center text-xs text-text-secondary">
           <CheckCircle2 className="w-10 h-10 text-success mx-auto mb-3" />
           <p className="text-sm font-semibold text-text-default">
-            No governance tasks matching current filters.
+            {activeTab !== "all" || selectedCategory !== "All"
+              ? "No tasks in this category"
+              : "No governance tasks matching current filters."}
           </p>
           <p className="text-xs text-text-muted mt-1 max-w-md mx-auto">
             All configuration items in this scope satisfy active telemetry, ownership assignment, and reconciliation rules.

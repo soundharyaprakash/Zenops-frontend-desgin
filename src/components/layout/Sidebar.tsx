@@ -30,6 +30,7 @@ import {
 import { Logo } from "@/components/ui/Logo";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { useCMDB } from "@/context/cmdb-context";
+import { useDataQualityCounts } from "@/lib/governance/useDataQualityCounts";
 import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { cn } from "@/lib/utils";
@@ -64,7 +65,7 @@ export function Sidebar({
 }: SidebarProps) {
   const rawPathname = usePathname();
   const pathname = rawPathname || "";
-  const { dataQualityTasks, discoverySources, activeTenant, session } = useCMDB();
+  const { discoverySources, activeTenant, session } = useCMDB();
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
 
   const { allowed: hasAttestView } = usePermission(PERMISSIONS.ATTESTATION_VIEW);
@@ -72,7 +73,7 @@ export function Sidebar({
   const { allowed: hasAttestApprove } = usePermission(PERMISSIONS.ATTESTATION_APPROVE);
   const canSeeAttestationNav = Boolean(session) && (hasAttestView || hasAttestManage || hasAttestApprove);
 
-  const pendingDQCount = dataQualityTasks.filter((t) => t.status === "Pending").length;
+  const { openCount: openDQCount } = useDataQualityCounts();
   const activeSourcesCount = discoverySources.filter((s) => s.status === "Active").length;
 
   // Jira-style Grouped Navigation Structure
@@ -151,7 +152,7 @@ export function Sidebar({
           href: "/data-quality",
           icon: ShieldCheck,
           active: pathname.startsWith("/data-quality"),
-          badge: pendingDQCount > 0 ? pendingDQCount : undefined,
+          badge: openDQCount > 0 ? openDQCount : undefined,
           badgeVariant: "warning" as const,
         },
         ...(canSeeAttestationNav

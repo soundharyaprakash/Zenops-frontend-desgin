@@ -174,6 +174,53 @@ export const DQ_CATEGORIES: Record<string, DQCategorySpec> = {
 export const CANONICAL_CATEGORY_LIST: DQCategorySpec[] = Object.values(DQ_CATEGORIES);
 
 // ============================================================================
+// 2B. SHARED STATUS CLASSIFICATION & COUNTS SELECTOR (Single Source of Truth)
+// ============================================================================
+export const RESOLVED_DQ_STATUSES: ReadonlySet<DataQualityStatus> = new Set([
+  "Applied",
+  "Dismissed",
+  "Rejected",
+]);
+
+export function isResolvedDQStatus(status: DataQualityStatus): boolean {
+  return RESOLVED_DQ_STATUSES.has(status);
+}
+
+export function isOpenDQStatus(status: DataQualityStatus): boolean {
+  return !isResolvedDQStatus(status);
+}
+
+export interface DataQualityCountsOptions {
+  viewScope?: "open" | "resolved";
+  isLocationFilterActive?: boolean;
+  filteredCIIdSet?: Set<string>;
+  bulkThreshold?: number;
+  cis?: CIItem[];
+}
+
+export interface DataQualityCounts {
+  scopedTasks: DataQualityTask[];
+  openTasks: DataQualityTask[];
+  resolvedTasks: DataQualityTask[];
+  activeScopeTasks: DataQualityTask[];
+  openCount: number;
+  resolvedCount: number;
+  pendingCount: number;
+  criticalOpenCount: number;
+  approvedNotAppliedCount: number;
+  appliedCount: number;
+  dismissedCount: number;
+  rejectedCount: number;
+  scorePointsRecovered: number;
+  avgPendingConfidence: string;
+  autoResolvedSharePct: number;
+  allInViewCount: number;
+  categoryCounts: Record<string, number>;
+  highConfidenceOpenCount: number;
+  bulkEvaluation: BulkApplyEvaluation;
+}
+
+// ============================================================================
 // 3. PILLAR BREAKDOWN & TRUST SCORE GAIN CALCULATOR (Follow-up Item 7)
 // Weighted Trust Score Formula:
 // Freshness (30), Completeness (25), Consistency (20), Topology (15), Ownership (10)
@@ -474,6 +521,103 @@ export function evaluateBulkApply(
   };
 }
 
+/**
+ * Compute all Data Quality KPI metrics, Open/Resolved toggle counts, active-view
+ * category chip counts, and bulk apply eligibility from a single source of truth.
+ */
+export function computeDataQualityCounts(
+  tasks: DataQualityTask[],
+  options: DataQualityCountsOptions = {}
+): DataQualityCounts {
+  const {
+    viewScope = "open",
+    isLocationFilterActive = false,
+    filteredCIIdSet,
+    bulkThreshold = DEFAULT_BULK_CONFIDENCE_THRESHOLD,
+    cis = [],
+  } = options;
+
+  const scopedTasks =
+    isLocationFilterActive && filteredCIIdSet
+      ? tasks.filter((t) => filteredCIIdSet.has(t.ciId))
+      : tasks;
+
+  const openTasks: DataQualityTask[] = [];
+  const resolvedTasks: DataQualityTask[] = [];
+  for (const task of scopedTasks) {
+    if (isResolvedDQStatus(task.status)) {
+      resolvedTasks.push(task);
+    } else {
+      openTasks.push(task);
+    }
+  }
+
+  const pendingTasks = openTasks.filter((t) => t.status === "Pending");
+  const criticalOpenCount = pendingTasks.filter((t) => t.severity === "Critical").length;
+  const approvedNotAppliedCount = openTasks.filter(
+    (t) => t.status === "Approved" || t.status === "Awaiting owner acceptance"
+  ).length;
+
+  const appliedTasks = resolvedTasks.filter((t) => t.status === "Applied");
+  const dismissedCount = resolvedTasks.filter((t) => t.status === "Dismissed").length;
+  const rejectedCount = resolvedTasks.filter((t) => t.status === "Rejected").length;
+
+  const scorePointsRecovered = appliedTasks.reduce(
+    (sum, t) => sum + (t.scoreGain || calculateTaskScoreGain(t)),
+    0
+  );
+
+  const avgPendingConfidence =
+    pendingTasks.length > 0
+      ? (
+          pendingTasks.reduce((sum, t) => sum + t.confidence, 0) / pendingTasks.length
+        ).toFixed(1)
+      : "91.8";
+
+  const autoResolvedSharePct =
+    scopedTasks.length > 0
+      ? Math.round(
+          (appliedTasks.length / Math.max(1, appliedTasks.length + dismissedCount)) * 100
+        )
+      : 80;
+
+  const activeScopeTasks = viewScope === "resolved" ? resolvedTasks : openTasks;
+  const categoryCounts: Record<string, number> = {};
+  for (const spec of CANONICAL_CATEGORY_LIST) {
+    categoryCounts[spec.id] = activeScopeTasks.filter((t) =>
+      spec.issueTypes.includes(t.issueType)
+    ).length;
+  }
+
+  const highConfidenceOpenCount = openTasks.filter(
+    (t) => t.confidence >= bulkThreshold
+  ).length;
+
+  const bulkEvaluation = evaluateBulkApply(scopedTasks, bulkThreshold, cis);
+
+  return {
+    scopedTasks,
+    openTasks,
+    resolvedTasks,
+    activeScopeTasks,
+    openCount: openTasks.length,
+    resolvedCount: resolvedTasks.length,
+    pendingCount: pendingTasks.length,
+    criticalOpenCount,
+    approvedNotAppliedCount,
+    appliedCount: appliedTasks.length,
+    dismissedCount,
+    rejectedCount,
+    scorePointsRecovered,
+    avgPendingConfidence,
+    autoResolvedSharePct,
+    allInViewCount: activeScopeTasks.length,
+    categoryCounts,
+    highConfidenceOpenCount,
+    bulkEvaluation,
+  };
+}
+
 // ============================================================================
 // 5. DISMISS REASONS (Priority 2, Item 8)
 // ============================================================================
@@ -767,7 +911,10 @@ export function enrichAndReconcileTasks(
 
     if (!hasAssignedLocation) {
       const hasLocTask = Array.from(taskMap.values()).some(
-        (t) => (t.ciId === ci.id || t.ciName === ci.name) && t.issueType === "Missing Location" && t.status === "Pending"
+        (t) =>
+          (t.ciId === ci.id || t.ciName === ci.name) &&
+          t.issueType === "Missing Location" &&
+          t.status !== "Applied"
       );
       if (!hasLocTask) {
         const taskId = `DQ-LOC-${ci.id}`;

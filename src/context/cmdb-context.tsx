@@ -61,6 +61,7 @@ import {
 import { CMDBService } from "@/services/cmdb-service";
 import {
   enrichAndReconcileTasks,
+  isResolvedDQStatus,
   logAuditEvent,
   evaluateBulkApply,
 } from "@/lib/governance/dataQuality";
@@ -172,7 +173,11 @@ interface CMDBContextType {
   requestOwnerAcceptance: (taskId: string, actor?: string) => void;
   acceptOwnerAssignment: (taskId: string, actor?: string) => void;
   applyComplianceWithEvidence: (taskId: string, evidenceDoc: string, humanApprover: string, actor?: string) => void;
-  bulkApplyEligibleTasks: (threshold?: number, actor?: string) => { count: number; appliedIds: string[] };
+  bulkApplyEligibleTasks: (
+    threshold?: number,
+    actor?: string,
+    scopedTaskIds?: string[]
+  ) => { count: number; appliedIds: string[] };
 
   // Discovery Sources & Reconciliation Rules
   triggerDiscoveryRun: (
@@ -392,6 +397,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const [dataQualityTasks, setDataQualityTasks] = useState<DataQualityTask[]>(() =>
     enrichAndReconcileTasks(INITIAL_DATA_QUALITY_TASKS, INITIAL_CIS)
   );
+  const dqTasksRef = useRef<DataQualityTask[]>(dataQualityTasks);
+  dqTasksRef.current = dataQualityTasks;
+  const [loadedDQTenant, setLoadedDQTenant] = useState<string | null>(null);
   const [attestationCampaigns, setAttestationCampaigns] = useState<AttestationCampaign[]>(INITIAL_ATTESTATION_CAMPAIGNS);
   const [attestationDelegations, setAttestationDelegations] = useState<OwnerDelegation[]>([]);
   const [loadedAttTenant, setLoadedAttTenant] = useState<string | null>(null);
@@ -591,12 +599,6 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       const storedRels = localStorage.getItem(`${STORAGE_KEY_PREFIX}rels`);
       if (storedRels) setRelationships(JSON.parse(storedRels));
 
-      const storedDQ = localStorage.getItem(`${STORAGE_KEY_PREFIX}dq`);
-      if (storedDQ) {
-        const parsed = JSON.parse(storedDQ);
-        setDataQualityTasks(enrichAndReconcileTasks(parsed, INITIAL_CIS));
-      }
-
       const storedAud = localStorage.getItem(`${STORAGE_KEY_PREFIX}aud`);
       if (storedAud) setAuditHistory(JSON.parse(storedAud));
 
@@ -606,6 +608,35 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       // Fallback to initial
     }
   }, []);
+
+  // Load Data Quality tasks strictly per activeTenant (migrating legacy ZenDev key once)
+  useEffect(() => {
+    setLoadedDQTenant(null);
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    const dqKey = `${STORAGE_KEY_PREFIX}dq_${tenantSlug}`;
+    try {
+      let rawDQ = localStorage.getItem(dqKey);
+      if (!rawDQ && activeTenant === "ZenDev Software Technologies") {
+        rawDQ = localStorage.getItem(`${STORAGE_KEY_PREFIX}dq`);
+      }
+      if (rawDQ) {
+        const parsed = JSON.parse(rawDQ);
+        if (Array.isArray(parsed)) {
+          dqTasksRef.current = parsed;
+          setDataQualityTasks(parsed);
+          setLoadedDQTenant(activeTenant);
+          return;
+        }
+      }
+    } catch {
+      // Fallback to tenant seed
+    }
+    const seededDQ =
+      activeTenant === "ZenDev Software Technologies" ? INITIAL_DATA_QUALITY_TASKS : [];
+    dqTasksRef.current = seededDQ;
+    setDataQualityTasks(seededDQ);
+    setLoadedDQTenant(activeTenant);
+  }, [activeTenant]);
 
   // Load attestation campaigns & delegations strictly per activeTenant (v2)
   useEffect(() => {
@@ -702,7 +733,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem(`${STORAGE_KEY_PREFIX}locations_${tenantSlug}`, JSON.stringify(locations));
       }
       localStorage.setItem(`${STORAGE_KEY_PREFIX}rels`, JSON.stringify(relationships));
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}dq`, JSON.stringify(dataQualityTasks));
+      if (loadedDQTenant === activeTenant) {
+        localStorage.setItem(`${STORAGE_KEY_PREFIX}dq_${tenantSlug}`, JSON.stringify(dataQualityTasks));
+      }
       localStorage.setItem(`${STORAGE_KEY_PREFIX}aud`, JSON.stringify(auditHistory));
       if (loadedAttTenant === activeTenant) {
         localStorage.setItem(
@@ -728,6 +761,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     loadedLocationsTenant,
     relationships,
     dataQualityTasks,
+    loadedDQTenant,
     auditHistory,
     attestationCampaigns,
     attestationDelegations,
@@ -735,12 +769,12 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     isLoaded,
   ]);
 
-  // Reconcile Data Quality tasks whenever CIs change
+  // Reconcile Data Quality tasks whenever CIs change for the loaded tenant
   useEffect(() => {
-    if (cis.length > 0) {
+    if (cis.length > 0 && loadedDQTenant === activeTenant && loadedLocationsTenant === activeTenant) {
       setDataQualityTasks((prev) => enrichAndReconcileTasks(prev, cis));
     }
-  }, [cis]);
+  }, [cis, activeTenant, loadedDQTenant, loadedLocationsTenant]);
 
   const showToast = (type: ToastMessage["type"], title: string, message?: string) => {
     const id = Math.random().toString(36).substring(2, 9);
@@ -798,7 +832,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     // Duplicate suspects
     const duplicateTasks = dataQualityTasks.filter(
-      (t) => t.issueType === "Duplicate Suspect" && t.status !== "Applied"
+      (t) => t.issueType === "Duplicate Suspect" && !isResolvedDQStatus(t.status)
     ).length;
     const dupRate = Number(((duplicateTasks / total) * 100).toFixed(1));
 
@@ -1512,14 +1546,46 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     return computeImpactAnalysis(ciId, cis, relationships, mode, maxDepth, weights);
   };
 
+  // Optimistic DQ mutation helper with immediate persistence & rollback on error
+  const commitDQMutation = (
+    updater: (prev: DataQualityTask[]) => DataQualityTask[],
+    actionLabel: string
+  ): boolean => {
+    const snapshot = dqTasksRef.current;
+    const next = updater(snapshot);
+    dqTasksRef.current = next;
+    setDataQualityTasks(next);
+    try {
+      const tenantSlug = activeTenant.replace(/\s+/g, "_");
+      localStorage.setItem(`${STORAGE_KEY_PREFIX}dq_${tenantSlug}`, JSON.stringify(next));
+      return true;
+    } catch (err) {
+      dqTasksRef.current = snapshot;
+      setDataQualityTasks(snapshot);
+      showToast(
+        "error",
+        `${actionLabel} Failed`,
+        err instanceof Error
+          ? err.message
+          : "Could not persist task status update. Changes were rolled back."
+      );
+      return false;
+    }
+  };
+
   // Data Quality Tasks Actions
   const approveDQTask = (taskId: string, actor = "Elena Rostova") => {
     const task = dataQualityTasks.find((t) => t.id === taskId);
     if (!task) return;
 
-    setDataQualityTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, status: "Approved", decidedAt: new Date().toISOString() } : t))
+    const ok = commitDQMutation(
+      (prev) =>
+        prev.map((t) =>
+          t.id === taskId ? { ...t, status: "Approved", decidedAt: new Date().toISOString() } : t
+        ),
+      "Approve Task"
     );
+    if (!ok) return;
 
     const auditEntry = logAuditEvent({
       who: actor,
@@ -1540,9 +1606,14 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const task = dataQualityTasks.find((t) => t.id === taskId);
     if (!task) return;
 
-    setDataQualityTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, status: "Rejected", decidedAt: new Date().toISOString() } : t))
+    const ok = commitDQMutation(
+      (prev) =>
+        prev.map((t) =>
+          t.id === taskId ? { ...t, status: "Rejected", decidedAt: new Date().toISOString() } : t
+        ),
+      "Reject Task"
     );
+    if (!ok) return;
 
     const auditEntry = logAuditEvent({
       who: actor,
@@ -1568,19 +1639,22 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const task = dataQualityTasks.find((t) => t.id === taskId);
     if (!task) return;
 
-    setDataQualityTasks((prev) =>
-      prev.map((t) =>
-        t.id === taskId
-          ? {
-              ...t,
-              status: "Dismissed",
-              dismissCategory: category,
-              dismissReason: reason,
-              decidedAt: new Date().toISOString(),
-            }
-          : t
-      )
+    const ok = commitDQMutation(
+      (prev) =>
+        prev.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                status: "Dismissed",
+                dismissCategory: category,
+                dismissReason: reason,
+                decidedAt: new Date().toISOString(),
+              }
+            : t
+        ),
+      "Dismiss Task"
     );
+    if (!ok) return;
 
     const auditEntry = logAuditEvent({
       who: actor,
@@ -1603,13 +1677,14 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     const proposedOwnerName = task.proposedOwner?.name || "David Chen (Enterprise Architect)";
 
-    setDataQualityTasks((prev) =>
-      prev.map((t) =>
-        t.id === taskId
-          ? { ...t, status: "Awaiting owner acceptance" }
-          : t
-      )
+    const ok = commitDQMutation(
+      (prev) =>
+        prev.map((t) =>
+          t.id === taskId ? { ...t, status: "Awaiting owner acceptance" } : t
+        ),
+      "Request Owner Acceptance"
     );
+    if (!ok) return;
 
     const auditEntry = logAuditEvent({
       who: actor,
@@ -1634,6 +1709,17 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const task = dataQualityTasks.find((t) => t.id === taskId);
     if (!task) return;
 
+    const ok = commitDQMutation(
+      (prev) =>
+        prev.map((t) =>
+          t.id === taskId
+            ? { ...t, status: "Applied", decidedAt: new Date().toISOString() }
+            : t
+        ),
+      "Accept Ownership"
+    );
+    if (!ok) return;
+
     const target = cis.find((c) => c.id === task.ciId);
     const ownerName = task.proposedOwner?.name || "David Chen (Enterprise Architect)";
     const teamName = task.proposedOwner?.team || "Core Infrastructure & Cloud Ops";
@@ -1649,14 +1735,6 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         actor
       );
     }
-
-    setDataQualityTasks((prev) =>
-      prev.map((t) =>
-        t.id === taskId
-          ? { ...t, status: "Applied", decidedAt: new Date().toISOString() }
-          : t
-      )
-    );
 
     const auditEntry = logAuditEvent({
       who: actor,
@@ -1686,6 +1764,23 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const task = dataQualityTasks.find((t) => t.id === taskId);
     if (!task) return;
 
+    const ok = commitDQMutation(
+      (prev) =>
+        prev.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                status: "Applied",
+                evidenceRef: evidenceDoc,
+                approver: humanApprover,
+                decidedAt: new Date().toISOString(),
+              }
+            : t
+        ),
+      "Apply Compliance Fix"
+    );
+    if (!ok) return;
+
     const target = cis.find((c) => c.id === task.ciId);
     if (target) {
       updateCI(
@@ -1697,20 +1792,6 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         humanApprover
       );
     }
-
-    setDataQualityTasks((prev) =>
-      prev.map((t) =>
-        t.id === taskId
-          ? {
-              ...t,
-              status: "Applied",
-              evidenceRef: evidenceDoc,
-              approver: humanApprover,
-              decidedAt: new Date().toISOString(),
-            }
-          : t
-      )
-    );
 
     const auditEntry = logAuditEvent({
       who: humanApprover,
@@ -1739,6 +1820,15 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     // If an alternative fix option was selected: "retire"
     if (fixOptionId === "retire") {
+      const ok = commitDQMutation(
+        (prev) =>
+          prev.map((t) =>
+            t.id === taskId ? { ...t, status: "Applied", decidedAt: new Date().toISOString() } : t
+          ),
+        "Apply Task"
+      );
+      if (!ok) return;
+
       if (target) {
         retireCI(
           target.id,
@@ -1747,12 +1837,6 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           actor
         );
       }
-
-      setDataQualityTasks((prev) =>
-        prev.map((t) =>
-          t.id === taskId ? { ...t, status: "Applied", decidedAt: new Date().toISOString() } : t
-        )
-      );
 
       const auditEntry = logAuditEvent({
         who: actor,
@@ -1770,22 +1854,31 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // Default remediation
+    if (task.issueType === "Missing Required Ownership" || task.issueType === "Unassigned Support Group") {
+      requestOwnerAcceptance(taskId, actor);
+      return;
+    }
+    if (task.issueType === "Compliance Mismatch") {
+      applyComplianceWithEvidence(
+        taskId,
+        task.evidenceRef || "https://vault.zenops.io/compliance/SOC2_Equinix_DC1_Certification_2026.pdf",
+        task.approver || "Amara Okafor",
+        actor
+      );
+      return;
+    }
+
+    const ok = commitDQMutation(
+      (prev) =>
+        prev.map((t) =>
+          t.id === taskId ? { ...t, status: "Applied", decidedAt: new Date().toISOString() } : t
+        ),
+      "Apply Task"
+    );
+    if (!ok) return;
+
     if (target) {
-      if (task.issueType === "Missing Required Ownership" || task.issueType === "Unassigned Support Group") {
-        // Ownership requires acceptance first
-        requestOwnerAcceptance(taskId, actor);
-        return;
-      } else if (task.issueType === "Compliance Mismatch") {
-        // Compliance requires evidence
-        applyComplianceWithEvidence(
-          taskId,
-          task.evidenceRef || "https://vault.zenops.io/compliance/SOC2_Equinix_DC1_Certification_2026.pdf",
-          task.approver || "Amara Okafor",
-          actor
-        );
-        return;
-      } else if (task.issueType === "Stale Discovery") {
+      if (task.issueType === "Stale Discovery") {
         updateCI(
           target.id,
           {
@@ -1814,10 +1907,6 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    setDataQualityTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, status: "Applied", decidedAt: new Date().toISOString() } : t))
-    );
-
     const auditEntry = logAuditEvent({
       who: actor,
       role: "CMDB Manager",
@@ -1833,9 +1922,28 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     showToast("success", "Remediation Applied", `Proposed fix for ${task.ciName} applied. CI trust score restored.`);
   };
 
-  const bulkApplyEligibleTasks = (threshold = 85, actor = "Bulk Auto-Remediator") => {
-    const evaluation = evaluateBulkApply(dataQualityTasks, threshold, cis);
+  const bulkApplyEligibleTasks = (
+    threshold = 85,
+    actor = "Bulk Auto-Remediator",
+    scopedTaskIds?: string[]
+  ) => {
+    const taskPool =
+      scopedTaskIds !== undefined
+        ? dataQualityTasks.filter((t) => scopedTaskIds.includes(t.id))
+        : dataQualityTasks;
+    const evaluation = evaluateBulkApply(taskPool, threshold, cis);
     const eligible = evaluation.eligibleTasks;
+    const appliedIds = eligible.map((t) => t.id);
+    const appliedIdSet = new Set(appliedIds);
+
+    const ok = commitDQMutation(
+      (prev) =>
+        prev.map((t) =>
+          appliedIdSet.has(t.id) ? { ...t, status: "Applied", decidedAt: new Date().toISOString() } : t
+        ),
+      "Bulk Apply"
+    );
+    if (!ok) return { count: 0, appliedIds: [] };
 
     eligible.forEach((task) => {
       const target = cis.find((c) => c.id === task.ciId);
@@ -1880,15 +1988,6 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       });
       setAuditHistory((prev) => [auditEntry, ...prev]);
     });
-
-    const appliedIds = eligible.map((t) => t.id);
-    const appliedIdSet = new Set(appliedIds);
-
-    setDataQualityTasks((prev) =>
-      prev.map((t) =>
-        appliedIdSet.has(t.id) ? { ...t, status: "Applied", decidedAt: new Date().toISOString() } : t
-      )
-    );
 
     showToast(
       "success",

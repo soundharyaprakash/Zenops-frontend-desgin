@@ -2,6 +2,8 @@
 
 import React, { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import * as Popover from "@radix-ui/react-popover";
 import {
   Boxes,
   Award,
@@ -33,6 +35,13 @@ import {
   Cpu,
   Cloud,
   X,
+  Columns3,
+  ChevronLeft,
+  ChevronRight,
+  CheckSquare,
+  Square,
+  SlidersHorizontal,
+  ShieldCheck,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
@@ -63,6 +72,7 @@ import {
   RevenueFormulaPopover,
   getRevenueConfidenceMeta,
 } from "@/components/cmdb/services/RevenueFormulaPopover";
+import { ServiceDetailDrawer } from "@/components/cmdb/services/ServiceDetailDrawer";
 import { RevenueFigureSource } from "@/types/cmdb";
 import {
   TRUST_TARGET,
@@ -74,6 +84,7 @@ import {
 } from "@/lib/services/bands";
 
 export function BusinessServicesView() {
+  const router = useRouter();
   const { cis, relationships, activeTenant, showToast, updateCI, canEdit, session } = useCMDB();
   const { filteredCIsByLocation } = useLocationFilter();
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
@@ -137,9 +148,52 @@ export function BusinessServicesView() {
   const [bandFilter, setBandFilter] = useState<string>("All");
   const [statusFilter, setStatusFilter] = useState<string>("All");
   const [ownerFilter, setOwnerFilter] = useState<string>("All");
+  const [businessUnitFilter, setBusinessUnitFilter] = useState<string>("All");
+  const [envFilter, setEnvFilter] = useState<string>("All");
+  const [savedView, setSavedView] = useState<"all" | "my-tier0" | "below-target">("all");
   const [sortBy, setSortBy] = useState<"risk" | "score" | "revenue" | "tier" | "name">(
     "risk"
   );
+
+  // Table enterprise controls (Phase 3)
+  const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
+  const [groupBy, setGroupBy] = useState<"none" | "tier" | "businessUnit" | "owner" | "band">("none");
+  const [visibleColumns, setVisibleColumns] = useState<Record<string, boolean>>({
+    tier: true,
+    businessUnit: true,
+    environment: true,
+    trustScore: true,
+    targetStatus: true,
+    dependentCIs: true,
+    revenueRisk: true,
+    rtoRpo: true,
+    owners: true,
+    lifecycle: false,
+  });
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const [pageSize, setPageSize] = useState<number>(10);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [drawerServiceId, setDrawerServiceId] = useState<string | null>(null);
+
+  const drawerService = useMemo(
+    () => (drawerServiceId ? allServices.find((s) => s.id === drawerServiceId) || null : null),
+    [drawerServiceId, allServices]
+  );
+
+  // Clear stale selections on filter change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    searchQuery,
+    tierFilter,
+    bandFilter,
+    statusFilter,
+    ownerFilter,
+    businessUnitFilter,
+    envFilter,
+    sortBy,
+    groupBy,
+  ]);
 
   // Modal State for Dependent CIs breakdown & Valuation Edit (Phase 2 & 4)
   const [selectedServiceForModal, setSelectedServiceForModal] = useState<ServiceRecord | null>(null);
@@ -233,7 +287,7 @@ export function BusinessServicesView() {
     }
   };
 
-  // Unique owners list for filter dropdown
+  // Unique owners, business units & environments for filter dropdowns
   const uniqueOwners = useMemo(() => {
     const set = new Set<string>();
     allServices.forEach((s) => {
@@ -242,6 +296,58 @@ export function BusinessServicesView() {
     });
     return Array.from(set).sort();
   }, [allServices]);
+
+  const uniqueBusinessUnits = useMemo(() => {
+    const set = new Set<string>();
+    allServices.forEach((s) => {
+      if (s.businessUnit) set.add(s.businessUnit);
+    });
+    return Array.from(set).sort();
+  }, [allServices]);
+
+  const uniqueEnvironments = useMemo(() => {
+    const set = new Set<string>();
+    allServices.forEach((s) => {
+      if (s.environment) set.add(s.environment);
+    });
+    return Array.from(set).sort();
+  }, [allServices]);
+
+  const applySavedView = (view: "all" | "my-tier0" | "below-target") => {
+    setSavedView(view);
+    if (view === "all") {
+      setTierFilter("All");
+      setBandFilter("All");
+      setStatusFilter("All");
+      setOwnerFilter("All");
+      setBusinessUnitFilter("All");
+      setEnvFilter("All");
+      setSearchQuery("");
+      return;
+    }
+    if (view === "my-tier0") {
+      setTierFilter("0");
+      setBandFilter("All");
+      setStatusFilter("All");
+      setBusinessUnitFilter("All");
+      setEnvFilter("All");
+      const actorName = session?.name?.trim();
+      setOwnerFilter(actorName && uniqueOwners.includes(actorName) ? actorName : "All");
+      return;
+    }
+    if (view === "below-target") {
+      setTierFilter("All");
+      setBandFilter("__BELOW_TARGET__");
+      setStatusFilter("All");
+      setOwnerFilter("All");
+      setBusinessUnitFilter("All");
+      setEnvFilter("All");
+    }
+  };
+
+  const clearAllFilters = () => {
+    applySavedView("all");
+  };
 
   // Top Summary Strip Metrics (Single bands/target config + Display Currency)
   const summaryStrip = useMemo(() => {
@@ -316,13 +422,25 @@ export function BusinessServicesView() {
           return false;
         }
 
-        // Health band filter
-        if (bandFilter !== "All" && s.band.label !== bandFilter) {
+        // Health band filter (also supports saved view "__BELOW_TARGET__")
+        if (bandFilter === "__BELOW_TARGET__") {
+          if (!isBelowTarget(s.trustScore)) return false;
+        } else if (bandFilter !== "All" && s.band.label !== bandFilter) {
           return false;
         }
 
         // Status filter
         if (statusFilter !== "All" && s.operationalStatus !== statusFilter) {
+          return false;
+        }
+
+        // Business unit filter
+        if (businessUnitFilter !== "All" && s.businessUnit !== businessUnitFilter) {
+          return false;
+        }
+
+        // Environment filter
+        if (envFilter !== "All" && s.environment !== envFilter) {
           return false;
         }
 
@@ -363,10 +481,84 @@ export function BusinessServicesView() {
         }
         return 0;
       });
-  }, [allServices, searchQuery, tierFilter, bandFilter, statusFilter, ownerFilter, sortBy]);
+  }, [
+    allServices,
+    searchQuery,
+    tierFilter,
+    bandFilter,
+    statusFilter,
+    businessUnitFilter,
+    envFilter,
+    ownerFilter,
+    sortBy,
+    convertAmount,
+  ]);
 
-  // Export CSV (Priority 3, Item 11) - Exports only rows currently visible
-  const handleExportCSV = () => {
+  const totalPages = Math.max(1, Math.ceil(filteredServices.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedServices = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredServices.slice(start, start + pageSize);
+  }, [filteredServices, safePage, pageSize]);
+
+  const groupedServices = useMemo(() => {
+    if (groupBy === "none") {
+      return [{ groupLabel: null as string | null, items: paginatedServices }];
+    }
+    const groups = new Map<string, ServiceRecord[]>();
+    for (const s of filteredServices) {
+      const key =
+        groupBy === "tier"
+          ? s.tierLabel
+          : groupBy === "businessUnit"
+          ? s.businessUnit
+          : groupBy === "owner"
+          ? s.businessOwner.name
+          : s.band.label;
+      const list = groups.get(key) || [];
+      list.push(s);
+      groups.set(key, list);
+    }
+    return Array.from(groups.entries()).map(([groupLabel, items]) => ({ groupLabel, items }));
+  }, [groupBy, paginatedServices, filteredServices]);
+
+  const activeFilterChips = useMemo(() => {
+    const chips: { key: string; label: string; clear: () => void }[] = [];
+    if (searchQuery.trim()) {
+      chips.push({ key: "q", label: `Search: "${searchQuery.trim()}"`, clear: () => setSearchQuery("") });
+    }
+    if (tierFilter !== "All") {
+      chips.push({ key: "tier", label: `Tier: Tier ${tierFilter}`, clear: () => setTierFilter("All") });
+    }
+    if (bandFilter !== "All") {
+      chips.push({
+        key: "band",
+        label: `Band: ${bandFilter === "__BELOW_TARGET__" ? `Below Target (<${TRUST_TARGET})` : bandFilter}`,
+        clear: () => setBandFilter("All"),
+      });
+    }
+    if (businessUnitFilter !== "All") {
+      chips.push({
+        key: "bu",
+        label: `Business Unit: ${businessUnitFilter}`,
+        clear: () => setBusinessUnitFilter("All"),
+      });
+    }
+    if (envFilter !== "All") {
+      chips.push({ key: "env", label: `Environment: ${envFilter}`, clear: () => setEnvFilter("All") });
+    }
+    if (statusFilter !== "All") {
+      chips.push({ key: "status", label: `Status: ${statusFilter}`, clear: () => setStatusFilter("All") });
+    }
+    if (ownerFilter !== "All") {
+      chips.push({ key: "owner", label: `Owner: ${ownerFilter}`, clear: () => setOwnerFilter("All") });
+    }
+    return chips;
+  }, [searchQuery, tierFilter, bandFilter, businessUnitFilter, envFilter, statusFilter, ownerFilter]);
+
+  // Export CSV (Priority 3, Item 11) - Exports only rows currently visible (or selected)
+  const handleExportCSV = (overrideRows?: ServiceRecord[]) => {
+    const exportList = overrideRows && overrideRows.length > 0 ? overrideRows : filteredServices;
     try {
       const headers = [
         "Service ID",
@@ -396,7 +588,7 @@ export function BusinessServicesView() {
         "Operational Status",
       ];
 
-      const rows = filteredServices.map((s) => {
+      const rows = exportList.map((s) => {
         const revConv = s.revenueRisk.isKnown
           ? formatDisplayMoney(s.revenueRisk.sourceAmount, s.revenueRisk.sourceCurrency, {
               compact: false,
@@ -457,7 +649,7 @@ export function BusinessServicesView() {
       showToast(
         "success",
         "Services Catalog Exported",
-        `Exported spreadsheet of ${filteredServices.length} visible business services.`
+        `Exported spreadsheet of ${exportList.length} business service(s).`
       );
     } catch {
       showToast("error", "Export Failed", "Could not trigger CSV export.");
@@ -589,7 +781,7 @@ export function BusinessServicesView() {
           <Button
             variant="secondary"
             size="sm"
-            onClick={handleExportCSV}
+            onClick={() => handleExportCSV()}
             leftIcon={<Download className="w-3.5 h-3.5" />}
             className="border border-border/80 shadow-xs"
           >
@@ -762,144 +954,407 @@ export function BusinessServicesView() {
       </div>
 
       {/* ------------------------------------------------------------------- */}
-      {/* FILTER & SORT BAR (Priority 3, Item 11 & Priority 4, Item 13) */}
+      {/* FILTER, SAVED VIEWS & TABLE TOOLBAR */}
       {/* ------------------------------------------------------------------- */}
-      <Card className="p-3 sm:p-4 bg-surface border-border shadow-xs">
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+      <Card className="p-3 sm:p-4 bg-surface border-border shadow-xs space-y-3">
+        {/* Saved Views + Quick Filter Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border/50">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted mr-1">
+              Views:
+            </span>
+            <button
+              type="button"
+              onClick={() => applySavedView("all")}
+              className={cn(
+                "px-2.5 py-1 rounded-md font-medium border transition-colors",
+                savedView === "all" && activeFilterChips.length === 0
+                  ? "bg-primary text-white border-primary"
+                  : "bg-sunken hover:bg-border/50 text-text-secondary border-border"
+              )}
+            >
+              All Services ({allServices.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => applySavedView("my-tier0")}
+              className={cn(
+                "px-2.5 py-1 rounded-md font-medium border transition-colors",
+                savedView === "my-tier0"
+                  ? "bg-primary text-white border-primary"
+                  : "bg-sunken hover:bg-border/50 text-text-secondary border-border"
+              )}
+            >
+              My Tier 0 services
+            </button>
+            <button
+              type="button"
+              onClick={() => applySavedView("below-target")}
+              className={cn(
+                "px-2.5 py-1 rounded-md font-medium border transition-colors",
+                savedView === "below-target"
+                  ? "bg-primary text-white border-primary"
+                  : "bg-sunken hover:bg-border/50 text-text-secondary border-border"
+              )}
+            >
+              Below target ({summaryStrip.belowTargetCount})
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 text-[11px] text-text-muted font-mono">
+            <span>
+              Showing {filteredServices.length} of {allServices.length}
+            </span>
+          </div>
+        </div>
+
+        {/* Main Toolbar */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           {/* Search Box */}
           <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
             <input
               type="text"
-              placeholder="Search services by name, ID, owner, or description..."
+              placeholder="Search services by name, ID, owner, BU, capability..."
+              aria-label="Search business services"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSavedView("all");
+                setSearchQuery(e.target.value);
+              }}
               className="w-full pl-9 pr-3 py-1.5 text-xs bg-sunken rounded-md border border-border focus:outline-none focus:ring-1 focus:ring-primary text-text-default"
             />
           </div>
 
-          {/* Filters & Toggles */}
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            {/* Tier Filter */}
-            <select
-              value={tierFilter}
-              onChange={(e) => setTierFilter(e.target.value)}
-              className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
-            >
-              <option value="All">All Tiers</option>
-              <option value="0">Tier 0 (Mission Critical)</option>
-              <option value="1">Tier 1 (High)</option>
-              <option value="2">Tier 2 (Medium)</option>
-              <option value="3">Tier 3 (Low)</option>
-            </select>
+          {/* Tier Filter */}
+          <select
+            aria-label="Filter by Tier"
+            value={tierFilter}
+            onChange={(e) => {
+              setSavedView("all");
+              setTierFilter(e.target.value);
+            }}
+            className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
+          >
+            <option value="All">All Tiers</option>
+            <option value="0">Tier 0 (Mission Critical)</option>
+            <option value="1">Tier 1 (High)</option>
+            <option value="2">Tier 2 (Medium)</option>
+            <option value="3">Tier 3 (Low)</option>
+          </select>
 
-            {/* Health Band Filter */}
-            <select
-              value={bandFilter}
-              onChange={(e) => setBandFilter(e.target.value)}
-              className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
-            >
-              <option value="All">All Health Bands</option>
-              <option value={HEALTH_BANDS.HEALTHY.label}>
-                {HEALTH_BANDS.HEALTHY.label} (&ge;{HEALTH_BANDS.HEALTHY.min})
+          {/* Health Band Filter */}
+          <select
+            aria-label="Filter by Health Band"
+            value={bandFilter}
+            onChange={(e) => {
+              setSavedView("all");
+              setBandFilter(e.target.value);
+            }}
+            className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
+          >
+            <option value="All">All Health Bands</option>
+            <option value="__BELOW_TARGET__">Below Target (&lt;{TRUST_TARGET})</option>
+            <option value={HEALTH_BANDS.HEALTHY.label}>
+              {HEALTH_BANDS.HEALTHY.label} (&ge;{HEALTH_BANDS.HEALTHY.min})
+            </option>
+            <option value={HEALTH_BANDS.AT_RISK.label}>
+              {HEALTH_BANDS.AT_RISK.label} ({HEALTH_BANDS.AT_RISK.rangeLabel})
+            </option>
+            <option value={HEALTH_BANDS.CRITICAL.label}>
+              {HEALTH_BANDS.CRITICAL.label} (&lt;{HEALTH_BANDS.AT_RISK.min})
+            </option>
+          </select>
+
+          {/* Owner Filter */}
+          <select
+            aria-label="Filter by Owner"
+            value={ownerFilter}
+            onChange={(e) => {
+              setSavedView("all");
+              setOwnerFilter(e.target.value);
+            }}
+            className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary max-w-[150px] truncate"
+          >
+            <option value="All">All Owners</option>
+            {uniqueOwners.map((owner) => (
+              <option key={owner} value={owner}>
+                {owner}
               </option>
-              <option value={HEALTH_BANDS.AT_RISK.label}>
-                {HEALTH_BANDS.AT_RISK.label} ({HEALTH_BANDS.AT_RISK.rangeLabel})
+            ))}
+          </select>
+
+          {/* Business Unit Filter */}
+          <select
+            aria-label="Filter by Business Unit"
+            value={businessUnitFilter}
+            onChange={(e) => setBusinessUnitFilter(e.target.value)}
+            className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary max-w-[155px] truncate"
+          >
+            <option value="All">All Business Units</option>
+            {uniqueBusinessUnits.map((bu) => (
+              <option key={bu} value={bu}>
+                {bu}
               </option>
-              <option value={HEALTH_BANDS.CRITICAL.label}>
-                {HEALTH_BANDS.CRITICAL.label} (&lt;{HEALTH_BANDS.AT_RISK.min})
+            ))}
+          </select>
+
+          {/* Environment Filter */}
+          <select
+            aria-label="Filter by Environment"
+            value={envFilter}
+            onChange={(e) => setEnvFilter(e.target.value)}
+            className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
+          >
+            <option value="All">All Environments</option>
+            {uniqueEnvironments.map((env) => (
+              <option key={env} value={env}>
+                {env}
               </option>
-            </select>
+            ))}
+          </select>
 
-            {/* Owner Filter */}
-            <select
-              value={ownerFilter}
-              onChange={(e) => setOwnerFilter(e.target.value)}
-              className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary max-w-[150px] truncate"
+          {/* Operational Status Filter */}
+          <select
+            aria-label="Filter by Operational Status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
+          >
+            <option value="All">All Statuses</option>
+            <option value="Operational">Operational</option>
+            <option value="Degraded">Degraded</option>
+            <option value="Maintenance">Maintenance</option>
+            <option value="Offline">Offline</option>
+          </select>
+
+          {/* Sort Dropdown */}
+          <select
+            aria-label="Sort services"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs font-semibold text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
+          >
+            <option value="risk">Sort: Risk (default)</option>
+            <option value="score">Sort: Trust Score</option>
+            <option value="revenue">Sort: Revenue exposure</option>
+            <option value="tier">Sort: Tier</option>
+            <option value="name">Sort: Name</option>
+          </select>
+
+          {/* Global Currency Selector & Compact/Full Toggle */}
+          <CurrencySelector />
+          <div className="inline-flex rounded-md border border-border bg-sunken p-0.5 select-none">
+            <button
+              type="button"
+              onClick={() => setCompactNumbers(false)}
+              className={cn(
+                "px-2 py-1 rounded text-[11px] font-medium transition-all",
+                !compactNumbers
+                  ? "bg-surface text-primary shadow-xs font-semibold"
+                  : "text-text-muted hover:text-text-default"
+              )}
+              title="Full currency precision"
             >
-              <option value="All">All Owners</option>
-              {uniqueOwners.map((owner) => (
-                <option key={owner} value={owner}>
-                  {owner}
-                </option>
-              ))}
-            </select>
-
-            {/* Sort Dropdown (Item 6) */}
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="bg-sunken border border-border rounded-md px-2.5 py-1.5 text-xs font-semibold text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
+              Full
+            </button>
+            <button
+              type="button"
+              onClick={() => setCompactNumbers(true)}
+              className={cn(
+                "px-2 py-1 rounded text-[11px] font-medium transition-all",
+                compactNumbers
+                  ? "bg-surface text-primary shadow-xs font-semibold"
+                  : "text-text-muted hover:text-text-default"
+              )}
+              title="Compact K/M/Cr display"
             >
-              <option value="risk">Sort: Risk (default)</option>
-              <option value="score">Sort: Trust Score</option>
-              <option value="revenue">Sort: Revenue exposure</option>
-              <option value="tier">Sort: Tier</option>
-              <option value="name">Sort: Name</option>
+              Compact
+            </button>
+          </div>
+
+          {/* Group By Selector */}
+          {viewMode === "table" && (
+            <select
+              aria-label="Group table rows by"
+              value={groupBy}
+              onChange={(e) => setGroupBy(e.target.value as any)}
+              className="bg-sunken border border-border rounded-md px-2 py-1.5 text-xs text-text-default focus:outline-none focus:ring-1 focus:ring-primary"
+            >
+              <option value="none">Group: None</option>
+              <option value="tier">Group: Tier</option>
+              <option value="businessUnit">Group: Business unit</option>
+              <option value="owner">Group: Owner</option>
+              <option value="band">Group: Band</option>
             </select>
+          )}
 
-            {/* Global Currency Selector & Compact/Full Toggle */}
-            <CurrencySelector />
-            <div className="inline-flex rounded-md border border-border bg-sunken p-0.5 select-none">
+          {/* Density & Column Chooser (Table mode) */}
+          {viewMode === "table" && (
+            <>
               <button
                 type="button"
-                onClick={() => setCompactNumbers(false)}
-                className={cn(
-                  "px-2 py-1 rounded text-[11px] font-medium transition-all",
-                  !compactNumbers
-                    ? "bg-surface text-primary shadow-xs font-semibold"
-                    : "text-text-muted hover:text-text-default"
-                )}
-                title="Full currency precision"
+                onClick={() => setDensity(density === "comfortable" ? "compact" : "comfortable")}
+                className="px-2.5 py-1.5 rounded-md border border-border bg-sunken hover:bg-border/40 text-xs font-medium text-text-secondary"
+                title="Toggle table row density"
               >
-                Full
+                {density === "compact" ? "Dense" : "Comfy"}
               </button>
-              <button
-                type="button"
-                onClick={() => setCompactNumbers(true)}
-                className={cn(
-                  "px-2 py-1 rounded text-[11px] font-medium transition-all",
-                  compactNumbers
-                    ? "bg-surface text-primary shadow-xs font-semibold"
-                    : "text-text-muted hover:text-text-default"
-                )}
-                title="Compact K/M/Cr display"
-              >
-                Compact
-              </button>
-            </div>
 
-            {/* View Mode Toggle: Cards vs Table (G9: Persisted in localStorage) */}
-            <div className="inline-flex rounded-md border border-border bg-sunken p-0.5 select-none ml-auto">
-              <button
-                type="button"
-                onClick={() => handleSetViewMode("cards")}
-                className={cn(
-                  "p-1.5 rounded flex items-center gap-1 font-medium transition-all",
-                  viewMode === "cards"
-                    ? "bg-surface text-primary shadow-xs font-semibold"
-                    : "text-text-muted hover:text-text-default"
-                )}
-                title="Cards view"
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSetViewMode("table")}
-                className={cn(
-                  "p-1.5 rounded flex items-center gap-1 font-medium transition-all",
-                  viewMode === "table"
-                    ? "bg-surface text-primary shadow-xs font-semibold"
-                    : "text-text-muted hover:text-text-default"
-                )}
-                title="Compact table view"
-              >
-                <List className="w-3.5 h-3.5" />
-              </button>
-            </div>
+              <Popover.Root>
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Choose table columns"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-border bg-sunken hover:bg-border/40 text-xs font-medium text-text-secondary"
+                  >
+                    <Columns3 className="w-3.5 h-3.5" />
+                    <span>Columns</span>
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    align="end"
+                    sideOffset={6}
+                    className="z-50 w-52 rounded-card border border-border bg-surface text-default shadow-dropdown p-2.5 text-xs space-y-1.5"
+                  >
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted pb-1 border-b border-border/60">
+                      Visible Columns
+                    </p>
+                    {[
+                      { id: "tier", label: "Tier" },
+                      { id: "businessUnit", label: "Business Unit" },
+                      { id: "environment", label: "Environment" },
+                      { id: "trustScore", label: "Trust Score & Trend" },
+                      { id: "targetStatus", label: "Target Status" },
+                      { id: "dependentCIs", label: "Dependent CIs" },
+                      { id: "revenueRisk", label: "Revenue Risk" },
+                      { id: "rtoRpo", label: "RTO / RPO" },
+                      { id: "owners", label: "Owners (Biz / Tech)" },
+                      { id: "lifecycle", label: "Lifecycle & Support" },
+                    ].map((col) => (
+                      <label
+                        key={col.id}
+                        className="flex items-center gap-2 cursor-pointer py-0.5 text-text-default hover:text-primary"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(visibleColumns[col.id])}
+                          onChange={(e) =>
+                            setVisibleColumns((prev) => ({
+                              ...prev,
+                              [col.id]: e.target.checked,
+                            }))
+                          }
+                          className="rounded border-border text-primary"
+                        />
+                        <span>{col.label}</span>
+                      </label>
+                    ))}
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+            </>
+          )}
+
+          {/* View Mode Toggle: Cards vs Table */}
+          <div className="inline-flex rounded-md border border-border bg-sunken p-0.5 select-none ml-auto">
+            <button
+              type="button"
+              onClick={() => handleSetViewMode("cards")}
+              aria-label="Cards view"
+              className={cn(
+                "p-1.5 rounded flex items-center gap-1 font-medium transition-all",
+                viewMode === "cards"
+                  ? "bg-surface text-primary shadow-xs font-semibold"
+                  : "text-text-muted hover:text-text-default"
+              )}
+              title="Cards view"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSetViewMode("table")}
+              aria-label="Table view"
+              className={cn(
+                "p-1.5 rounded flex items-center gap-1 font-medium transition-all",
+                viewMode === "table"
+                  ? "bg-surface text-primary shadow-xs font-semibold"
+                  : "text-text-muted hover:text-text-default"
+              )}
+              title="Enterprise table view"
+            >
+              <List className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
+
+        {/* Active Filter Chips */}
+        {activeFilterChips.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/50 text-xs">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted mr-1">
+              Active filters:
+            </span>
+            {activeFilterChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={chip.clear}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 text-[11px] font-medium hover:bg-primary/15"
+              >
+                <span>{chip.label}</span>
+                <X className="w-3 h-3" />
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="text-[11px] font-semibold text-text-muted hover:text-text-default ml-1 underline"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+
+        {/* Multi-Select Bulk Actions Bar */}
+        {selectedServiceIds.length > 0 && (
+          <div className="p-2.5 rounded-md bg-sunken/80 border border-border flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <Lozenge appearance="bold" variant="info" size="xs">
+                {selectedServiceIds.length} Selected
+              </Lozenge>
+              <span className="text-text-secondary">
+                Bulk governance &amp; spreadsheet export actions
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                size="xs"
+                variant="primary"
+                leftIcon={<ShieldCheck className="w-3.5 h-3.5" />}
+                onClick={() => router.push("/attestation-campaigns")}
+              >
+                Request attestation
+              </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                leftIcon={<Download className="w-3.5 h-3.5" />}
+                onClick={() =>
+                  handleExportCSV(
+                    filteredServices.filter((s) => selectedServiceIds.includes(s.id))
+                  )
+                }
+              >
+                Export selected
+              </Button>
+              <Button size="xs" variant="outline" onClick={() => setSelectedServiceIds([])}>
+                Clear
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* ------------------------------------------------------------------- */}
@@ -989,9 +1444,9 @@ export function BusinessServicesView() {
                       </div>
                     </div>
 
-                    {/* Score as of timestamp & Health Band + Target Status (Item 1 & Item 7) */}
+                      {/* Score as of timestamp & Health Band + Target Status */}
                     <div className="pt-1.5 flex items-center justify-between text-[10px] text-text-muted border-t border-border/40 mt-2">
-                      <span>As of: {svc.scoreAsOf}</span>
+                      <span>Score as of: {svc.scoreAsOf.slice(0, 10)}</span>
                       <div className="flex items-center gap-1.5">
                         <Lozenge
                           appearance={belowTarget ? "bold" : "subtle"}
@@ -1000,19 +1455,19 @@ export function BusinessServicesView() {
                         >
                           {svc.targetStatus.label}
                         </Lozenge>
-                        <Lozenge
-                          appearance="subtle"
-                          variant={svc.band.lozengeVariant}
-                          size="xs"
+                        <button
+                          type="button"
+                          onClick={() => setDrawerServiceId(svc.id)}
+                          className="text-primary font-semibold hover:underline"
                         >
-                          {svc.band.label}
-                        </Lozenge>
+                          Inspect
+                        </button>
                       </div>
                     </div>
                   </CardHeader>
 
                   <CardContent className="space-y-3.5 text-xs px-4 sm:px-5">
-                    {/* Owner Warning for Tier 0-1 services if missing (Priority 3, Item 12) */}
+                    {/* Owner Warning for Tier 0-1 services if missing */}
                     {svc.hasOwnerWarning && (
                       <div className="p-2 rounded bg-warning/10 border border-warning/30 flex items-center gap-2 text-warning font-semibold text-[11px]">
                         <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
@@ -1020,14 +1475,27 @@ export function BusinessServicesView() {
                       </div>
                     )}
 
+                    {/* Business Unit & Capability */}
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-text-secondary">
+                      <span className="truncate">
+                        BU: <strong className="text-text-default">{svc.businessUnit}</strong>
+                      </span>
+                      <span className="truncate text-text-muted">{svc.businessCapability}</span>
+                    </div>
+
                     {/* Operational & Risk Matrix */}
                     <div className="grid grid-cols-2 gap-2.5 p-3 rounded-md bg-sunken border border-border/60 text-xs">
-                      {/* RTO & RPO with consistent units (Priority 4, Item 14) */}
-                      <div>
-                        <span className="text-text-muted text-[11px] block">RTO / RPO</span>
-                        <span className="font-semibold text-text-default">
-                          {svc.rtoFormatted} / {svc.rpoFormatted}
-                        </span>
+                      {/* RTO & RPO as two labelled values */}
+                      <div className="space-y-0.5">
+                        <span className="text-text-muted text-[11px] block">Recovery Targets</span>
+                        <div className="font-semibold font-mono text-text-default text-[11px]">
+                          <span className="text-text-muted font-sans">RTO: </span>
+                          {svc.rtoFormatted}
+                        </div>
+                        <div className="font-semibold font-mono text-text-default text-[11px]">
+                          <span className="text-text-muted font-sans">RPO: </span>
+                          {svc.rpoFormatted}
+                        </div>
                       </div>
 
                       {/* Revenue Risk & Exposure with Formula Popover & Provenance */}
@@ -1080,32 +1548,40 @@ export function BusinessServicesView() {
                         )}
                       </div>
 
-                      {/* Business Owner (Priority 3, Item 12 & Item 4: triggers at >=2 services) */}
+                      {/* Business Owner */}
                       <div>
                         <span className="text-text-muted text-[11px] block">Business Owner</span>
                         <div className="font-medium text-text-default truncate">
                           <span>{svc.businessOwner.name}</span>
-                          {bizCount >= 2 && (
-                            <span className="text-[10px] text-primary font-bold ml-1">
-                              (owns {bizCount} services)
+                          {bizCount > 3 ? (
+                            <span className="text-[10px] text-warning font-bold ml-1">
+                              (concentration: {bizCount})
                             </span>
-                          )}
+                          ) : bizCount >= 2 ? (
+                            <span className="text-[10px] text-primary font-bold ml-1">
+                              (owns {bizCount})
+                            </span>
+                          ) : null}
                         </div>
                         <span className="text-[10px] text-text-muted truncate block">
                           {svc.businessOwner.team}
                         </span>
                       </div>
 
-                      {/* Technical Owner (Priority 3, Item 12 & Item 4: triggers at >=2 services) */}
+                      {/* Service / Technical Owner */}
                       <div>
-                        <span className="text-text-muted text-[11px] block">Technical Owner</span>
+                        <span className="text-text-muted text-[11px] block">Service Owner</span>
                         <div className="font-medium text-text-default truncate">
                           <span>{svc.technicalOwner.name}</span>
-                          {techCount >= 2 && (
-                            <span className="text-[10px] text-primary font-bold ml-1">
-                              (owns {techCount} services)
+                          {techCount > 3 ? (
+                            <span className="text-[10px] text-warning font-bold ml-1">
+                              (concentration: {techCount})
                             </span>
-                          )}
+                          ) : techCount >= 2 ? (
+                            <span className="text-[10px] text-primary font-bold ml-1">
+                              (owns {techCount})
+                            </span>
+                          ) : null}
                         </div>
                         <span className="text-[10px] text-text-muted truncate block">
                           {svc.technicalOwner.team}
@@ -1184,16 +1660,16 @@ export function BusinessServicesView() {
                         <span>Attested: <strong className="text-text-default font-mono">{svc.liveContext.lastAttestationDate}</strong></span>
                       </div>
 
-                      {/* Small Score Trendline SVG Sparkline */}
+                      {/* 8-Point Score Trendline SVG Sparkline */}
                       <div className="flex items-center gap-1">
                         <span className="text-[9px]">Trend:</span>
-                        <svg width="40" height="14" className="overflow-visible">
+                        <svg width="56" height="14" className="overflow-visible" aria-label="Score trend">
                           <polyline
                             fill="none"
                             stroke={svc.band.color}
                             strokeWidth="1.5"
                             points={svc.liveContext.scoreTrend
-                              .map((val, i) => `${i * 12},${14 - ((val - 40) / 60) * 12}`)
+                              .map((val, i) => `${i * 7},${14 - ((val - 40) / 60) * 12}`)
                               .join(" ")}
                           />
                         </svg>
@@ -1242,232 +1718,440 @@ export function BusinessServicesView() {
         </div>
       ) : (
         /* ------------------------------------------------------------------- */
-        /* COMPACT TABLE VIEW (Priority 4, Item 13) */
+        /* ENTERPRISE TABLE VIEW (Sticky Header, Group By, Density, Pagination) */
         /* ------------------------------------------------------------------- */
-        <Card className="bg-surface border-border shadow-card overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left divide-y divide-border/60">
-              <thead className="bg-sunken text-text-muted uppercase text-[10px] font-semibold tracking-wider">
-                <tr>
-                  <th className="px-4 py-3">Service Name & ID</th>
-                  <th className="px-3 py-3">Tier</th>
-                  <th className="px-3 py-3">Environment</th>
-                  <th className="px-3 py-3">Trust Score</th>
-                  <th className="px-3 py-3">Target Status</th>
-                  <th className="px-3 py-3">Dependent CIs</th>
-                  <th className="px-3 py-3">Revenue Risk</th>
-                  <th className="px-3 py-3">RTO / RPO</th>
-                  <th className="px-3 py-3">Owners (Biz / Tech)</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/40">
-                {filteredServices.map((svc) => {
-                  const belowTarget = isBelowTarget(svc.trustScore);
-                  const bizCount = ownerCounts.get(svc.businessOwner.name) || 0;
-                  const techCount = ownerCounts.get(svc.technicalOwner.name) || 0;
-                  const revDisplay = svc.revenueRisk.isKnown
-                    ? formatDisplayMoney(svc.revenueRisk.sourceAmount, svc.revenueRisk.sourceCurrency, {
-                        unit: "hr",
-                      })
-                    : null;
-                  const rtoDisplay =
-                    svc.revenueRisk.isKnown && svc.rtoExposure !== null
-                      ? formatDisplayMoney(svc.rtoExposure, svc.revenueRisk.sourceCurrency)
-                      : null;
-
-                  return (
-                    <tr
-                      key={svc.id}
-                      className={cn(
-                        "hover:bg-sunken/60 transition-colors",
-                        belowTarget && "bg-warning/[0.02]"
-                      )}
-                    >
-                      {/* Name & ID */}
-                      <td className="px-4 py-3 font-medium text-text-default">
-                        <div className="space-y-0.5">
-                          <p className="font-semibold text-text-default truncate max-w-[200px]">
-                            {svc.canonicalName}
-                          </p>
-                          <span className="font-mono text-[10px] text-text-muted">{svc.id}</span>
-                        </div>
-                      </td>
-
-                      {/* Tier (Item 5) */}
-                      <td className="px-3 py-3">
-                        <Lozenge
-                          appearance="bold"
-                          variant={svc.tier === 0 ? "danger" : svc.tier === 1 ? "warning" : "info"}
-                          size="xs"
-                        >
-                          {svc.tierLabel}
-                        </Lozenge>
-                      </td>
-
-                      {/* Environment (Item 5) */}
-                      <td className="px-3 py-3">
-                        <span className="text-[11px] font-medium text-text-secondary bg-sunken px-2 py-0.5 rounded border border-border/60">
-                          {svc.environment}
-                        </span>
-                      </td>
-
-                      {/* Trust Score & Health Band (Priority 1, Item 4) */}
-                      <td className="px-3 py-3">
-                        <div className="flex items-center gap-2">
-                          <TrustScoreRing score={svc.trustScore} size="sm" showLabel={false} />
-                          <div>
-                            <span className="font-mono font-bold text-text-default block">
-                              {svc.trustScore}%
-                            </span>
-                            <Lozenge
-                              appearance="bold"
-                              variant={svc.band.lozengeVariant}
-                              size="xs"
-                            >
-                              {svc.band.label}
-                            </Lozenge>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Target Status (Item 1) */}
-                      <td className="px-3 py-3">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <Lozenge
-                            appearance={belowTarget ? "bold" : "subtle"}
-                            variant={svc.targetStatus.variant}
-                            size="xs"
-                          >
-                            {svc.targetStatus.label}
-                          </Lozenge>
-                          <Lozenge
-                            appearance="subtle"
-                            variant={svc.band.lozengeVariant}
-                            size="xs"
-                          >
-                            {svc.band.label}
-                          </Lozenge>
-                        </div>
-                      </td>
-
-                      {/* Dependent CIs Clickable (Priority 4, Item 18) */}
-                      <td className="px-3 py-3">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedServiceForModal(svc)}
-                          className="font-mono font-semibold text-primary hover:underline"
-                        >
-                          {svc.ciCount} CIs
-                        </button>
-                      </td>
-
-                      {/* Revenue Risk */}
-                      <td className="px-3 py-3">
-                        {!canViewRevenue ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-text-muted">
-                            <Lock className="w-3 h-3" /> Restricted
-                          </span>
-                        ) : revDisplay ? (
-                          <div>
-                            <div className="flex items-center gap-1">
-                              <span className="font-mono font-semibold text-warning">
-                                {revDisplay.formatted}
-                              </span>
-                              <RevenueFormulaPopover service={svc} />
-                            </div>
-                            {!revDisplay.rateAvailable && (
-                              <Lozenge appearance="subtle" variant="warning" size="xs" className="my-0.5">
-                                Rate unavailable
-                              </Lozenge>
-                            )}
-                            <span className="text-[10px] text-text-muted block">
-                              {rtoDisplay
-                                ? `${rtoDisplay.formatted} over RTO`
-                                : svc.rtoMinutes === null
-                                ? "RTO not set"
-                                : "Exposure unavailable"}
-                            </span>
-                            {revDisplay.caption && (
-                              <span
-                                className="text-[10px] text-text-muted block truncate max-w-[200px]"
-                                title={revDisplay.caption}
-                              >
-                                {revDisplay.caption}
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <div>
-                            <span className="font-semibold text-text-muted block">Not declared</span>
-                            <button
-                              type="button"
-                              onClick={() => handleRequestRevenueFromOwner(svc)}
-                              className="text-[10px] font-semibold text-primary hover:underline"
-                            >
-                              Request value from owner
-                            </button>
-                          </div>
-                        )}
-                      </td>
-
-                      {/* RTO / RPO */}
-                      <td className="px-3 py-3 font-mono">
-                        {svc.rtoFormatted} / {svc.rpoFormatted}
-                      </td>
-
-                      {/* Owners (Item 4: triggers at >=2 services) */}
-                      <td className="px-3 py-3">
-                        <div className="space-y-0.5 max-w-[180px] text-[11px]">
-                          <div className="truncate">
-                            <span className="text-text-muted">Biz: </span>
-                            <span className="font-medium text-text-default">
-                              {svc.businessOwner.name}
-                            </span>
-                            {bizCount >= 2 && (
-                              <span className="text-[10px] text-primary font-bold ml-1">
-                                (owns {bizCount})
-                              </span>
-                            )}
-                          </div>
-                          <div className="truncate">
-                            <span className="text-text-muted">Tech: </span>
-                            <span className="font-medium text-text-default">
-                              {svc.technicalOwner.name}
-                            </span>
-                            {techCount >= 2 && (
-                              <span className="text-[10px] text-primary font-bold ml-1">
-                                (owns {techCount})
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Actions */}
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Link href={`/relationships?ci=${svc.id}`} title="Open impact map">
-                            <Button size="xs" variant="secondary" className="border border-border">
-                              Map
-                            </Button>
-                          </Link>
-                          {belowTarget && (
-                            <Link href="/data-quality" title="Review data quality tasks">
-                              <Button size="xs" variant="primary">
-                                Remediate
-                              </Button>
-                            </Link>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        <div className="space-y-3">
+          {/* Responsive mobile list under md */}
+          <div className="grid grid-cols-1 gap-3 md:hidden">
+            {paginatedServices.map((svc) => {
+              const revDisplay = svc.revenueRisk.isKnown
+                ? formatDisplayMoney(svc.revenueRisk.sourceAmount, svc.revenueRisk.sourceCurrency, {
+                    unit: "hr",
+                  })
+                : null;
+              return (
+                <Card
+                  key={svc.id}
+                  onClick={() => setDrawerServiceId(svc.id)}
+                  className="p-3.5 bg-surface border-border space-y-2 cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-sm truncate">{svc.canonicalName}</p>
+                      <span className="text-[11px] text-text-muted font-mono">
+                        {svc.id} &middot; {svc.tierLabel} &middot; {svc.businessUnit}
+                      </span>
+                    </div>
+                    <Lozenge appearance="bold" variant={svc.band.lozengeVariant} size="xs">
+                      {svc.trustScore}% {svc.band.label}
+                    </Lozenge>
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-text-secondary">
+                    <span>{svc.ciCount} CIs</span>
+                    <span className="font-mono font-semibold text-warning">
+                      {!canViewRevenue
+                        ? "Restricted"
+                        : revDisplay
+                        ? revDisplay.formatted
+                        : "Not declared"}
+                    </span>
+                  </div>
+                </Card>
+              );
+            })}
           </div>
-        </Card>
+
+          {/* Desktop Enterprise Table */}
+          <Card className="hidden md:block bg-surface border-border shadow-card overflow-hidden">
+            <div className="overflow-x-auto max-h-[680px]">
+              <table className="w-full text-xs text-left divide-y divide-border/60">
+                <thead className="sticky top-0 z-10 bg-sunken text-text-muted uppercase text-[10px] font-semibold tracking-wider shadow-2xs">
+                  <tr>
+                    <th className="pl-3 pr-1 py-3 w-8">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible services"
+                        checked={
+                          paginatedServices.length > 0 &&
+                          paginatedServices.every((s) => selectedServiceIds.includes(s.id))
+                        }
+                        onChange={(e) => {
+                          const ids = paginatedServices.map((s) => s.id);
+                          if (e.target.checked) {
+                            setSelectedServiceIds((prev) => Array.from(new Set([...prev, ...ids])));
+                          } else {
+                            setSelectedServiceIds((prev) => prev.filter((id) => !ids.includes(id)));
+                          }
+                        }}
+                        className="rounded border-border text-primary cursor-pointer"
+                      />
+                    </th>
+                    <th className="px-3 py-3">Service Name &amp; ID</th>
+                    {visibleColumns.tier && <th className="px-3 py-3">Tier</th>}
+                    {visibleColumns.businessUnit && <th className="px-3 py-3">Business Unit</th>}
+                    {visibleColumns.environment && <th className="px-3 py-3">Environment</th>}
+                    {visibleColumns.trustScore && <th className="px-3 py-3">Trust Score</th>}
+                    {visibleColumns.targetStatus && <th className="px-3 py-3">Target Status</th>}
+                    {visibleColumns.dependentCIs && <th className="px-3 py-3">Dependent CIs</th>}
+                    {visibleColumns.revenueRisk && <th className="px-3 py-3">Revenue Risk</th>}
+                    {visibleColumns.rtoRpo && <th className="px-3 py-3">RTO / RPO</th>}
+                    {visibleColumns.owners && <th className="px-3 py-3">Owners (Biz / Service)</th>}
+                    {visibleColumns.lifecycle && <th className="px-3 py-3">Lifecycle &amp; Support</th>}
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/40">
+                  {groupedServices.map((group) => (
+                    <React.Fragment key={group.groupLabel || "__all"}>
+                      {group.groupLabel && (
+                        <tr className="bg-sunken/80">
+                          <td
+                            colSpan={13}
+                            className="px-4 py-1.5 text-[11px] font-bold text-text-default uppercase tracking-wider"
+                          >
+                            {group.groupLabel} ({group.items.length})
+                          </td>
+                        </tr>
+                      )}
+                      {group.items.map((svc) => {
+                        const belowTarget = isBelowTarget(svc.trustScore);
+                        const bizCount = ownerCounts.get(svc.businessOwner.name) || 0;
+                        const techCount = ownerCounts.get(svc.technicalOwner.name) || 0;
+                        const isSelected = selectedServiceIds.includes(svc.id);
+                        const padY = density === "compact" ? "py-1.5" : "py-3";
+                        const revDisplay = svc.revenueRisk.isKnown
+                          ? formatDisplayMoney(
+                              svc.revenueRisk.sourceAmount,
+                              svc.revenueRisk.sourceCurrency,
+                              { unit: "hr" }
+                            )
+                          : null;
+                        const rtoDisplay =
+                          svc.revenueRisk.isKnown && svc.rtoExposure !== null
+                            ? formatDisplayMoney(svc.rtoExposure, svc.revenueRisk.sourceCurrency)
+                            : null;
+
+                        return (
+                          <tr
+                            key={svc.id}
+                            onClick={() => setDrawerServiceId(svc.id)}
+                            className={cn(
+                              "hover:bg-sunken/60 transition-colors cursor-pointer",
+                              belowTarget && "bg-warning/[0.02]",
+                              isSelected && "bg-primary/5"
+                            )}
+                          >
+                            <td className={cn("pl-3 pr-1", padY)} onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${svc.canonicalName}`}
+                                checked={isSelected}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedServiceIds((prev) => [...prev, svc.id]);
+                                  } else {
+                                    setSelectedServiceIds((prev) =>
+                                      prev.filter((id) => id !== svc.id)
+                                    );
+                                  }
+                                }}
+                                className="rounded border-border text-primary cursor-pointer"
+                              />
+                            </td>
+
+                            {/* Name & ID */}
+                            <td className={cn("px-3 font-medium text-text-default", padY)}>
+                              <div className="space-y-0.5">
+                                <p className="font-semibold text-text-default truncate max-w-[190px]">
+                                  {svc.canonicalName}
+                                </p>
+                                <span className="font-mono text-[10px] text-text-muted">
+                                  {svc.id}
+                                </span>
+                              </div>
+                            </td>
+
+                            {visibleColumns.tier && (
+                              <td className={cn("px-3", padY)}>
+                                <Lozenge
+                                  appearance="bold"
+                                  variant={
+                                    svc.tier === 0 ? "danger" : svc.tier === 1 ? "warning" : "info"
+                                  }
+                                  size="xs"
+                                >
+                                  {svc.tierLabel}
+                                </Lozenge>
+                              </td>
+                            )}
+
+                            {visibleColumns.businessUnit && (
+                              <td className={cn("px-3", padY)}>
+                                <span className="font-medium text-text-default block truncate max-w-[140px]">
+                                  {svc.businessUnit}
+                                </span>
+                                <span className="text-[10px] text-text-muted block truncate max-w-[140px]">
+                                  {svc.businessCapability}
+                                </span>
+                              </td>
+                            )}
+
+                            {visibleColumns.environment && (
+                              <td className={cn("px-3", padY)}>
+                                <span className="text-[11px] font-medium text-text-secondary bg-sunken px-2 py-0.5 rounded border border-border/60">
+                                  {svc.environment}
+                                </span>
+                              </td>
+                            )}
+
+                            {visibleColumns.trustScore && (
+                              <td className={cn("px-3", padY)}>
+                                <div className="flex items-center gap-2">
+                                  <TrustScoreRing
+                                    score={svc.trustScore}
+                                    size="sm"
+                                    showLabel={false}
+                                  />
+                                  <div className="space-y-0.5">
+                                    <div className="flex items-center gap-1">
+                                      <span className="font-mono font-bold text-text-default">
+                                        {svc.trustScore}%
+                                      </span>
+                                      <Lozenge
+                                        appearance="bold"
+                                        variant={svc.band.lozengeVariant}
+                                        size="xs"
+                                      >
+                                        {svc.band.label}
+                                      </Lozenge>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 text-[10px] text-text-muted">
+                                      <span>As of {svc.scoreAsOf.slice(0, 10)}</span>
+                                      <svg width="36" height="10" className="overflow-visible">
+                                        <polyline
+                                          fill="none"
+                                          stroke={svc.band.color}
+                                          strokeWidth="1.5"
+                                          points={svc.liveContext.scoreTrend
+                                            .map((val, i) => `${i * 5},${10 - ((val - 40) / 60) * 8}`)
+                                            .join(" ")}
+                                        />
+                                      </svg>
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+                            )}
+
+                            {visibleColumns.targetStatus && (
+                              <td className={cn("px-3", padY)}>
+                                <Lozenge
+                                  appearance={belowTarget ? "bold" : "subtle"}
+                                  variant={svc.targetStatus.variant}
+                                  size="xs"
+                                >
+                                  {svc.targetStatus.label}
+                                </Lozenge>
+                              </td>
+                            )}
+
+                            {visibleColumns.dependentCIs && (
+                              <td className={cn("px-3", padY)} onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedServiceForModal(svc)}
+                                  className="font-mono font-semibold text-primary hover:underline"
+                                >
+                                  {svc.ciCount} CIs
+                                </button>
+                              </td>
+                            )}
+
+                            {visibleColumns.revenueRisk && (
+                              <td className={cn("px-3", padY)} onClick={(e) => e.stopPropagation()}>
+                                {!canViewRevenue ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-text-muted">
+                                    <Lock className="w-3 h-3" /> Restricted
+                                  </span>
+                                ) : revDisplay ? (
+                                  <div>
+                                    <div className="flex items-center gap-1">
+                                      <span className="font-mono font-semibold text-warning">
+                                        {revDisplay.formatted}
+                                      </span>
+                                      <RevenueFormulaPopover service={svc} />
+                                    </div>
+                                    {!revDisplay.rateAvailable && (
+                                      <Lozenge
+                                        appearance="subtle"
+                                        variant="warning"
+                                        size="xs"
+                                        className="my-0.5"
+                                      >
+                                        Rate unavailable
+                                      </Lozenge>
+                                    )}
+                                    <span className="text-[10px] text-text-muted block">
+                                      {rtoDisplay
+                                        ? `${rtoDisplay.formatted} over RTO`
+                                        : svc.rtoMinutes === null
+                                        ? "RTO not set"
+                                        : "Exposure unavailable"}
+                                    </span>
+                                    {revDisplay.caption && (
+                                      <span
+                                        className="text-[10px] text-text-muted block truncate max-w-[190px]"
+                                        title={revDisplay.caption}
+                                      >
+                                        {revDisplay.caption}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div>
+                                    <span className="font-semibold text-text-muted block">
+                                      Not declared
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRequestRevenueFromOwner(svc)}
+                                      className="text-[10px] font-semibold text-primary hover:underline"
+                                    >
+                                      Request value from owner
+                                    </button>
+                                  </div>
+                                )}
+                              </td>
+                            )}
+
+                            {visibleColumns.rtoRpo && (
+                              <td className={cn("px-3 font-mono text-[11px]", padY)}>
+                                <div>
+                                  <span className="text-text-muted font-sans">RTO: </span>
+                                  {svc.rtoFormatted}
+                                </div>
+                                <div>
+                                  <span className="text-text-muted font-sans">RPO: </span>
+                                  {svc.rpoFormatted}
+                                </div>
+                              </td>
+                            )}
+
+                            {visibleColumns.owners && (
+                              <td className={cn("px-3", padY)}>
+                                <div className="space-y-0.5 max-w-[180px] text-[11px]">
+                                  <div className="truncate">
+                                    <span className="text-text-muted">Biz: </span>
+                                    <span className="font-medium text-text-default">
+                                      {svc.businessOwner.name}
+                                    </span>
+                                    {bizCount > 3 && (
+                                      <span className="text-[10px] text-warning font-bold ml-1">
+                                        ({bizCount}!)
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="truncate">
+                                    <span className="text-text-muted">Svc: </span>
+                                    <span className="font-medium text-text-default">
+                                      {svc.technicalOwner.name}
+                                    </span>
+                                    {techCount > 3 && (
+                                      <span className="text-[10px] text-warning font-bold ml-1">
+                                        ({techCount}!)
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                            )}
+
+                            {visibleColumns.lifecycle && (
+                              <td className={cn("px-3 text-[11px]", padY)}>
+                                <span className="font-medium text-text-default block">
+                                  {svc.lifecycleStage}
+                                </span>
+                                <span className="text-[10px] text-text-muted block truncate max-w-[140px]">
+                                  {svc.supportGroup}
+                                </span>
+                              </td>
+                            )}
+
+                            {/* Actions */}
+                            <td className={cn("px-4 text-right", padY)} onClick={(e) => e.stopPropagation()}>
+                              <div className="flex items-center justify-end gap-1.5">
+                                <Link href={`/relationships?ci=${svc.id}`} title="Open impact map">
+                                  <Button
+                                    size="xs"
+                                    variant="secondary"
+                                    className="border border-border"
+                                  >
+                                    Map
+                                  </Button>
+                                </Link>
+                                {belowTarget && (
+                                  <Link href="/data-quality" title="Review data quality tasks">
+                                    <Button size="xs" variant="primary">
+                                      Remediate
+                                    </Button>
+                                  </Link>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </React.Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination Footer */}
+            {groupBy === "none" && filteredServices.length > 0 && (
+              <div className="px-4 py-2.5 border-t border-border bg-sunken/40 flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
+                <div className="flex items-center gap-2">
+                  <span>Rows per page:</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => {
+                      setPageSize(Number(e.target.value));
+                      setCurrentPage(1);
+                    }}
+                    className="bg-surface border border-border rounded px-2 py-0.5 text-xs text-text-default"
+                  >
+                    <option value={10}>10</option>
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2 font-mono">
+                  <span>
+                    Page {safePage} of {totalPages} ({filteredServices.length} services)
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    aria-label="Previous page"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    aria-label="Next page"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
+        </div>
       )}
 
       {/* ------------------------------------------------------------------- */}
@@ -1685,22 +2369,24 @@ export function BusinessServicesView() {
             )}
           </div>
 
-          {/* Breakdown summary by class */}
-          <div className="p-3.5 rounded-lg bg-sunken border border-border">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block mb-2">
-              Class Distribution Summary
-            </span>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-              {Object.entries(selectedServiceForModal.ciCountByClass).map(([cls, count]) => (
-                <div key={cls} className="p-2.5 rounded bg-surface border border-border">
-                  <span className="text-text-muted text-[11px] block truncate">{cls}</span>
-                  <span className="font-mono font-bold text-text-default text-sm">
-                    {count} node{count > 1 ? "s" : ""}
-                  </span>
-                </div>
-              ))}
+          {/* Breakdown summary by class (hidden when empty) */}
+          {Object.keys(selectedServiceForModal.ciCountByClass).length > 0 && (
+            <div className="p-3.5 rounded-lg bg-sunken border border-border">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block mb-2">
+                Class Distribution Summary
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                {Object.entries(selectedServiceForModal.ciCountByClass).map(([cls, count]) => (
+                  <div key={cls} className="p-2.5 rounded bg-surface border border-border">
+                    <span className="text-text-muted text-[11px] block truncate">{cls}</span>
+                    <span className="font-mono font-bold text-text-default text-sm">
+                      {count} node{count > 1 ? "s" : ""}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* List of Connected CIs */}
           <div className="space-y-2">
@@ -1744,6 +2430,15 @@ export function BusinessServicesView() {
           </div>
         </Modal>
       )}
+
+      <ServiceDetailDrawer
+        service={drawerService}
+        onClose={() => setDrawerServiceId(null)}
+        canViewRevenue={canViewRevenue}
+        ownerCounts={ownerCounts}
+        onRequestRevenue={handleRequestRevenueFromOwner}
+        onOpenBreakdownModal={(svc) => setSelectedServiceForModal(svc)}
+      />
     </div>
   );
 }

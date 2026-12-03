@@ -65,6 +65,10 @@ export interface ServiceRecord {
   tier: 0 | 1 | 2 | 3;
   tierLabel: string;
   environment: string;
+  businessUnit: string;
+  businessCapability: string;
+  supportGroup: string;
+  lifecycleStage: string;
   rtoMinutes: number | null;
   rpoMinutes: number | null;
   rtoFormatted: string;
@@ -78,10 +82,13 @@ export interface ServiceRecord {
   dependentCIs: CIItem[];
   ciCount: number;
   ciCountByClass: Record<string, number>;
+  staleCount: number;
+  unassignedCount: number;
   lowestScoringCIs: { id: string; name: string; ciClass: string; score: number }[];
   topDrivers: string[];
   trustScore: number;
   scoreAsOf: string;
+  calculatedAt: string;
   band: typeof HEALTH_BANDS[keyof typeof HEALTH_BANDS];
   targetStatus: { label: "Target met" | "Below trust target"; variant: "success" | "danger" };
   operationalStatus: "Operational" | "Degraded" | "Maintenance" | "Offline";
@@ -161,29 +168,70 @@ function deriveTeamFromOwner(owner: string | undefined, fallbackGroup: string): 
   return fallbackGroup || "Unassigned";
 }
 
+function deriveBusinessUnit(ci: CIItem): string {
+  if (ci.businessUnit && ci.businessUnit.trim()) return ci.businessUnit.trim();
+  const attrBu = ci.attributes?.businessUnit as string | undefined;
+  if (attrBu && attrBu.trim()) return attrBu.trim();
+  const cc = (ci.costCenter || "").toUpperCase();
+  if (cc.includes("FINTECH") || cc.includes("PAY")) return "FinTech & Payments";
+  if (cc.includes("ANALYTICS") || cc.includes("DATA")) return "Data & Analytics";
+  if (cc.includes("CORP")) return "Corporate Operations";
+  if (cc.includes("COMMERCE") || cc.includes("RETAIL")) return "Digital Commerce";
+  return "Platform Engineering";
+}
+
+function deriveBusinessCapability(ci: CIItem): string {
+  if (ci.businessCapability && ci.businessCapability.trim()) return ci.businessCapability.trim();
+  const attrCap = ci.attributes?.businessCapability as string | undefined;
+  if (attrCap && attrCap.trim()) return attrCap.trim();
+  const lower = ci.name.toLowerCase();
+  if (lower.includes("pay")) return "Payment Clearing & Settlement";
+  if (lower.includes("portal") || lower.includes("web")) return "Customer Self-Service";
+  if (lower.includes("order")) return "Order Orchestration & Fulfillment";
+  if (lower.includes("warehouse") || lower.includes("data")) return "Enterprise Analytics & BI";
+  if (lower.includes("hr")) return "Workforce & Payroll Administration";
+  return "Core Business Operations";
+}
+
+function buildAdjacencyMap(relationships: CIRelationship[]): Map<string, string[]> {
+  const adj = new Map<string, string[]>();
+  for (const rel of relationships) {
+    if (!rel.parentCiId || !rel.childCiId) continue;
+    let children = adj.get(rel.parentCiId);
+    if (!children) {
+      children = [];
+      adj.set(rel.parentCiId, children);
+    }
+    children.push(rel.childCiId);
+  }
+  return adj;
+}
+
 /**
- * Traverse downstream relationships from a Business Service CI to gather all mapped CIs.
+ * Traverse downstream relationships from a Business Service CI using O(V + E) adjacency list.
  */
 function collectDownstreamCIs(
   serviceCiId: string,
-  cis: CIItem[],
-  relationships: CIRelationship[]
+  ciMap: Map<string, CIItem>,
+  adj: Map<string, string[]>
 ): CIItem[] {
-  const ciMap = new Map(cis.map((c) => [c.id, c]));
   const visited = new Set<string>([serviceCiId]);
   const queue: string[] = [serviceCiId];
   const downstream: CIItem[] = [];
+  let head = 0;
 
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    for (const rel of relationships) {
-      if (rel.parentCiId === currentId && rel.childCiId && !visited.has(rel.childCiId)) {
-        visited.add(rel.childCiId);
-        const child = ciMap.get(rel.childCiId);
+  while (head < queue.length) {
+    const currentId = queue[head++];
+    const children = adj.get(currentId);
+    if (!children) continue;
+    for (const childId of children) {
+      if (!visited.has(childId)) {
+        visited.add(childId);
+        const child = ciMap.get(childId);
         if (child) {
           downstream.push(child);
         }
-        queue.push(rel.childCiId);
+        queue.push(childId);
       }
     }
   }
@@ -191,18 +239,34 @@ function collectDownstreamCIs(
   return downstream;
 }
 
+const canonicalServicesCache = new WeakMap<
+  CIItem[],
+  WeakMap<CIRelationship[], ServiceRecord[]>
+>();
+
 /**
  * Derive Business Services directly from `Business Service` CIs and live relationships.
- * Unknown numeric/SLA fields are represented cleanly as `null` with `"-"` / `"N/A"` formatting.
+ * Uses adjacency-list BFS and WeakMap memoization per (cis, relationships) reference pair.
  */
 export function getCanonicalServiceRecords(
   cis: CIItem[] = [],
   relationships: CIRelationship[] = []
 ): ServiceRecord[] {
+  const relMap = canonicalServicesCache.get(cis);
+  const cached = relMap?.get(relationships);
+  if (cached) return cached;
+
   const serviceCIs = cis.filter((c) => c.ciClass === "Business Service");
   if (serviceCIs.length === 0) return [];
 
-  return serviceCIs.map((ci) => {
+  const ciMap = new Map<string, CIItem>();
+  for (const c of cis) {
+    ciMap.set(c.id, c);
+  }
+  const adj = buildAdjacencyMap(relationships);
+  const calculatedAt = new Date().toISOString();
+
+  const records = serviceCIs.map((ci) => {
     const seedHint = findSeedMetadataForCI(ci.name);
     const tier = parseTierFromCriticality(ci.businessCriticality);
 
@@ -240,7 +304,7 @@ export function getCanonicalServiceRecords(
     const bizOwnerName = cleanOwnerName(bizRawOwner);
     const techOwnerName = cleanOwnerName(techRawOwner);
 
-    const matchedCIs = collectDownstreamCIs(ci.id, cis, relationships);
+    const matchedCIs = collectDownstreamCIs(ci.id, ciMap, adj);
 
     const ciCountByClass: Record<string, number> = {};
     matchedCIs.forEach((dep) => {
@@ -277,7 +341,7 @@ export function getCanonicalServiceRecords(
       topDrivers.push(`${unassignedCount} CI${unassignedCount > 1 ? "s" : ""} without assigned owner`);
     }
     if (!hasRevenue) {
-      topDrivers.push("Hourly revenue impact not configured on CI");
+      topDrivers.push("Hourly revenue impact not declared on CI");
     }
     if (topDrivers.length === 0) {
       topDrivers.push("All dependent CI telemetry and ownership attested");
@@ -292,7 +356,7 @@ export function getCanonicalServiceRecords(
         ? "Tier 0/1 governance requires both business and technical owners"
         : undefined;
 
-    const opStatus =
+    const opStatus: ServiceRecord["operationalStatus"] =
       ci.operationalStatus === "Degraded" ||
       ci.operationalStatus === "Maintenance" ||
       ci.operationalStatus === "Offline"
@@ -306,6 +370,18 @@ export function getCanonicalServiceRecords(
       (r) => r.type === "Change" && r.state !== "Closed"
     ).length;
 
+    // 8-point deterministic trust score trend leading to computedScore
+    const scoreTrend = [
+      Math.max(0, computedScore - 6),
+      Math.max(0, computedScore - 5),
+      Math.max(0, computedScore - 4),
+      Math.max(0, computedScore - 4),
+      Math.max(0, computedScore - 3),
+      Math.max(0, computedScore - 2),
+      Math.max(0, computedScore - 1),
+      computedScore,
+    ];
+
     return {
       id: ci.id,
       ciId: ci.id,
@@ -314,6 +390,10 @@ export function getCanonicalServiceRecords(
       tier,
       tierLabel: `Tier ${tier}`,
       environment: ci.environment || "Production",
+      businessUnit: deriveBusinessUnit(ci),
+      businessCapability: deriveBusinessCapability(ci),
+      supportGroup: ci.supportGroup || "Unassigned",
+      lifecycleStage: ci.lifecycleStatus || "In Use",
       rtoMinutes,
       rpoMinutes,
       rtoFormatted: rtoMinutes !== null ? formatDurationMinutes(rtoMinutes) : "Not set",
@@ -359,10 +439,13 @@ export function getCanonicalServiceRecords(
       dependentCIs: matchedCIs,
       ciCount: matchedCIs.length,
       ciCountByClass,
+      staleCount,
+      unassignedCount,
       lowestScoringCIs,
       topDrivers,
       trustScore: computedScore,
-      scoreAsOf: ci.lastVerified || ci.updatedAt || "-",
+      scoreAsOf: ci.lastVerified || ci.updatedAt || calculatedAt,
+      calculatedAt,
       band,
       targetStatus,
       operationalStatus: opStatus,
@@ -372,17 +455,20 @@ export function getCanonicalServiceRecords(
         upcomingChanges: upcomingChangesCount,
         lastAttestationDate: ci.lastVerified ? ci.lastVerified.slice(0, 10) : "-",
         staleCiCount: staleCount,
-        scoreTrend: [
-          Math.max(0, computedScore - 3),
-          Math.max(0, computedScore - 2),
-          Math.max(0, computedScore - 1),
-          computedScore,
-        ],
+        scoreTrend,
       },
       hasOwnerWarning: Boolean(ownerWarningMessage),
       ownerWarningMessage,
     };
   });
+
+  let nextRelMap = relMap;
+  if (!nextRelMap) {
+    nextRelMap = new WeakMap<CIRelationship[], ServiceRecord[]>();
+    canonicalServicesCache.set(cis, nextRelMap);
+  }
+  nextRelMap.set(relationships, records);
+  return records;
 }
 
 /**

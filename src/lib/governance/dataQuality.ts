@@ -3,11 +3,11 @@ import {
   DataQualityStatus,
   CIItem,
   CIAuditHistory,
-} from "@/types/cmdb";
+} from "../../types/cmdb";
 import {
   HEALTH_BANDS,
   getHealthBand,
-} from "@/lib/services/serviceRecord";
+} from "../services/serviceRecord";
 
 export { HEALTH_BANDS, getHealthBand };
 
@@ -94,6 +94,7 @@ export const DQ_SEVERITY_LEVELS: Record<"Critical" | "High" | "Medium" | "Low", 
 export type DQCategoryTab =
   | "all"
   | "missing-owner"
+  | "missing-location"
   | "stale"
   | "conflicts"
   | "duplicates"
@@ -120,6 +121,16 @@ export const DQ_CATEGORIES: Record<string, DQCategorySpec> = {
     pillarName: "ownership",
     formulaWeight: 25, // 10 pts ownership + 15 pts completeness
     description: "Operational CIs lacking technical owner or support team assignment",
+  },
+  "missing-location": {
+    id: "missing-location",
+    canonicalName: "Missing Location",
+    issueTypes: ["Missing Location"],
+    isBulkApplyAllowed: false,
+    bulkExclusionReason: "Location assignment must be mapped to a verified active master site or cloud region.",
+    pillarName: "completeness",
+    formulaWeight: 10,
+    description: "Operational CIs with no assigned master locationId (currently Unassigned)",
   },
   "stale": {
     id: "stale",
@@ -245,6 +256,19 @@ export function getTaskScoreGainDetail(task: Pick<DataQualityTask, "issueType">)
           { pillar: "Ownership", weight: 10, gain: 5 },
         ],
         explanation: "Attests NIST-800-53 security controls & compliance flags (+10 pts)",
+      };
+
+    case "Missing Location":
+      return {
+        scoreGain: 10,
+        pillarBreakdown: [
+          { pillar: "Freshness", weight: 30, gain: 0 },
+          { pillar: "Completeness", weight: 25, gain: 10 },
+          { pillar: "Consistency", weight: 20, gain: 0 },
+          { pillar: "Topology", weight: 15, gain: 0 },
+          { pillar: "Ownership", weight: 10, gain: 0 },
+        ],
+        explanation: "Links asset to a verified master location (+10 pts Completeness)",
       };
 
     default:
@@ -732,6 +756,55 @@ export function enrichAndReconcileTasks(
           })
         );
       }
+    }
+
+    // Check missing master location
+    const legacyLocName =
+      typeof ci.location === "string" ? ci.location.trim() : ci.location?.name?.trim() || "";
+    const hasAssignedLocation =
+      Boolean(ci.locationId) ||
+      Boolean(legacyLocName && legacyLocName.toLowerCase() !== "unassigned");
+
+    if (!hasAssignedLocation) {
+      const hasLocTask = Array.from(taskMap.values()).some(
+        (t) => (t.ciId === ci.id || t.ciName === ci.name) && t.issueType === "Missing Location" && t.status === "Pending"
+      );
+      if (!hasLocTask) {
+        const taskId = `DQ-LOC-${ci.id}`;
+        taskMap.set(
+          taskId,
+          enrich({
+            id: taskId,
+            ciId: ci.id,
+            ciName: ci.name,
+            ciClass: ci.ciClass || "Server/VM",
+            issueType: "Missing Location",
+            proposedFix: "Assign CI to an active master site or cloud region in Location Registry (CI 360 -> Change Location).",
+            confidence: 95,
+            approver: "Elena Rostova",
+            approverRole: "Data Steward · Platform Governance",
+            status: "Pending",
+            severity: "Medium",
+            createdAt: new Date(now - 2 * 86400000).toISOString(),
+            diff: {
+              field: "Location",
+              before: "Unassigned",
+              after: "Assigned Master Location",
+            },
+          })
+        );
+      }
+    } else {
+      // Auto-resolve pending Missing Location tasks once CI receives a valid location
+      taskMap.forEach((t, key) => {
+        if (t.ciId === ci.id && t.issueType === "Missing Location" && t.status === "Pending") {
+          taskMap.set(key, {
+            ...t,
+            status: "Applied",
+            decidedAt: new Date(now).toISOString(),
+          });
+        }
+      });
     }
   });
 

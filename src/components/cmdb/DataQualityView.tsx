@@ -102,7 +102,7 @@ export function DataQualityView() {
   useEffect(() => {
     if (!searchParams) return;
     const tabParam = searchParams.get("tab") as DQCategoryTab;
-    if (tabParam && ["all", "missing-owner", "stale", "conflicts", "duplicates", "compliance"].includes(tabParam)) {
+    if (tabParam && ["all", "missing-owner", "missing-location", "stale", "conflicts", "duplicates", "compliance"].includes(tabParam)) {
       setActiveTab(tabParam);
     }
     const typeParam = searchParams.get("type");

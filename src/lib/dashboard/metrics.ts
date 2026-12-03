@@ -24,6 +24,7 @@ import {
   buildMasterLocationTree,
   getSeedLocationsForTenant,
   matchesLocationFilter,
+  resolveCILocation,
 } from "../cmdb/locations";
 import {
   dashboardAttestationMetrics,
@@ -164,6 +165,16 @@ export interface DashboardMetricsResult {
 
   // Architecture breakdown (Sums to 100% with Uncategorized)
   architectureSegments: ArchitectureSegment[];
+
+  // Location distribution breakdown
+  locationBreakdown: Array<{
+    id: string;
+    name: string;
+    path: string;
+    type: string;
+    count: number;
+    pct: number;
+  }>;
 
   // Discovery Sources
   discoverySources: ComputedDiscoverySource[];
@@ -743,6 +754,31 @@ export function getDashboardMetrics(
   const discoveryCoveragePct =
     computeEstateDiscoveryCoverage(filteredCIs, discoverySources) ?? 0;
 
+  // 16. CIs by Location distribution
+  const locCountsMap = new Map<
+    string,
+    { id: string; name: string; path: string; type: string; count: number }
+  >();
+  filteredCIs.forEach((c) => {
+    const resolved = resolveCILocation(c, masterLocTree.byId);
+    const id = resolved?.id || "unassigned";
+    const name = resolved?.name || "Unassigned";
+    const path = resolved?.path || name;
+    const type = resolved?.type || "Unassigned";
+    const existingEntry = locCountsMap.get(id);
+    if (existingEntry) {
+      existingEntry.count += 1;
+    } else {
+      locCountsMap.set(id, { id, name, path, type, count: 1 });
+    }
+  });
+  const locationBreakdown = Array.from(locCountsMap.values())
+    .sort((a, b) => b.count - a.count)
+    .map((entry) => ({
+      ...entry,
+      pct: Math.round((entry.count / safeTotal) * 100),
+    }));
+
   return {
     totalCIs: total,
     operationalCIs,
@@ -767,6 +803,7 @@ export function getDashboardMetrics(
     teamOwnerCoverage,
 
     architectureSegments,
+    locationBreakdown,
     discoverySources: computedDiscoverySources,
     isAllDiscoveryGreen,
     healthySourcesCount,

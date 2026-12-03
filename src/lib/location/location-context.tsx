@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { usePathname } from "next/navigation";
 import { CIItem, CILocation } from "@/types/cmdb";
 import { useCMDB } from "@/context/cmdb-context";
 import { resolveTenantId } from "@/lib/attestation/selectors";
@@ -39,9 +40,11 @@ const LOCATION_STORAGE_PREFIX = "zenops:location:";
 
 export function LocationProvider({ children }: { children: React.ReactNode }) {
   const { cis, locations, isLoaded, activeTenant } = useCMDB();
+  const pathname = usePathname();
   const [selectedLocationIds, setSelectedLocationIdsState] = useState<string[]>([]);
 
   const hydratedTenantRef = useRef<string | null>(null);
+  const lastPathnameRef = useRef<string | null>(pathname);
   const consumedInitialUrlRef = useRef(false);
 
   const tenantStorageId = useMemo(
@@ -55,32 +58,67 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     setSelectedLocationIdsState([]);
   }, [activeTenant]);
 
-  // Hydrate persisted per-tenant selection or URL ?location= param (strictly validated against tenant master list)
+  // Sync inbound ?location= param on initial hydration, route navigation (e.g. /settings/locations -> /cis?location=...), and browser popstate
   useEffect(() => {
-    if (!isLoaded || hydratedTenantRef.current === activeTenant) return;
-    if (typeof window === "undefined") return;
+    if (!isLoaded || typeof window === "undefined") return;
 
-    const storageKey = `${LOCATION_STORAGE_PREFIX}${tenantStorageId}`;
-    let nextIds: string[] = [];
+    const readUrlLocations = () => {
+      const params = new URLSearchParams(window.location.search);
+      const locParam = params.get("location");
+      if (locParam === null) return null;
+      const requested = locParam
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return validateLocationIdsForTenant(requested, cis, locations);
+    };
 
-    try {
-      const storedRaw = localStorage.getItem(storageKey);
-      if (storedRaw) {
-        const parsed = JSON.parse(storedRaw);
-        if (Array.isArray(parsed)) {
-          nextIds = validateLocationIdsForTenant(
-            parsed.filter((x): x is string => typeof x === "string"),
-            cis,
-            locations
-          );
+    if (hydratedTenantRef.current !== activeTenant) {
+      const storageKey = `${LOCATION_STORAGE_PREFIX}${tenantStorageId}`;
+      let nextIds: string[] = [];
+
+      try {
+        const storedRaw = localStorage.getItem(storageKey);
+        if (storedRaw) {
+          const parsed = JSON.parse(storedRaw);
+          if (Array.isArray(parsed)) {
+            nextIds = validateLocationIdsForTenant(
+              parsed.filter((x): x is string => typeof x === "string"),
+              cis,
+              locations
+            );
+          }
+        }
+      } catch {
+        nextIds = [];
+      }
+
+      if (!consumedInitialUrlRef.current) {
+        consumedInitialUrlRef.current = true;
+        const urlIds = readUrlLocations();
+        if (urlIds !== null) {
+          nextIds = urlIds;
         }
       }
-    } catch {
-      nextIds = [];
+
+      hydratedTenantRef.current = activeTenant;
+      lastPathnameRef.current = pathname;
+      setSelectedLocationIdsState(nextIds);
+      return;
     }
 
-    if (!consumedInitialUrlRef.current) {
-      consumedInitialUrlRef.current = true;
+    if (lastPathnameRef.current !== pathname) {
+      lastPathnameRef.current = pathname;
+      const urlIds = readUrlLocations();
+      if (urlIds !== null) {
+        setSelectedLocationIdsState(urlIds);
+      }
+    }
+  }, [activeTenant, tenantStorageId, isLoaded, cis, locations, pathname]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !isLoaded) return;
+    const onPopState = () => {
       const params = new URLSearchParams(window.location.search);
       const locParam = params.get("location");
       if (locParam !== null) {
@@ -88,13 +126,16 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
-        nextIds = validateLocationIdsForTenant(requested, cis, locations);
+        setSelectedLocationIdsState(
+          validateLocationIdsForTenant(requested, cis, locations)
+        );
+      } else {
+        setSelectedLocationIdsState([]);
       }
-    }
-
-    hydratedTenantRef.current = activeTenant;
-    setSelectedLocationIdsState(nextIds);
-  }, [activeTenant, tenantStorageId, isLoaded, cis, locations]);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [isLoaded, cis, locations]);
 
   // Persist per-tenant selection and sync ?location= URL query param cleanly
   useEffect(() => {

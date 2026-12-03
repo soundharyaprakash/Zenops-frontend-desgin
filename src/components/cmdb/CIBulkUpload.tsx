@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { useCMDB } from "@/context/cmdb-context";
+import { resolveMasterLocationFromInput } from "@/lib/cmdb/locations";
 import {
   CIItem,
   CIClass,
@@ -58,6 +59,9 @@ export interface ParsedCIRow {
     supportGroup: string;
     ipAddress?: string;
     location?: string;
+    locationId?: string | null;
+    locationPath?: string;
+    exactPosition?: string;
     description: string;
   };
 }
@@ -77,7 +81,7 @@ staging-cache-redis,Database,Staging,Tier 3 - Business Operational,Operational,I
 qa-analytics-worker,Server/VM,QA / Test,Tier 4 - Non-Critical,Operational,In Use,Marcus Vance (Cloud Director),Platform Reliability Engineering,10.243.5.21,GCP us-central1,QA test event consumer batch worker`;
 
 export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
-  const { bulkAddCIs, showToast } = useCMDB();
+  const { bulkAddCIs, locations, showToast } = useCMDB();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [activeTab, setActiveTab] = useState<"file" | "paste">("file");
@@ -255,6 +259,22 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
           warnings.push("Missing owner (reduces CMDB trust score)");
         }
 
+        const rawLocTrimmed = rawLoc.trim();
+        const locResolution = resolveMasterLocationFromInput(rawLocTrimmed, locations);
+        const resolvedLoc = locResolution.location;
+        if (rawLocTrimmed && rawLocTrimmed.toLowerCase() !== "unassigned" && !resolvedLoc) {
+          warnings.push(
+            `Location "${rawLocTrimmed}" did not match master catalog; mapped to Unassigned`
+          );
+        } else if (resolvedLoc && (resolvedLoc.status || "Active") === "Inactive") {
+          warnings.push(
+            `Location "${resolvedLoc.name}" is Inactive; mapped to Unassigned`
+          );
+        }
+
+        const activeResolvedLoc =
+          resolvedLoc && (resolvedLoc.status || "Active") === "Active" ? resolvedLoc : null;
+
         const parsedItem: ParsedCIRow = {
           id: `ROW-${i}-${Date.now().toString().slice(-4)}`,
           selected: errors.length === 0,
@@ -271,7 +291,10 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
             owner,
             supportGroup,
             ipAddress: rawIp.trim() || undefined,
-            location: rawLoc.trim() || undefined,
+            location: activeResolvedLoc ? activeResolvedLoc.name : "Unassigned",
+            locationId: activeResolvedLoc ? activeResolvedLoc.id : null,
+            locationPath: activeResolvedLoc ? activeResolvedLoc.path || activeResolvedLoc.name : "Unassigned",
+            exactPosition: locResolution.exactPosition,
             description: rawDesc.trim() || `Configuration Item imported via bulk CSV (${matchCIClass(rawClass)})`,
           },
         };
@@ -390,7 +413,8 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
             businessCriticality: data.businessCriticality,
             owner: data.owner,
             supportGroup: data.supportGroup,
-            location: data.location,
+            locationId: data.locationId ?? null,
+            exactPosition: data.exactPosition,
             dataClassification: "Internal",
             complianceFlags: ["SOC2", "ISO27001"],
             identificationKeys: {
@@ -617,6 +641,7 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
                     <th className="py-3 px-3.5">Environment</th>
                     <th className="py-3 px-3.5">Criticality</th>
                     <th className="py-3 px-3.5">Owner / Support</th>
+                    <th className="py-3 px-3.5">Location</th>
                     <th className="py-3 px-3.5">IP Address</th>
                   </tr>
                 </thead>
@@ -709,6 +734,20 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
                         <p className="text-xs text-muted truncate max-w-[150px]">
                           {row.data.supportGroup}
                         </p>
+                      </td>
+
+                      <td
+                        className="py-3 px-3.5 whitespace-nowrap text-xs"
+                        title={row.data.locationPath || row.data.location || "Unassigned"}
+                      >
+                        <span
+                          className={cn(
+                            "font-medium",
+                            row.data.locationId ? "text-foreground" : "text-warning italic"
+                          )}
+                        >
+                          {row.data.location || "Unassigned"}
+                        </span>
                       </td>
 
                       <td className="py-3 px-3.5 font-mono text-xs text-muted whitespace-nowrap">

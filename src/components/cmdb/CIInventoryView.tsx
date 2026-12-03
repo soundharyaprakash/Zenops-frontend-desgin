@@ -34,6 +34,7 @@ import {
   getLocationFullPath,
   getLocationSearchText,
   matchesLocationFilter,
+  resolveCILocation,
 } from "@/lib/cmdb/locations";
 
 const initialFilters: CIFilterState = {
@@ -303,11 +304,16 @@ export function CIInventoryView() {
     setIsExporting(true);
     setTimeout(() => {
       try {
-        const exportPayload = locationFilteredCIs.map((c) => ({
-          ...c,
-          locationName: getLocationDisplayName(c, "Unassigned", locationsById),
-          locationPath: getLocationFullPath(c, "Unassigned", locationsById),
-        }));
+        const exportPayload = locationFilteredCIs.map((c) => {
+          const resolvedLoc = resolveCILocation(c, locationsById);
+          return {
+            ...c,
+            locationName: getLocationDisplayName(c, "Unassigned", locationsById),
+            locationCode: resolvedLoc?.code || "",
+            locationPath: getLocationFullPath(c, "Unassigned", locationsById),
+            exactPosition: c.exactPosition || "",
+          };
+        });
         const dataStr =
           "data:text/json;charset=utf-8," +
           encodeURIComponent(JSON.stringify(exportPayload, null, 2));
@@ -344,6 +350,9 @@ export function CIInventoryView() {
           "Owner",
           "Support Group",
           "Location",
+          "Location Code",
+          "Location Path",
+          "Exact Position",
           "Trust Score",
           "IP Address",
           "MAC Address",
@@ -351,23 +360,29 @@ export function CIInventoryView() {
           "Last Discovered",
         ];
 
-        const rows = locationFilteredCIs.map((c) => [
-          `"${c.id}"`,
-          `"${c.name}"`,
-          `"${c.ciClass}"`,
-          `"${c.environment}"`,
-          `"${c.lifecycleStatus}"`,
-          `"${c.operationalStatus}"`,
-          `"${c.businessCriticality}"`,
-          `"${c.owner}"`,
-          `"${c.supportGroup || ""}"`,
-          `"${getLocationFullPath(c, "Unassigned", locationsById)}${c.exactPosition ? ` (${c.exactPosition})` : ""}"`,
-          c.trustScore,
-          `"${c.ip_address || c.attributes?.ipAddress || ""}"`,
-          `"${c.mac_address || c.identificationKeys?.macAddress || ""}"`,
-          `"${c.serialNumber || c.identificationKeys?.serialNumber || ""}"`,
-          `"${c.lastDiscovered}"`,
-        ]);
+        const rows = locationFilteredCIs.map((c) => {
+          const resolvedLoc = resolveCILocation(c, locationsById);
+          return [
+            `"${c.id}"`,
+            `"${c.name}"`,
+            `"${c.ciClass}"`,
+            `"${c.environment}"`,
+            `"${c.lifecycleStatus}"`,
+            `"${c.operationalStatus}"`,
+            `"${c.businessCriticality}"`,
+            `"${c.owner}"`,
+            `"${c.supportGroup || ""}"`,
+            `"${getLocationDisplayName(c, "Unassigned", locationsById)}"`,
+            `"${resolvedLoc?.code || ""}"`,
+            `"${getLocationFullPath(c, "Unassigned", locationsById)}"`,
+            `"${c.exactPosition || ""}"`,
+            c.trustScore,
+            `"${c.ip_address || c.attributes?.ipAddress || ""}"`,
+            `"${c.mac_address || c.identificationKeys?.macAddress || ""}"`,
+            `"${c.serialNumber || c.identificationKeys?.serialNumber || ""}"`,
+            `"${c.lastDiscovered}"`,
+          ];
+        });
 
         const csvContent =
           "\uFEFF" +

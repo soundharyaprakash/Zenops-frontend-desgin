@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -198,6 +198,55 @@ export function LocationsManagementView() {
     () => filterTree(masterTree.roots, q, statusFilter),
     [masterTree.roots, q, statusFilter]
   );
+
+  const visibleNavList = useMemo(() => {
+    const items: Array<{ id: string; hasChildren: boolean; isExpanded: boolean }> = [];
+    const walk = (node: MasterLocationNode, depth: number) => {
+      const hasChildren = node.children.length > 0;
+      const isExpanded = q !== "" || (expanded[node.location.id] ?? depth < 3);
+      items.push({ id: node.location.id, hasChildren, isExpanded });
+      if (hasChildren && isExpanded) {
+        node.children.forEach((c) => walk(c, depth + 1));
+      }
+    };
+    visibleRoots.forEach((r) => walk(r, 0));
+    return items;
+  }, [visibleRoots, expanded, q]);
+
+  const treeNodeRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const handleTreeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (visibleNavList.length === 0) return;
+    const currentIdx = visibleNavList.findIndex((item) => item.id === selectedId);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const next = visibleNavList[Math.min(visibleNavList.length - 1, currentIdx + 1)];
+      if (next) {
+        setSelectedId(next.id);
+        treeNodeRefs.current[next.id]?.focus();
+      }
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const prevIdx = currentIdx <= 0 ? 0 : currentIdx - 1;
+      const prev = visibleNavList[prevIdx];
+      if (prev) {
+        setSelectedId(prev.id);
+        treeNodeRefs.current[prev.id]?.focus();
+      }
+    } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      const curr = visibleNavList[currentIdx];
+      if (curr && curr.hasChildren) {
+        e.preventDefault();
+        setExpanded((prev) => ({ ...prev, [curr.id]: e.key === "ArrowRight" }));
+      }
+    } else if ((e.key === " " || e.key === "Enter") && currentIdx >= 0) {
+      const curr = visibleNavList[currentIdx];
+      if (curr && curr.hasChildren) {
+        e.preventDefault();
+        setExpanded((prev) => ({ ...prev, [curr.id]: !curr.isExpanded }));
+      }
+    }
+  };
 
   const selectedNode = selectedId ? masterTree.nodesById.get(selectedId) || null : null;
   const selectedLoc = selectedNode?.location || null;
@@ -422,8 +471,15 @@ export function LocationsManagementView() {
     return (
       <div key={loc.id} className="space-y-0.5">
         <div
+          ref={(el) => {
+            treeNodeRefs.current[loc.id] = el;
+          }}
+          role="treeitem"
+          aria-selected={isSelected}
+          aria-expanded={hasChildren ? isExpanded : undefined}
+          tabIndex={isSelected ? 0 : -1}
           className={cn(
-            "flex items-center gap-1 rounded-md px-1.5 py-1.5 text-xs transition-colors cursor-pointer",
+            "flex items-center gap-1 rounded-md px-1.5 py-1.5 text-xs transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
             isSelected
               ? "bg-primary/10 border border-primary/30 text-text-default"
               : "hover:bg-sunken/80 text-text-secondary border border-transparent"
@@ -678,7 +734,12 @@ export function LocationsManagementView() {
             </div>
           </CardHeader>
 
-          <CardContent className="p-2 max-h-[600px] overflow-y-auto space-y-0.5">
+          <CardContent
+            role="tree"
+            aria-label="Master locations tree"
+            onKeyDown={handleTreeKeyDown}
+            className="p-2 max-h-[600px] overflow-y-auto space-y-0.5"
+          >
             {visibleRoots.length === 0 ? (
               <div className="py-10 text-center text-xs text-text-muted">
                 No matching locations in {activeTenant}.

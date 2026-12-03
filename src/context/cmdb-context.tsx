@@ -43,6 +43,7 @@ import {
   normalizeTenantIdForLocations,
   previewLocationsCSVImport,
   recomputeLocationPaths,
+  resolveMasterLocationFromInput,
   validateLocationInput,
   type LocationDeleteImpact,
   type LocationMigrationSummary,
@@ -1112,9 +1113,27 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         : "zendev.zenops.io";
 
       const srcId = resolveSourceId(newCI.discoverySource || "manual", discoverySources);
+      let bulkLocId: string | null = newCI.locationId ?? null;
+      let bulkExactPos: string | undefined = newCI.exactPosition;
+      if (!bulkLocId && newCI.location) {
+        const resLoc = resolveMasterLocationFromInput(newCI.location, locations);
+        if (resLoc.location && (resLoc.location.status || "Active") === "Active") {
+          bulkLocId = resLoc.location.id;
+          bulkExactPos = bulkExactPos || resLoc.exactPosition;
+        }
+      } else if (bulkLocId) {
+        const targetLoc = locations.find((l) => l.id === bulkLocId);
+        if (!targetLoc || (targetLoc.status || "Active") === "Inactive") {
+          bulkLocId = null;
+        }
+      }
+      const { location: _discardBulkLoc, ...restBulkCI } = newCI;
+
       const createdItem: CIItem = {
-        ...newCI,
+        ...restBulkCI,
         id,
+        locationId: bulkLocId,
+        exactPosition: bulkExactPos,
         company: newCI.company || activeTenant,
         company_id: newCI.company_id || compId,
         sys_domain: newCI.sys_domain || compDomain,
@@ -1939,6 +1958,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     const result = reconcileRecords(payloads, reconciliationRules, cis, {
       discoverySources,
+      locations,
       nowIso,
       company: activeTenant,
       companyId: compId,
@@ -2222,7 +2242,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     );
     if (!auth.actor) return { success: false, error: auth.error };
 
-    const matched = matchScopeCIs(input.scope, cis);
+    const matched = matchScopeCIs(input.scope, cis, locations);
     if (matched.length === 0) {
       showToast("error", "Cannot Create Campaign", "0 CIs matched the selected scope filters.");
       return { success: false, error: "0 CIs matched the selected scope." };
@@ -2233,7 +2253,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const nextNum = attestationCampaigns.length + 1;
     const id = `ATC-${year}-${String(nextNum).padStart(3, "0")}`;
     const actor = auth.actor;
-    const scopeSummary = formatScopeSummary(input.scope);
+    const scopeSummary = formatScopeSummary(input.scope, locations);
 
     const items =
       input.mode === "Launch"
@@ -2304,7 +2324,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       return { success: false, error: "Only Draft campaigns can be edited." };
     }
 
-    const matched = matchScopeCIs(updates.scope, cis);
+    const matched = matchScopeCIs(updates.scope, cis, locations);
     if (matched.length === 0) {
       showToast("error", "Scope Empty", "0 CIs matched the selected scope filters.");
       return { success: false, error: "0 CIs matched the selected scope." };
@@ -2321,7 +2341,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       ...existing,
       name: updates.name.trim(),
       scope: updates.scope,
-      scopeSummary: formatScopeSummary(updates.scope),
+      scopeSummary: formatScopeSummary(updates.scope, locations),
       dueDate: updates.dueDate,
       graceDays: updates.graceDays ?? existing.graceDays,
       recurrence: updates.recurrence || existing.recurrence,
@@ -3393,6 +3413,15 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     );
     if (!decision.allowed) {
       const msg = decision.reason || `Permission '${PERMISSIONS.LOCATION_MANAGE}' is required to ${actionLabel}.`;
+      logAudit(
+        "LOCATION-RBAC",
+        "Master Locations",
+        "permissionDenied",
+        PERMISSIONS.LOCATION_MANAGE,
+        `Denied: ${msg}`,
+        actor || session?.name || "Demo User",
+        "Policy"
+      );
       showToast("error", "Permission Denied", msg);
       return { allowed: false, reason: msg };
     }

@@ -167,7 +167,16 @@ export function CIListTable({
 
   // Bulk actions
   const handleBulkExportJSON = () => {
-    const selectedCIs = items.filter((c) => selectedIds.includes(c.id));
+    const selectedCIs = items.filter((c) => selectedIds.includes(c.id)).map((c) => {
+      const resolvedLoc = resolveCILocation(c, locationsById);
+      return {
+        ...c,
+        locationName: getLocationDisplayName(c, "Unassigned", locationsById),
+        locationCode: resolvedLoc?.code || "",
+        locationPath: getLocationFullPath(c, "Unassigned", locationsById),
+        exactPosition: c.exactPosition || "",
+      };
+    });
     const dataStr =
       "data:text/json;charset=utf-8," +
       encodeURIComponent(JSON.stringify(selectedCIs, null, 2));
@@ -181,20 +190,49 @@ export function CIListTable({
   };
 
   const handleBulkExportCSV = () => {
-    const selectedCIs = items.filter((c) => selectedIds.includes(c.id));
-    const headers = ["ID", "Name", "Class", "Environment", "Status", "Criticality", "Location", "Owner", "Support Group", "Trust Score"];
-    const rows = selectedCIs.map((c) => [
-      `"${c.id}"`,
-      `"${c.name}"`,
-      `"${c.ciClass}"`,
-      `"${c.environment}"`,
-      `"${c.operationalStatus}"`,
-      `"${c.businessCriticality}"`,
-      `"${getLocationFullPath(c, "Unassigned", locationsById)}${c.exactPosition ? ` (${c.exactPosition})` : ""}"`,
-      `"${c.owner}"`,
-      `"${c.supportGroup || ""}"`,
-      c.trustScore,
-    ]);
+    const selectedCIs = items.filter((c) => selectedIds.includes(c.id)).map((c) => {
+      const resolvedLoc = resolveCILocation(c, locationsById);
+      return {
+        ...c,
+        locationName: getLocationDisplayName(c, "Unassigned", locationsById),
+        locationCode: resolvedLoc?.code || "",
+        locationPath: getLocationFullPath(c, "Unassigned", locationsById),
+        exactPosition: c.exactPosition || "",
+      };
+    });
+    const headers = [
+      "ID",
+      "Name",
+      "Class",
+      "Environment",
+      "Status",
+      "Criticality",
+      "Location",
+      "Location Code",
+      "Location Path",
+      "Exact Position",
+      "Owner",
+      "Support Group",
+      "Trust Score",
+    ];
+    const rows = selectedCIs.map((c) => {
+      const resolvedLoc = resolveCILocation(c, locationsById);
+      return [
+        `"${c.id}"`,
+        `"${c.name}"`,
+        `"${c.ciClass}"`,
+        `"${c.environment}"`,
+        `"${c.operationalStatus}"`,
+        `"${c.businessCriticality}"`,
+        `"${getLocationDisplayName(c, "Unassigned", locationsById)}"`,
+        `"${resolvedLoc?.code || ""}"`,
+        `"${getLocationFullPath(c, "Unassigned", locationsById)}"`,
+        `"${c.exactPosition || ""}"`,
+        `"${c.owner}"`,
+        `"${c.supportGroup || ""}"`,
+        c.trustScore,
+      ];
+    });
     const csvContent = "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -245,7 +283,16 @@ export function CIListTable({
   };
 
   const handleBulkRetire = () => {
-    const selectedCIs = items.filter((c) => selectedIds.includes(c.id));
+    const selectedCIs = items.filter((c) => selectedIds.includes(c.id)).map((c) => {
+      const resolvedLoc = resolveCILocation(c, locationsById);
+      return {
+        ...c,
+        locationName: getLocationDisplayName(c, "Unassigned", locationsById),
+        locationCode: resolvedLoc?.code || "",
+        locationPath: getLocationFullPath(c, "Unassigned", locationsById),
+        exactPosition: c.exactPosition || "",
+      };
+    });
     const prodCI = selectedCIs.find((c) => c.environment === "Production");
     if (prodCI) {
       onRetireCI(prodCI);

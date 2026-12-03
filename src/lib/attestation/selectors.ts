@@ -1,7 +1,12 @@
 import businessServicesData from "../../data/business-services.json";
 import { isAttestationValid } from "../cmdb-metrics/trust-score";
 import type { ResourceContext, UserContext } from "../rbac/scope";
-import type { CIItem, CIRelationship } from "../../types/cmdb";
+import type { CIItem, CILocation, CIRelationship } from "../../types/cmdb";
+import {
+  buildMasterLocationTree,
+  getSeedLocationsForTenant,
+  matchesLocationFilter,
+} from "../cmdb/locations";
 import type {
   AttestationCampaign,
   AttestationItem,
@@ -122,16 +127,36 @@ export function ciBelongsToTenant(ci: CIItem, tenantIdOrName: string): boolean {
 /**
  * Matches CIs dynamically against a structured CampaignScope.
  */
-export function matchScopeCIs(scope: CampaignScope, cis: CIItem[]): CIItem[] {
+export function matchScopeCIs(
+  scope: CampaignScope,
+  cis: CIItem[],
+  locations?: CILocation[]
+): CIItem[] {
   const excluded = new Set((scope.excludeLifecycle || []).map((s) => s.toLowerCase()));
   const classes = new Set((scope.ciClasses || []).map((c) => c.toLowerCase()));
   const envs = new Set((scope.environments || []).map((e) => e.toLowerCase()));
+  const locIds = scope.locationIds || [];
+  const locTree =
+    locIds.length > 0
+      ? buildMasterLocationTree(
+          locations && locations.length > 0
+            ? locations
+            : getSeedLocationsForTenant(scope.tenantId),
+          cis
+        )
+      : null;
 
   return (cis || []).filter((ci) => {
     if (!ciBelongsToTenant(ci, scope.tenantId)) return false;
     if (excluded.has((ci.lifecycleStatus || "").toLowerCase())) return false;
     if (classes.size > 0 && !classes.has((ci.ciClass || "").toLowerCase())) return false;
     if (envs.size > 0 && !envs.has((ci.environment || "").toLowerCase())) return false;
+    if (
+      locTree &&
+      !matchesLocationFilter(ci, locIds, locTree.byId, locTree.descendantsById)
+    ) {
+      return false;
+    }
     return true;
   });
 }
@@ -178,7 +203,10 @@ export function resolveItemOwner(ci: CIItem): {
   return { owner: "CMDB Administrator", ownerSource: "cmdb_admin" };
 }
 
-export function formatScopeSummary(scope: CampaignScope): string {
+export function formatScopeSummary(
+  scope: CampaignScope,
+  locations?: CILocation[]
+): string {
   if (scope.savedFilterLabel && scope.savedFilterLabel.trim()) {
     return scope.savedFilterLabel.trim();
   }
@@ -186,11 +214,24 @@ export function formatScopeSummary(scope: CampaignScope): string {
     scope.ciClasses.length === 0 ? "All Classes" : scope.ciClasses.join(", ");
   const envText =
     scope.environments.length === 0 ? "All Environments" : scope.environments.join(", ");
+  let locText = "";
+  if (scope.locationIds && scope.locationIds.length > 0) {
+    const locSource =
+      locations && locations.length > 0
+        ? locations
+        : getSeedLocationsForTenant(scope.tenantId);
+    const byId = new Map(locSource.map((l) => [l.id, l.name]));
+    const names = scope.locationIds
+      .slice(0, 2)
+      .map((id) => (id === "unassigned" ? "Unassigned" : byId.get(id) || id));
+    const more = scope.locationIds.length > 2 ? ` +${scope.locationIds.length - 2}` : "";
+    locText = ` • Locations: ${names.join(", ")}${more}`;
+  }
   const excl =
     scope.excludeLifecycle.length > 0
       ? ` (excl. ${scope.excludeLifecycle.join(", ")})`
       : "";
-  return `${envText} • ${classText}${excl}`;
+  return `${envText} • ${classText}${locText}${excl}`;
 }
 
 /**

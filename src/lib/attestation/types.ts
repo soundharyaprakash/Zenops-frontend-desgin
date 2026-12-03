@@ -19,6 +19,7 @@ export interface CampaignScope {
   ciClasses: string[];        // empty = all
   environments: string[];     // empty = all
   excludeLifecycle: string[]; // default ["Retired", "Decommissioning"]
+  locationIds?: string[];     // empty/undefined = all
   savedFilterLabel?: string;
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import {
   Check,
@@ -76,6 +76,9 @@ export function LocationPicker({
   const [open, setOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [focusedIndex, setFocusedIndex] = useState(-1);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const masterTree = useMemo(
     () => buildMasterLocationTree(locations, cis),
@@ -90,6 +93,27 @@ export function LocationPicker({
     [masterTree.roots, q, excludeIds]
   );
 
+  const navItems = useMemo(() => {
+    const list: Array<{ id: string | null; isInactive: boolean; hasChildren: boolean }> = [];
+    if (allowUnassigned && (!q || "unassigned".includes(q))) {
+      list.push({ id: null, isInactive: false, hasChildren: false });
+    }
+    const walk = (node: MasterLocationNode, depth: number) => {
+      const hasChildren = node.children.length > 0;
+      const isExpanded = q !== "" || (expanded[node.location.id] ?? depth < 4);
+      list.push({
+        id: node.location.id,
+        isInactive: (node.location.status || "Active") === "Inactive",
+        hasChildren,
+      });
+      if (hasChildren && isExpanded) {
+        node.children.forEach((child) => walk(child, depth + 1));
+      }
+    };
+    visibleRoots.forEach((r) => walk(r, 0));
+    return list;
+  }, [allowUnassigned, q, visibleRoots, expanded]);
+
   const toggleExpand = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     setExpanded((prev) => ({
@@ -98,12 +122,48 @@ export function LocationPicker({
     }));
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (navItems.length === 0) return;
+      const next = Math.min(navItems.length - 1, focusedIndex + 1);
+      setFocusedIndex(next);
+      itemRefs.current[next]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (focusedIndex <= 0) {
+        setFocusedIndex(-1);
+        searchInputRef.current?.focus();
+      } else {
+        const next = focusedIndex - 1;
+        setFocusedIndex(next);
+        itemRefs.current[next]?.focus();
+      }
+    } else if ((e.key === " " || e.key === "Enter") && focusedIndex >= 0 && focusedIndex < navItems.length) {
+      const item = navItems[focusedIndex];
+      if (!item.isInactive) {
+        e.preventDefault();
+        onChange(item.id);
+        setOpen(false);
+      }
+    } else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && focusedIndex >= 0 && focusedIndex < navItems.length) {
+      const item = navItems[focusedIndex];
+      if (item.id && item.hasChildren) {
+        e.preventDefault();
+        setExpanded((prev) => ({ ...prev, [item.id!]: e.key === "ArrowRight" }));
+      }
+    }
+  };
+
+  let navCursor = allowUnassigned && (!q || "unassigned".includes(q)) ? 0 : -1;
+
   const renderNode = (node: MasterLocationNode, depth: number) => {
     const loc = node.location;
     const hasChildren = node.children.length > 0;
     const isExpanded = q !== "" || (expanded[loc.id] ?? depth < 4);
     const isInactive = (loc.status || "Active") === "Inactive";
     const isSelected = value === loc.id;
+    const rowIdx = ++navCursor;
 
     return (
       <div key={loc.id} className="space-y-0.5">
@@ -136,14 +196,20 @@ export function LocationPicker({
           )}
 
           <button
+            ref={(el) => {
+              itemRefs.current[rowIdx] = el;
+            }}
+            role="treeitem"
+            aria-selected={isSelected}
             type="button"
             disabled={isInactive}
+            onFocus={() => setFocusedIndex(rowIdx)}
             onClick={() => {
               if (isInactive) return;
               onChange(loc.id);
               setOpen(false);
             }}
-            className="flex-1 flex items-center justify-between gap-2 text-left min-w-0 py-0.5 focus:outline-none"
+            className="flex-1 flex items-center justify-between gap-2 text-left min-w-0 py-0.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary rounded"
             title={
               isInactive
                 ? `${loc.path || loc.name} (Inactive — cannot be assigned)`
@@ -183,7 +249,14 @@ export function LocationPicker({
         </label>
       )}
 
-      <Popover.Root open={open} onOpenChange={(v) => !disabled && setOpen(v)}>
+      <Popover.Root
+        open={open}
+        onOpenChange={(v) => {
+          if (disabled) return;
+          if (v) setFocusedIndex(-1);
+          setOpen(v);
+        }}
+      >
         <Popover.Trigger asChild>
           <button
             type="button"
@@ -224,12 +297,14 @@ export function LocationPicker({
             align="start"
             sideOffset={4}
             collisionPadding={16}
+            onKeyDown={handleKeyDown}
             className="z-[150] w-[360px] max-w-[calc(100vw-24px)] rounded-[var(--radius-md)] border border-border dark:border-white/10 bg-[var(--overlay)] text-text-default shadow-dropdown"
           >
             <div className="p-2 border-b border-border/70">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  ref={searchInputRef}
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -248,10 +323,16 @@ export function LocationPicker({
               </div>
             </div>
 
-            <div className="max-h-[280px] overflow-y-auto p-1.5 space-y-0.5">
+            <div role="tree" className="max-h-[280px] overflow-y-auto p-1.5 space-y-0.5">
               {allowUnassigned && (!q || "unassigned".includes(q)) && (
                 <button
+                  ref={(el) => {
+                    itemRefs.current[0] = el;
+                  }}
+                  role="treeitem"
+                  aria-selected={!value}
                   type="button"
+                  onFocus={() => setFocusedIndex(0)}
                   onClick={() => {
                     onChange(null);
                     setOpen(false);

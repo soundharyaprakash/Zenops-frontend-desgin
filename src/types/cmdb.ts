@@ -552,7 +552,8 @@ export interface DataQualityTask {
     | "Attribute Conflict"
     | "Duplicate Suspect"
     | "Compliance Mismatch"
-    | "Unassigned Support Group";
+    | "Unassigned Support Group"
+    | "Missing Location";
   proposedFix: string;
   confidence: number;
   confidenceBasis?: string;
@@ -597,7 +598,7 @@ export interface CIAuditHistory {
   changedBy: string;
   timestamp: string;
   changeRecord?: string;
-  changeType: "Update" | "Create" | "Retire" | "Reconcile" | "Attestation";
+  changeType: "Update" | "Create" | "Retire" | "Reconcile" | "Attestation" | "Policy";
 }
 
 export interface DashboardMetrics {

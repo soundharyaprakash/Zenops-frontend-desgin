@@ -18,15 +18,20 @@ import {
   normalizeCILocation,
   previewLocationsCSVImport,
   recomputeLocationPaths,
+  resolveMasterLocationFromInput,
   validateLocationIdsForTenant,
   validateLocationInput,
   ZENDEV_LOCATIONS,
 } from "../lib/cmdb/locations";
 import { INITIAL_CIS } from "../services/mock-data";
 import { getDashboardMetrics } from "../lib/dashboard/metrics";
+import { enrichAndReconcileTasks } from "../lib/governance/dataQuality";
+import { matchScopeCIs, formatScopeSummary } from "../lib/attestation/selectors";
+import { reconcileRecords } from "../lib/cmdb/reconcileEngine";
+import { INITIAL_RECONCILIATION_RULES, INITIAL_DISCOVERY_SOURCES } from "../services/mock-data";
 import { can } from "../lib/rbac/policy";
 import { PERMISSIONS } from "../lib/rbac/permissions";
-import { CIItem } from "../types/cmdb";
+import { CIItem, CILocation } from "../types/cmdb";
 
 let passed = 0;
 let failed = 0;
@@ -476,6 +481,160 @@ assert(
     stewardCanView: stewardViewDecision.allowed,
     stewardCanManage: stewardManageDecision.allowed,
   }
+);
+
+// ---------------------------------------------------------------------------
+// 13. Gap Check Extensions: Indian Zones, Re-parent Migration & Cloud Regions
+// ---------------------------------------------------------------------------
+const legacySpacePreZone: CILocation[] = [
+  { id: "loc-spz-reg-apac", name: "Asia Pacific", code: "SPZ-REG-APAC", type: "Region", parentId: null },
+  { id: "loc-spz-ctry-in", name: "India", code: "SPZ-IN", type: "Country", parentId: "loc-spz-reg-apac", country: "India" },
+  { id: "loc-spz-city-pnq", name: "Pune", code: "SPZ-CITY-PNQ", type: "City", parentId: "loc-spz-ctry-in", city: "Pune" },
+  { id: "loc-spz-azure-central-india", name: "Azure Central India", code: "SPZ-AZ-CIN", type: "Cloud Region", parentId: "loc-spz-city-pnq" },
+];
+const reparentedSpace = migrateTenantLocationsAndCIs("SpaceZen LLC", legacySpacePreZone, spaceZenCIs);
+const reparentedPune = reparentedSpace.locations.find((l) => l.id === "loc-spz-city-pnq");
+const reparentedAzure = reparentedSpace.locations.find((l) => l.id === "loc-spz-azure-central-india");
+
+const hasAllFourIndiaZones = (locs: CILocation[]) => {
+  const names = new Set(locs.filter((l) => l.type === "Zone").map((l) => l.name));
+  return (
+    names.has("South India") &&
+    names.has("West India") &&
+    names.has("North India") &&
+    names.has("East India")
+  );
+};
+
+assert(
+  hasAllFourIndiaZones(zenMaster) &&
+    hasAllFourIndiaZones(chooseMaster) &&
+    hasAllFourIndiaZones(reparentedSpace.locations) &&
+    reparentedPune?.parentId === "loc-spz-zone-in-w" &&
+    reparentedAzure?.parentId === "loc-spz-reg-cloud" &&
+    zenMaster.some((l) => l.name === "Cloud Regions" && l.type === "Region") &&
+    zenMaster.some((l) => l.name === "Kochi" && l.parentId === "loc-zone-in-south") &&
+    zenMaster.some((l) => l.name === "Delhi NCR" && l.parentId === "loc-zone-in-north") &&
+    zenMaster.some((l) => l.name === "Kolkata" && l.parentId === "loc-zone-in-east"),
+  "3.1 Indian Zones seeded across all tenants, cities re-parented via migration, and Cloud Regions grouped",
+  {
+    reparentedPuneParent: reparentedPune?.parentId,
+    reparentedAzureParent: reparentedAzure?.parentId,
+  }
+);
+
+// ---------------------------------------------------------------------------
+// 14. CSV Location Resolution by Code/Path + Unmatched -> Null
+// ---------------------------------------------------------------------------
+const byCodeRes = resolveMasterLocationFromInput("IN-BOM-DC1", zenMaster);
+const byPathRes = resolveMasterLocationFromInput(
+  "Asia Pacific / India / South India / Chennai / Chennai Office",
+  zenMaster
+);
+const unmatchedRes = resolveMasterLocationFromInput("NonExistent Lunar DC", zenMaster);
+
+assert(
+  byCodeRes.location?.id === "loc-in-bom-dc1" &&
+    byCodeRes.matchedBy === "code" &&
+    byPathRes.location?.id === "loc-in-maa-office" &&
+    byPathRes.matchedBy === "path" &&
+    unmatchedRes.location === null,
+  "3.2 CSV/discovery location resolver maps by code and full path and returns null on unmatched",
+  {
+    byCodeId: byCodeRes.location?.id,
+    byPathId: byPathRes.location?.id,
+  }
+);
+
+// ---------------------------------------------------------------------------
+// 15. Data Quality Missing Location, Attestation by Location & Reconcile Mapping
+// ---------------------------------------------------------------------------
+const unlocatedCI: CIItem = {
+  ...INITIAL_CIS[0],
+  id: "CI-NO-LOC-99",
+  name: "unlocated-worker-99",
+  locationId: null,
+  location: undefined,
+};
+const dqTasksWithMissingLoc = enrichAndReconcileTasks([], [unlocatedCI]);
+const missingLocTask = dqTasksWithMissingLoc.find((t) => t.issueType === "Missing Location");
+const resolvedTasksAfterFix = enrichAndReconcileTasks(dqTasksWithMissingLoc, [
+  { ...unlocatedCI, locationId: "loc-in-maa-office" },
+]);
+const resolvedLocTask = resolvedTasksAfterFix.find((t) => t.issueType === "Missing Location");
+
+const southIndiaAttestScope = {
+  tenantId: "CMP_1001_ZENDEV",
+  ciClasses: [],
+  environments: [],
+  excludeLifecycle: ["Retired"],
+  locationIds: ["loc-zone-in-south"],
+};
+const southIndiaMatchedCIs = matchScopeCIs(southIndiaAttestScope, migrationResult.cis, zenMaster);
+const scopeText = formatScopeSummary(southIndiaAttestScope, zenMaster);
+
+const recLocTest = reconcileRecords(
+  [
+    {
+      name: "rec-matched-bom",
+      ciClass: "Server/VM",
+      location: "IN-BOM-DC1",
+      serialNumber: "REC-LOC-001",
+    },
+    {
+      name: "rec-unmatched-mars",
+      ciClass: "Server/VM",
+      location: "Mars Habitat 4",
+      serialNumber: "REC-LOC-002",
+    },
+  ],
+  INITIAL_RECONCILIATION_RULES,
+  migrationResult.cis,
+  {
+    discoverySources: INITIAL_DISCOVERY_SOURCES,
+    locations: zenMaster,
+  }
+);
+
+assert(
+  missingLocTask !== undefined &&
+    missingLocTask.status === "Pending" &&
+    resolvedLocTask?.status === "Applied" &&
+    southIndiaMatchedCIs.every((c) => c.locationId === "loc-in-maa-office" || c.locationId === "loc-in-blr-dc1") &&
+    scopeText.includes("South India") &&
+    recLocTest.toCreate.find((c) => c.proposedCI.name === "rec-matched-bom")?.proposedCI.locationId === "loc-in-bom-dc1" &&
+    recLocTest.conflicts.some((c) => c.issueType === "Missing Location" && c.incomingValue === "Mars Habitat 4"),
+  "3.3 Data Quality missing-location detection, Attestation by-location scope, and Discovery location mapping work end-to-end",
+  {
+    dqPending: missingLocTask?.id,
+    dqResolvedStatus: resolvedLocTask?.status,
+    southIndiaMatchedCount: southIndiaMatchedCIs.length,
+    recConflicts: recLocTest.conflicts.length,
+  }
+);
+
+// ---------------------------------------------------------------------------
+// 16. Performance Benchmark with 3,250 CIs
+// ---------------------------------------------------------------------------
+const largeDataset: CIItem[] = Array.from({ length: 3250 }, (_, idx) => {
+  const base = migrationResult.cis[idx % migrationResult.cis.length];
+  return {
+    ...base,
+    id: `CI-PERF-${idx}`,
+    name: `perf-node-${idx}`,
+  };
+});
+const tStart = Date.now();
+const perfTree = buildMasterLocationTree(zenMaster, largeDataset);
+const perfFiltered = largeDataset.filter((c) =>
+  matchesLocationFilter(c, ["loc-ctry-in"], perfTree.byId, perfTree.descendantsById)
+);
+const elapsedMs = Date.now() - tStart;
+
+assert(
+  perfFiltered.length > 0 && elapsedMs < 250,
+  "3.4 Filtering & tree rollup for 3,250 CIs executes cleanly under budget",
+  { datasetSize: largeDataset.length, matched: perfFiltered.length, elapsedMs }
 );
 
 console.log("================================================================================");

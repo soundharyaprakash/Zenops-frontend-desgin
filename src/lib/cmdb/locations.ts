@@ -388,6 +388,7 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
     return finalizeSeedList(tenantId, [
       { id: "loc-cyc-reg-apac", name: "Asia Pacific", code: "CYC-REG-APAC", type: "Region", parentId: null },
       { id: "loc-cyc-reg-emea", name: "Europe", code: "CYC-REG-EMEA", type: "Region", parentId: null },
+      { id: "loc-cyc-reg-cloud", name: "Cloud Regions", code: "CYC-REG-CLOUD", type: "Region", parentId: null },
 
       { id: "loc-cyc-ctry-in", name: "India", code: "CYC-IN", type: "Country", parentId: "loc-cyc-reg-apac", country: "India" },
       { id: "loc-cyc-ctry-uk", name: "United Kingdom", code: "CYC-UK", type: "Country", parentId: "loc-cyc-reg-emea", country: "United Kingdom" },
@@ -395,11 +396,17 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
 
       { id: "loc-cyc-zone-in-s", name: "South India", code: "CYC-ZONE-IN-S", type: "Zone", parentId: "loc-cyc-ctry-in" },
       { id: "loc-cyc-zone-in-w", name: "West India", code: "CYC-ZONE-IN-W", type: "Zone", parentId: "loc-cyc-ctry-in" },
+      { id: "loc-cyc-zone-in-n", name: "North India", code: "CYC-ZONE-IN-N", type: "Zone", parentId: "loc-cyc-ctry-in" },
+      { id: "loc-cyc-zone-in-e", name: "East India", code: "CYC-ZONE-IN-E", type: "Zone", parentId: "loc-cyc-ctry-in" },
 
       { id: "loc-cyc-city-maa", name: "Chennai", code: "CYC-CITY-MAA", type: "City", parentId: "loc-cyc-zone-in-s", city: "Chennai", country: "India" },
+      { id: "loc-cyc-city-blr", name: "Bangalore", code: "CYC-CITY-BLR", type: "City", parentId: "loc-cyc-zone-in-s", city: "Bangalore", country: "India" },
       { id: "loc-cyc-city-hyd", name: "Hyderabad", code: "CYC-CITY-HYD", type: "City", parentId: "loc-cyc-zone-in-s", city: "Hyderabad", country: "India" },
-      { id: "loc-cyc-city-pnq", name: "Pune", code: "CYC-CITY-PNQ", type: "City", parentId: "loc-cyc-zone-in-w", city: "Pune", country: "India" },
+      { id: "loc-cyc-city-cok", name: "Kochi", code: "CYC-CITY-COK", type: "City", parentId: "loc-cyc-zone-in-s", city: "Kochi", country: "India" },
       { id: "loc-cyc-city-bom", name: "Mumbai", code: "CYC-CITY-BOM", type: "City", parentId: "loc-cyc-zone-in-w", city: "Mumbai", country: "India" },
+      { id: "loc-cyc-city-pnq", name: "Pune", code: "CYC-CITY-PNQ", type: "City", parentId: "loc-cyc-zone-in-w", city: "Pune", country: "India" },
+      { id: "loc-cyc-city-del", name: "Delhi NCR", code: "CYC-CITY-DEL", type: "City", parentId: "loc-cyc-zone-in-n", city: "Delhi NCR", country: "India" },
+      { id: "loc-cyc-city-ccu", name: "Kolkata", code: "CYC-CITY-CCU", type: "City", parentId: "loc-cyc-zone-in-e", city: "Kolkata", country: "India" },
       { id: "loc-cyc-city-lon", name: "London", code: "CYC-CITY-LON", type: "City", parentId: "loc-cyc-ctry-uk", city: "London", country: "United Kingdom" },
       { id: "loc-cyc-city-fra", name: "Frankfurt", code: "CYC-CITY-FRA", type: "City", parentId: "loc-cyc-ctry-de", city: "Frankfurt", country: "Germany" },
 
@@ -423,7 +430,9 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
         name: "AWS eu-central-1",
         code: "CYC-AWS-EUC1",
         type: "Cloud Region",
-        parentId: "loc-cyc-city-fra",
+        parentId: "loc-cyc-reg-cloud",
+        city: "Frankfurt",
+        country: "Germany",
         cloudProvider: "AWS",
         regionCode: "eu-central-1",
         timezone: "Europe/Berlin",
@@ -472,7 +481,9 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
         name: "AWS ap-south-1",
         code: "CYC-AWS-APS1",
         type: "Cloud Region",
-        parentId: "loc-cyc-city-bom",
+        parentId: "loc-cyc-reg-cloud",
+        city: "Mumbai",
+        country: "India",
         cloudProvider: "AWS",
         regionCode: "ap-south-1",
         timezone: "Asia/Kolkata",
@@ -485,18 +496,30 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
       { id: "loc-spz-reg-na", name: "North America", code: "SPZ-REG-NA", type: "Region", parentId: null },
       { id: "loc-spz-reg-apac", name: "Asia Pacific", code: "SPZ-REG-APAC", type: "Region", parentId: null },
       { id: "loc-spz-reg-emea", name: "Europe", code: "SPZ-REG-EMEA", type: "Region", parentId: null },
+      { id: "loc-spz-reg-cloud", name: "Cloud Regions", code: "SPZ-REG-CLOUD", type: "Region", parentId: null },
 
       { id: "loc-spz-ctry-us", name: "United States", code: "SPZ-US", type: "Country", parentId: "loc-spz-reg-na", country: "United States" },
       { id: "loc-spz-ctry-sg", name: "Singapore", code: "SPZ-SG", type: "Country", parentId: "loc-spz-reg-apac", country: "Singapore" },
       { id: "loc-spz-ctry-in", name: "India", code: "SPZ-IN", type: "Country", parentId: "loc-spz-reg-apac", country: "India" },
       { id: "loc-spz-ctry-uk", name: "United Kingdom", code: "SPZ-UK", type: "Country", parentId: "loc-spz-reg-emea", country: "United Kingdom" },
 
+      { id: "loc-spz-zone-in-s", name: "South India", code: "SPZ-ZONE-IN-S", type: "Zone", parentId: "loc-spz-ctry-in" },
+      { id: "loc-spz-zone-in-w", name: "West India", code: "SPZ-ZONE-IN-W", type: "Zone", parentId: "loc-spz-ctry-in" },
+      { id: "loc-spz-zone-in-n", name: "North India", code: "SPZ-ZONE-IN-N", type: "Zone", parentId: "loc-spz-ctry-in" },
+      { id: "loc-spz-zone-in-e", name: "East India", code: "SPZ-ZONE-IN-E", type: "Zone", parentId: "loc-spz-ctry-in" },
+
       { id: "loc-spz-city-cos", name: "Colorado Springs", code: "SPZ-CITY-COS", type: "City", parentId: "loc-spz-ctry-us", city: "Colorado Springs" },
       { id: "loc-spz-city-iad", name: "US-East (Ashburn)", code: "SPZ-CITY-IAD", type: "City", parentId: "loc-spz-ctry-us", city: "Ashburn" },
       { id: "loc-spz-city-sin", name: "Singapore", code: "SPZ-CITY-SIN", type: "City", parentId: "loc-spz-ctry-sg", city: "Singapore" },
       { id: "loc-spz-city-lon", name: "London", code: "SPZ-CITY-LON", type: "City", parentId: "loc-spz-ctry-uk", city: "London" },
-      { id: "loc-spz-city-pnq", name: "Pune", code: "SPZ-CITY-PNQ", type: "City", parentId: "loc-spz-ctry-in", city: "Pune" },
-      { id: "loc-spz-city-bom", name: "Mumbai", code: "SPZ-CITY-BOM", type: "City", parentId: "loc-spz-ctry-in", city: "Mumbai" },
+      { id: "loc-spz-city-maa", name: "Chennai", code: "SPZ-CITY-MAA", type: "City", parentId: "loc-spz-zone-in-s", city: "Chennai", country: "India" },
+      { id: "loc-spz-city-blr", name: "Bangalore", code: "SPZ-CITY-BLR", type: "City", parentId: "loc-spz-zone-in-s", city: "Bangalore", country: "India" },
+      { id: "loc-spz-city-hyd", name: "Hyderabad", code: "SPZ-CITY-HYD", type: "City", parentId: "loc-spz-zone-in-s", city: "Hyderabad", country: "India" },
+      { id: "loc-spz-city-cok", name: "Kochi", code: "SPZ-CITY-COK", type: "City", parentId: "loc-spz-zone-in-s", city: "Kochi", country: "India" },
+      { id: "loc-spz-city-pnq", name: "Pune", code: "SPZ-CITY-PNQ", type: "City", parentId: "loc-spz-zone-in-w", city: "Pune", country: "India" },
+      { id: "loc-spz-city-bom", name: "Mumbai", code: "SPZ-CITY-BOM", type: "City", parentId: "loc-spz-zone-in-w", city: "Mumbai", country: "India" },
+      { id: "loc-spz-city-del", name: "Delhi NCR", code: "SPZ-CITY-DEL", type: "City", parentId: "loc-spz-zone-in-n", city: "Delhi NCR", country: "India" },
+      { id: "loc-spz-city-ccu", name: "Kolkata", code: "SPZ-CITY-CCU", type: "City", parentId: "loc-spz-zone-in-e", city: "Kolkata", country: "India" },
 
       // Preserved existing SpaceZen CI location
       {
@@ -557,7 +580,9 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
         name: "Azure Central India",
         code: "SPZ-AZ-CIN",
         type: "Cloud Region",
-        parentId: "loc-spz-city-pnq",
+        parentId: "loc-spz-reg-cloud",
+        city: "Pune",
+        country: "India",
         cloudProvider: "Azure",
         regionCode: "centralindia",
         timezone: "Asia/Kolkata",
@@ -567,7 +592,9 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
         name: "GCP asia-south1",
         code: "SPZ-GCP-AS1",
         type: "Cloud Region",
-        parentId: "loc-spz-city-bom",
+        parentId: "loc-spz-reg-cloud",
+        city: "Mumbai",
+        country: "India",
         cloudProvider: "GCP",
         regionCode: "asia-south1",
         timezone: "Asia/Kolkata",
@@ -579,26 +606,30 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
   return finalizeSeedList("CMP_1001_ZENDEV", [
     { id: "loc-reg-apac", name: "Asia Pacific", code: "REG-APAC", type: "Region", parentId: null },
     { id: "loc-reg-na", name: "North America", code: "REG-NA", type: "Region", parentId: null },
-    { id: "loc-reg-global", name: "Global Cloud", code: "REG-GLOBAL", type: "Region", parentId: null },
+    { id: "loc-reg-cloud", name: "Cloud Regions", code: "REG-CLOUD", type: "Region", parentId: null },
 
     { id: "loc-ctry-in", name: "India", code: "CTRY-IN", type: "Country", parentId: "loc-reg-apac", country: "India" },
     { id: "loc-ctry-us", name: "United States", code: "CTRY-US", type: "Country", parentId: "loc-reg-na", country: "United States" },
-    { id: "loc-cloud-global", name: "Remote & Global Cloud", code: "CTRY-REMOTE", type: "Country", parentId: "loc-reg-global", country: "Remote & Global Cloud" },
 
     { id: "loc-zone-in-south", name: "South India", code: "ZONE-IN-SOUTH", type: "Zone", parentId: "loc-ctry-in" },
     { id: "loc-zone-in-west", name: "West India", code: "ZONE-IN-WEST", type: "Zone", parentId: "loc-ctry-in" },
+    { id: "loc-zone-in-north", name: "North India", code: "ZONE-IN-NORTH", type: "Zone", parentId: "loc-ctry-in" },
+    { id: "loc-zone-in-east", name: "East India", code: "ZONE-IN-EAST", type: "Zone", parentId: "loc-ctry-in" },
     { id: "loc-zone-us-east", name: "US East Coast", code: "ZONE-US-EAST", type: "Zone", parentId: "loc-ctry-us" },
 
     { id: "loc-in-maa", name: "Chennai", code: "CITY-IN-MAA", type: "City", parentId: "loc-zone-in-south", city: "Chennai", country: "India" },
     { id: "loc-in-blr", name: "Bangalore", code: "CITY-IN-BLR", type: "City", parentId: "loc-zone-in-south", city: "Bangalore", country: "India" },
+    { id: "loc-in-hyd", name: "Hyderabad", code: "CITY-IN-HYD", type: "City", parentId: "loc-zone-in-south", city: "Hyderabad", country: "India" },
+    { id: "loc-in-cok", name: "Kochi", code: "CITY-IN-COK", type: "City", parentId: "loc-zone-in-south", city: "Kochi", country: "India" },
     { id: "loc-in-bom", name: "Mumbai", code: "CITY-IN-BOM", type: "City", parentId: "loc-zone-in-west", city: "Mumbai", country: "India" },
     { id: "loc-in-pnq", name: "Pune", code: "CITY-IN-PNQ", type: "City", parentId: "loc-zone-in-west", city: "Pune", country: "India" },
+    { id: "loc-in-del", name: "Delhi NCR", code: "CITY-IN-DEL", type: "City", parentId: "loc-zone-in-north", city: "Delhi NCR", country: "India" },
+    { id: "loc-in-ccu", name: "Kolkata", code: "CITY-IN-CCU", type: "City", parentId: "loc-zone-in-east", city: "Kolkata", country: "India" },
     { id: "loc-us-iad", name: "Ashburn", code: "CITY-US-IAD", type: "City", parentId: "loc-zone-us-east", city: "Ashburn", country: "United States" },
     { id: "loc-us-dfw", name: "Dallas", code: "CITY-US-DFW", type: "City", parentId: "loc-ctry-us", city: "Dallas", country: "United States" },
     { id: "loc-us-aus", name: "Austin", code: "CITY-US-AUS", type: "City", parentId: "loc-ctry-us", city: "Austin", country: "United States" },
-    { id: "loc-us-c1", name: "Council Bluffs", code: "CITY-US-C1", type: "City", parentId: "loc-ctry-us", city: "Council Bluffs", country: "United States" },
 
-    // Preserved ZenDev sites + Bangalore site
+    // Preserved ZenDev physical sites + Bangalore
     ZENDEV_LOCATIONS.MUMBAI_DC1,
     ZENDEV_LOCATIONS.CHENNAI_OFFICE,
     {
@@ -619,14 +650,16 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
       contactName: "Priya Sharma",
       contactEmail: "blr-infra@zendev.io",
     },
-    ZENDEV_LOCATIONS.AWS_AP_SOUTH_1,
-    ZENDEV_LOCATIONS.AZURE_CENTRAL_INDIA,
-    ZENDEV_LOCATIONS.AWS_US_EAST_1,
     ZENDEV_LOCATIONS.EQUINIX_DC1,
     ZENDEV_LOCATIONS.EQUINIX_DC2,
     ZENDEV_LOCATIONS.AUSTIN_DC,
-    ZENDEV_LOCATIONS.GCP_US_CENTRAL1,
-    ZENDEV_LOCATIONS.REMOTE_CLOUD,
+
+    // Cloud Regions group (all Cloud Region & Remote nodes grouped cleanly with provider + region code)
+    { ...ZENDEV_LOCATIONS.AWS_AP_SOUTH_1, parentId: "loc-reg-cloud" },
+    { ...ZENDEV_LOCATIONS.AZURE_CENTRAL_INDIA, parentId: "loc-reg-cloud" },
+    { ...ZENDEV_LOCATIONS.AWS_US_EAST_1, parentId: "loc-reg-cloud" },
+    { ...ZENDEV_LOCATIONS.GCP_US_CENTRAL1, parentId: "loc-reg-cloud" },
+    { ...ZENDEV_LOCATIONS.REMOTE_CLOUD, parentId: "loc-reg-cloud" },
 
     // Granular Building > Floor > Room > Rack hierarchy example under Mumbai DC1
     {
@@ -1053,12 +1086,39 @@ export function migrateTenantLocationsAndCIs(
   const seedList = getSeedLocationsForTenant(tenantId);
   const masterMap = new Map<string, CILocation>();
 
-  // Seed baseline first, then overlay persisted master locations so admin renames/moves win
+  // Seed baseline first, then overlay persisted master locations while migrating legacy parentIds (Zones & Cloud Regions)
+  const seedById = new Map(seedList.map((s) => [s.id, s]));
   seedList.forEach((loc) => masterMap.set(loc.id, loc));
   if (Array.isArray(existingMasterLocations)) {
+    const legacyReparentTargets = new Set([
+      "loc-spz-ctry-in",
+      "loc-ctry-in",
+      "loc-cyc-ctry-in",
+      "loc-in-bom",
+      "loc-in-pnq",
+      "loc-us-iad",
+      "loc-us-c1",
+      "loc-cloud-global",
+      "loc-cyc-city-fra",
+      "loc-cyc-city-bom",
+      "loc-spz-city-pnq",
+      "loc-spz-city-bom",
+    ]);
     existingMasterLocations.forEach((loc) => {
       if (loc && loc.id && (!loc.tenantId || loc.tenantId === tenantId)) {
-        masterMap.set(loc.id, { ...loc, tenantId });
+        const seedMatch = seedById.get(loc.id);
+        let nextParentId = loc.parentId;
+        if (
+          seedMatch &&
+          seedMatch.parentId &&
+          loc.parentId &&
+          loc.parentId !== seedMatch.parentId &&
+          legacyReparentTargets.has(loc.parentId)
+        ) {
+          // Re-parent legacy city/cloud nodes under the new Zone / Cloud Regions group automatically
+          nextParentId = seedMatch.parentId;
+        }
+        masterMap.set(loc.id, { ...loc, tenantId, parentId: nextParentId });
       }
     });
   }
@@ -1195,6 +1255,68 @@ export function migrateTenantLocationsAndCIs(
 // ---------------------------------------------------------------------------
 // MASTER-AWARE CI DISPLAY & FILTERING SELECTORS
 // ---------------------------------------------------------------------------
+
+export function resolveMasterLocationFromInput(
+  rawValue: string | CILocation | null | undefined,
+  masterLocations: CILocation[]
+): {
+  location: CILocation | null;
+  exactPosition?: string;
+  matchedBy?: "id" | "code" | "path" | "name" | "regionCode" | "alias";
+} {
+  if (!rawValue) return { location: null };
+  const normalizedList = recomputeLocationPaths(masterLocations);
+  const byId = new Map(normalizedList.map((l) => [l.id, l]));
+
+  if (typeof rawValue !== "string") {
+    if (rawValue.id && byId.has(rawValue.id)) {
+      return { location: byId.get(rawValue.id)!, matchedBy: "id" };
+    }
+    rawValue = rawValue.code || rawValue.path || rawValue.name || "";
+  }
+
+  const trimmed = rawValue.trim();
+  if (!trimmed || trimmed.toLowerCase() === "unassigned") {
+    return { location: null };
+  }
+  const lower = trimmed.toLowerCase();
+  const compactPath = lower.replace(/\s*\/\s*/g, "/").replace(/\s*>\s*/g, "/");
+
+  const byExactId = normalizedList.find((l) => l.id.toLowerCase() === lower);
+  if (byExactId) return { location: byExactId, matchedBy: "id" };
+
+  const byCode = normalizedList.find(
+    (l) => l.code && l.code.trim().toLowerCase() === lower
+  );
+  if (byCode) return { location: byCode, matchedBy: "code" };
+
+  const byPath = normalizedList.find((l) => {
+    if (!l.path) return false;
+    const pLower = l.path.toLowerCase();
+    const pCompact = pLower.replace(/\s*\/\s*/g, "/");
+    return pLower === lower || pCompact === compactPath;
+  });
+  if (byPath) return { location: byPath, matchedBy: "path" };
+
+  const byName = normalizedList.find((l) => l.name.trim().toLowerCase() === lower);
+  if (byName) return { location: byName, matchedBy: "name" };
+
+  const byRegionCode = normalizedList.find(
+    (l) => l.regionCode && lower.includes(l.regionCode.toLowerCase())
+  );
+  if (byRegionCode) return { location: byRegionCode, matchedBy: "regionCode" };
+
+  const legacyNorm = normalizeCILocation(trimmed);
+  if (legacyNorm && byId.has(legacyNorm.id)) {
+    return {
+      location: byId.get(legacyNorm.id)!,
+      exactPosition: extractExactPositionFromLegacyString(trimmed),
+      matchedBy: "alias",
+    };
+  }
+
+  return { location: null };
+}
 
 /**
  * Resolve the canonical `CILocation` record for a CI (or raw location reference).

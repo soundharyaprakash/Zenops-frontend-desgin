@@ -30,6 +30,7 @@ import {
   resolveSourceName,
   upsertCISourceLink,
 } from "../discovery/sourceSelectors";
+import { resolveMasterLocationFromInput } from "./locations";
 
 export interface DiscoveredRelationshipInput {
   parentCiId?: string;
@@ -59,6 +60,8 @@ export interface ReconcileInputRecord {
   lifecycleStatus?: LifecycleStatus;
   businessCriticality?: BusinessCriticality;
   description?: string;
+  locationId?: string | null;
+  exactPosition?: string;
   location?: CILocation | string;
   costCenter?: string;
   serialNumber?: string;
@@ -117,7 +120,7 @@ export interface ReconcileConflictItem {
   currentSource: string;
   incomingValue: string;
   incomingSource: string;
-  issueType: "Attribute Conflict" | "Duplicate Suspect";
+  issueType: "Attribute Conflict" | "Duplicate Suspect" | "Missing Location";
   severity: "Critical" | "High" | "Medium";
   proposedFix: string;
   confidence: number;
@@ -143,6 +146,7 @@ export interface ReconcileResult {
 
 export interface ReconcileOptions {
   discoverySources?: DiscoverySource[];
+  locations?: CILocation[];
   nowIso?: string;
   company?: string;
   companyId?: string;
@@ -371,6 +375,46 @@ export function reconcileRecords(
       targetMatch = findMatchingCI(record, workingCIs, rule);
     }
 
+    // Location Field Mapping (discovered string -> master locationId + exactPosition)
+    let resolvedMasterLocId: string | null | undefined = record.locationId;
+    let resolvedExactPos: string | undefined = record.exactPosition;
+    if (options.locations && options.locations.length > 0 && record.location !== undefined) {
+      const locRes = resolveMasterLocationFromInput(record.location, options.locations);
+      if (locRes.location && (locRes.location.status || "Active") === "Active") {
+        resolvedMasterLocId = locRes.location.id;
+        resolvedExactPos = resolvedExactPos || locRes.exactPosition;
+      } else {
+        resolvedMasterLocId = null;
+        const rawLocStr =
+          typeof record.location === "string"
+            ? record.location.trim()
+            : record.location?.name?.trim() || "";
+        if (rawLocStr && rawLocStr.toLowerCase() !== "unassigned") {
+          conflicts.push({
+            existingCiId:
+              targetMatch?.ci.id ||
+              record.id ||
+              extractExternalId({
+                id: record.id || record.externalId || record.name || "discovered-asset",
+                serialNumber: record.serialNumber,
+                identificationKeys: record.identificationKeys || {},
+              }),
+            ciName: targetMatch?.ci.name || record.name || "Discovered Asset",
+            ciClass: record.ciClass,
+            field: "location",
+            currentValue: "Unassigned",
+            currentSource: "Location Master Catalog",
+            incomingValue: rawLocStr,
+            incomingSource: sourceName,
+            issueType: "Missing Location",
+            severity: "Medium",
+            proposedFix: `Discovered location "${rawLocStr}" could not be mapped to an active master location; queued for manual assignment.`,
+            confidence: 80,
+          });
+        }
+      }
+    }
+
     // Collect any discovered relationship payloads targeting existing/resolved CIs
     if (record.discoveredRelationships && record.discoveredRelationships.length > 0) {
       const anchorCiId = targetMatch?.ci.id || record.id || "";
@@ -445,7 +489,9 @@ export function reconcileRecords(
         manufacturer: record.manufacturer,
         model: record.model,
         serialNumber: record.serialNumber,
-        location: record.location,
+        locationId: resolvedMasterLocId ?? null,
+        exactPosition: resolvedExactPos,
+        location: options.locations && options.locations.length > 0 ? undefined : record.location,
         costCenter: record.costCenter,
         ip_address: record.ip_address,
         mac_address: record.mac_address,
@@ -510,6 +556,9 @@ export function reconcileRecords(
     const nextFieldSources = { ...(existing.field_sources || {}) };
 
     for (const field of RECONCILABLE_SCALAR_FIELDS) {
+      if (field === "location" && options.locations && options.locations.length > 0) {
+        continue;
+      }
       const incomingVal = (record as unknown as Record<string, unknown>)[field];
       if (incomingVal === undefined || incomingVal === null) continue;
       if (typeof incomingVal === "string" && incomingVal.trim() === "") continue;
@@ -576,6 +625,50 @@ export function reconcileRecords(
           timestamp: nextFieldSources[String(field)]?.timestamp || existing.updatedAt,
           conflict: true,
         };
+      }
+    }
+
+    // Master locationId reconciliation when options.locations is provided
+    if (options.locations && options.locations.length > 0 && resolvedMasterLocId !== undefined) {
+      const prevLocId = existing.locationId ?? null;
+      if (resolvedMasterLocId !== prevLocId && (resolvedMasterLocId !== null || prevLocId === null)) {
+        const locById = new Map(options.locations.map((l) => [l.id, l.name]));
+        const beforeName = prevLocId ? locById.get(prevLocId) || prevLocId : "Unassigned";
+        const afterName = resolvedMasterLocId ? locById.get(resolvedMasterLocId) || resolvedMasterLocId : "Unassigned";
+        const currentFieldSource = nextFieldSources["location"]?.source || existing.discoverySource;
+        const currentRank = getSourcePrecedenceRank(currentFieldSource, rule, discoverySources);
+        const canOverwriteLoc =
+          options.isExplicitEdit === true ||
+          prevLocId === null ||
+          incomingRank <= currentRank;
+
+        if (canOverwriteLoc && resolvedMasterLocId !== null) {
+          updatedFields.locationId = resolvedMasterLocId;
+          if (resolvedExactPos) updatedFields.exactPosition = resolvedExactPos;
+          diffs.push({
+            field: "locationId",
+            before: beforeName,
+            after: afterName,
+            winningSource: sourceName,
+            previousSource: currentFieldSource,
+          });
+          nextFieldSources["location"] = { source: sourceName, timestamp: nowIso };
+        } else if (!canOverwriteLoc && resolvedMasterLocId !== null) {
+          conflicts.push({
+            existingCiId: existing.id,
+            ciName: existing.name,
+            ciClass: existing.ciClass,
+            field: "location",
+            currentValue: beforeName,
+            currentSource: currentFieldSource,
+            incomingValue: afterName,
+            incomingSource: sourceName,
+            issueType: "Attribute Conflict",
+            severity: rule?.mergeAction === "Require Approval" ? "High" : "Medium",
+            proposedFix: `Source "${sourceName}" reported location "${afterName}" conflicting with higher-precedence "${currentFieldSource}" location "${beforeName}".`,
+            confidence: 86,
+          });
+        }
       }
     }
 

@@ -21,6 +21,7 @@ import {
   UserCheck,
   Network,
   Users,
+  MapPin,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
@@ -534,6 +535,70 @@ export function DashboardCharts() {
             </div>
           </Card>
         </div>
+
+        {/* Row 3: CIs by Location Distribution */}
+        <Card className="bg-surface shadow-card">
+          <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-primary" />
+                <CardTitle className="text-base font-bold text-text-default">
+                  CIs by Location
+                </CardTitle>
+                <Lozenge appearance="subtle" variant="info" size="xs">
+                  {dashboardData.locationBreakdown.length} Sites
+                </Lozenge>
+              </div>
+              <CardDescription className="text-sm text-text-secondary">
+                Master location distribution across active tenant scope (click any site to inspect CIs)
+              </CardDescription>
+            </div>
+            <Link
+              href="/settings/locations"
+              className="text-sm font-semibold text-primary hover:underline flex items-center gap-1"
+            >
+              Manage Locations <ArrowUpRight className="w-3.5 h-3.5" />
+            </Link>
+          </CardHeader>
+
+          <CardContent>
+            {dashboardData.locationBreakdown.length === 0 ? (
+              <p className="text-xs text-text-muted py-4 text-center">
+                No configuration items match the active filters.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {dashboardData.locationBreakdown.slice(0, 8).map((loc) => (
+                  <Link
+                    key={loc.id}
+                    href={`/cis?location=${encodeURIComponent(loc.id)}`}
+                    title={loc.path}
+                    className="p-3 rounded-lg border border-border/60 bg-sunken/40 hover:bg-sunken hover:border-primary/40 transition-colors space-y-1.5 block"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-text-default truncate">
+                        {loc.name}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-primary flex-shrink-0">
+                        {loc.count}
+                      </span>
+                    </div>
+                    <div className="w-full bg-surface rounded-full h-1.5 overflow-hidden border border-border/40">
+                      <div
+                        className="h-full rounded-full bg-primary transition-all duration-300"
+                        style={{ width: `${Math.max(4, loc.pct)}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[10.5px] text-text-muted">
+                      <span className="truncate">{loc.type}</span>
+                      <span className="font-mono">{loc.pct}%</span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
     </div>
   );

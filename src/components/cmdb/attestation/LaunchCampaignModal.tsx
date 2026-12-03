@@ -13,6 +13,9 @@ import {
   resolveTenantId,
 } from "@/lib/attestation/selectors";
 import { AttestationCampaign, CampaignScope, CIItem } from "@/types/cmdb";
+import { useCMDB } from "@/context/cmdb-context";
+import { buildMasterLocationTree } from "@/lib/cmdb/locations";
+import { LocationFilterDropdown } from "@/components/cmdb/LocationFilterDropdown";
 import { cn } from "@/lib/utils";
 
 const EXCLUDABLE_LIFECYCLES = ["Retired", "Decommissioning", "Disposed", "Pipeline", "In Stock"];
@@ -55,10 +58,12 @@ export function LaunchCampaignModal({
   onSubmitCampaign,
 }: LaunchCampaignModalProps) {
   const tenantId = useMemo(() => resolveTenantId(activeTenant), [activeTenant]);
+  const { locations } = useCMDB();
 
   const [name, setName] = useState("");
   const [ciClasses, setCiClasses] = useState<string[]>([]);
   const [environments, setEnvironments] = useState<string[]>([]);
+  const [locationIds, setLocationIds] = useState<string[]>([]);
   const [excludeLifecycle, setExcludeLifecycle] = useState<string[]>([
     "Retired",
     "Decommissioning",
@@ -69,12 +74,18 @@ export function LaunchCampaignModal({
   const [recurrence, setRecurrence] = useState<"None" | "Quarterly">("None");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const locationTree = useMemo(
+    () => buildMasterLocationTree(locations, cis),
+    [locations, cis]
+  );
+
   useEffect(() => {
     if (!isOpen) return;
     if (editingDraft) {
       setName(editingDraft.name);
       setCiClasses(editingDraft.scope.ciClasses || []);
       setEnvironments(editingDraft.scope.environments || []);
+      setLocationIds(editingDraft.scope.locationIds || []);
       setExcludeLifecycle(
         editingDraft.scope.excludeLifecycle || ["Retired", "Decommissioning"]
       );
@@ -86,6 +97,7 @@ export function LaunchCampaignModal({
       setName("");
       setCiClasses([]);
       setEnvironments([]);
+      setLocationIds([]);
       setExcludeLifecycle(["Retired", "Decommissioning"]);
       setSavedFilterLabel("");
       setDueDate(getDefaultFutureDueDate());
@@ -100,14 +112,15 @@ export function LaunchCampaignModal({
       tenantId,
       ciClasses,
       environments,
+      locationIds: locationIds.length > 0 ? locationIds : undefined,
       excludeLifecycle,
       savedFilterLabel: savedFilterLabel.trim() || undefined,
     }),
-    [tenantId, ciClasses, environments, excludeLifecycle, savedFilterLabel]
+    [tenantId, ciClasses, environments, locationIds, excludeLifecycle, savedFilterLabel]
   );
 
   const preview = useMemo(() => {
-    const matched = matchScopeCIs(currentScope, cis);
+    const matched = matchScopeCIs(currentScope, cis, locations);
     const ownerSet = new Set<string>();
     matched.forEach((ci) => {
       ownerSet.add(resolveItemOwner(ci).owner);
@@ -126,9 +139,9 @@ export function LaunchCampaignModal({
       matchedCount: matched.length,
       ownerCount: ownerSet.size,
       overlapCount,
-      scopeSummary: formatScopeSummary(currentScope),
+      scopeSummary: formatScopeSummary(currentScope, locations),
     };
-  }, [currentScope, cis, existingCampaigns, editingDraft]);
+  }, [currentScope, cis, locations, existingCampaigns, editingDraft]);
 
   const isFutureDate = useMemo(() => {
     if (!dueDate) return false;
@@ -300,6 +313,20 @@ export function LaunchCampaignModal({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          <div>
+            <label className="font-semibold text-text-secondary block mb-1.5">
+              Locations (
+              {locationIds.length === 0 ? "All Locations" : `${locationIds.length} selected`})
+            </label>
+            <div className="max-w-sm">
+              <LocationFilterDropdown
+                tree={locationTree}
+                selectedIds={locationIds}
+                onChange={setLocationIds}
+              />
             </div>
           </div>
 

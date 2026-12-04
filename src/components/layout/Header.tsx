@@ -28,7 +28,7 @@ import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { CommandPalette } from "./CommandPalette";
 import { useCMDB, AVAILABLE_TENANTS, UserRole } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
-import { LocationFilterDropdown } from "@/components/cmdb/LocationFilterDropdown";
+import { LocationPicker } from "@/components/locations/LocationPicker";
 import { CurrencySelector } from "@/components/currency/CurrencySelector";
 import { campaignStats, computeEffectiveCampaignStatus } from "@/lib/attestation/selectors";
 import { cn } from "@/lib/utils";
@@ -271,7 +271,7 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
           </div>
 
           {/* Global Location Switcher */}
-          <LocationFilterDropdown
+          <LocationPicker
             variant="header"
             tree={locationTree}
             selectedIds={selectedLocationIds}

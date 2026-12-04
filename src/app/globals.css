@@ -192,6 +192,76 @@ label {
   background: var(--text-muted);
 }
 
+/* AWS Console style slim scrollbar with top/bottom ▲ ▼ arrow buttons */
+.aws-location-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 transparent;
+}
+
+.dark .aws-location-scrollbar {
+  scrollbar-color: #475569 #0b0f19;
+}
+
+.aws-location-scrollbar::-webkit-scrollbar {
+  width: 10px;
+}
+
+.aws-location-scrollbar::-webkit-scrollbar-track {
+  background: #f8fafc;
+  border-left: 1px solid #e2e8f0;
+}
+
+.dark .aws-location-scrollbar::-webkit-scrollbar-track {
+  background: #0b0f19;
+  border-left: 1px solid #1e293b;
+}
+
+.aws-location-scrollbar::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.dark .aws-location-scrollbar::-webkit-scrollbar-thumb {
+  background: #475569;
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.aws-location-scrollbar::-webkit-scrollbar-button:single-button {
+  display: block;
+  height: 12px;
+  width: 10px;
+  background-color: #f8fafc;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 7px 7px;
+  border-left: 1px solid #e2e8f0;
+}
+
+.dark .aws-location-scrollbar::-webkit-scrollbar-button:single-button {
+  background-color: #0b0f19;
+  border-left: 1px solid #1e293b;
+}
+
+.aws-location-scrollbar::-webkit-scrollbar-button:single-button:vertical:decrement {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><polygon points='5,2 9,8 1,8' fill='%2364748b'/></svg>");
+}
+
+.aws-location-scrollbar::-webkit-scrollbar-button:single-button:vertical:increment {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><polygon points='1,2 9,2 5,8' fill='%2364748b'/></svg>");
+}
+
+.dark .aws-location-scrollbar::-webkit-scrollbar-button:single-button:vertical:decrement {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><polygon points='5,2 9,8 1,8' fill='%2394a3b8'/></svg>");
+}
+
+.dark .aws-location-scrollbar::-webkit-scrollbar-button:single-button:vertical:increment {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><polygon points='1,2 9,2 5,8' fill='%2394a3b8'/></svg>");
+}
+
 /* Accessible standard 2px primary focus ring */
 :focus-visible {
   outline: 2px solid var(--primary);

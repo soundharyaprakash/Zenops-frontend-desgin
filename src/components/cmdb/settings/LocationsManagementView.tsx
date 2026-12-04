@@ -108,12 +108,21 @@ const SAMPLE_CSV = `code,name,type,parentCode,status,addressLine1,city,state,cou
 IN-MAA-DC2,Chennai DC2,Data Center,CITY-IN-MAA,Active,"OMR IT Highway, Sholinganallur",Chennai,Tamil Nadu,India,600119,12.9010,80.2279,Asia/Kolkata,,,Vikram Menon,chennai-dc2@zendev.io,+91-44-4100-9000,Tier III primary Chennai DC
 IN-MAA-DC2-R1,Rack A01,Rack,IN-MAA-DC2,Active,,,,India,,,,,Asia/Kolkata,,,,Core routing rack`;
 
-function filterTree(nodes: MasterLocationNode[], query: string, statusFilter: string): MasterLocationNode[] {
+function filterTree(
+  nodes: MasterLocationNode[],
+  query: string,
+  statusFilter: string,
+  tabFilter: "all" | "sites" | "cloud" = "all"
+): MasterLocationNode[] {
   const result: MasterLocationNode[] = [];
   for (const node of nodes) {
     const loc = node.location;
-    const childMatches = filterTree(node.children, query, statusFilter);
+    const childMatches = filterTree(node.children, query, statusFilter, tabFilter);
     const statusOk = statusFilter === "All" || (loc.status || "Active") === statusFilter;
+    const isCloudNode = loc.type === "Cloud Region";
+    const tabOk =
+      tabFilter === "all" ||
+      (tabFilter === "cloud" ? isCloudNode : !isCloudNode);
     const queryOk =
       !query ||
       loc.name.toLowerCase().includes(query) ||
@@ -122,10 +131,15 @@ function filterTree(nodes: MasterLocationNode[], query: string, statusFilter: st
       (loc.path || "").toLowerCase().includes(query) ||
       (loc.regionCode || "").toLowerCase().includes(query);
 
-    if ((statusOk && queryOk) || childMatches.length > 0) {
+    if ((statusOk && tabOk && queryOk) || childMatches.length > 0) {
       result.push({
         ...node,
-        children: childMatches.length > 0 ? childMatches : query ? [] : node.children,
+        children:
+          childMatches.length > 0
+            ? childMatches
+            : query || tabFilter !== "all"
+            ? []
+            : node.children,
       });
     }
   }
@@ -153,6 +167,7 @@ export function LocationsManagementView() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"All" | "Active" | "Inactive">("All");
+  const [tabFilter, setTabFilter] = useState<"all" | "sites" | "cloud">("all");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showMigrationDetails, setShowMigrationDetails] = useState(false);
@@ -193,10 +208,23 @@ export function LocationsManagementView() {
     }
   }, [activeTenant, masterTree.roots.length]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get("tab");
+    if (tab === "cloud") {
+      setTabFilter("cloud");
+      const firstCloud = locations.find((l) => l.type === "Cloud Region");
+      if (firstCloud) setSelectedId(firstCloud.id);
+    } else if (tab === "sites") {
+      setTabFilter("sites");
+    }
+  }, [activeTenant]);
+
   const q = searchQuery.trim().toLowerCase();
   const visibleRoots = useMemo(
-    () => filterTree(masterTree.roots, q, statusFilter),
-    [masterTree.roots, q, statusFilter]
+    () => filterTree(masterTree.roots, q, statusFilter, tabFilter),
+    [masterTree.roots, q, statusFilter, tabFilter]
   );
 
   const visibleNavList = useMemo(() => {
@@ -731,6 +759,24 @@ export function LocationsManagementView() {
                 <option value="Active">Active</option>
                 <option value="Inactive">Inactive</option>
               </select>
+            </div>
+
+            <div className="flex items-center gap-1 pt-1">
+              {(["all", "sites", "cloud"] as const).map((tabKey) => (
+                <button
+                  key={tabKey}
+                  type="button"
+                  onClick={() => setTabFilter(tabKey)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors",
+                    tabFilter === tabKey
+                      ? "bg-primary/15 text-primary font-semibold"
+                      : "text-text-muted hover:text-text-default hover:bg-sunken"
+                  )}
+                >
+                  {tabKey === "all" ? "All" : tabKey === "sites" ? "Sites" : "Cloud Regions"}
+                </button>
+              ))}
             </div>
           </CardHeader>
 

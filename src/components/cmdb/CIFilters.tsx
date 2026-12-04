@@ -7,7 +7,7 @@ import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 import { CI_CLASSES, ENVIRONMENTS, OPERATIONAL_STATUSES, BUSINESS_CRITICALITIES } from "@/lib/constants";
 import { MasterLocationTree } from "@/lib/cmdb/locations";
-import { LocationFilterDropdown } from "@/components/cmdb/LocationFilterDropdown";
+import { LocationPicker } from "@/components/locations/LocationPicker";
 
 export interface CIFilterState {
   search: string;
@@ -127,7 +127,8 @@ export function CIFilters({
 
         {/* Tenant-Scoped Hierarchical Location Filter (synced with global LocationProvider) */}
         <div>
-          <LocationFilterDropdown
+          <LocationPicker
+            variant="filter"
             tree={locationTree}
             selectedIds={selectedLocations}
             onChange={onLocationsChange}

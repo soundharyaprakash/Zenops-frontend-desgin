@@ -208,8 +208,8 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
             className="flex items-center gap-2 bg-sunken hover:bg-border/60 dark:hover:bg-sunken/80 text-secondary hover:text-default px-2.5 sm:px-3 py-1.5 rounded-input border border-border hover:border-border-strong text-sm transition-colors shadow-2xs group"
             title="Search CIs, records, and navigation (Cmd+K)"
           >
-            <Search className="w-4 h-4 text-muted group-hover:text-default" />
-            <span className="hidden sm:inline text-sm text-muted">Search or jump to...</span>
+            <Search className="w-4 h-4 text-muted group-hover:text-default shrink-0" />
+            <span className="hidden sm:inline text-sm text-muted whitespace-nowrap">Search or jump to...</span>
             <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 text-xs font-mono text-muted bg-surface rounded border border-border">
               ⌘K
             </kbd>

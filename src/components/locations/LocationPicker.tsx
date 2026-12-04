@@ -406,7 +406,7 @@ export function LocationPicker({
                       type="checkbox"
                       checked={hideEmpty}
                       onChange={(e) => setHideEmpty(e.target.checked)}
-                      className="rounded border-slate-300 dark:border-[#1E293B] text-[#1F6BFF] focus:ring-[#1F6BFF]"
+                      className="w-3.5 h-3.5 rounded accent-[#1F6BFF] dark:accent-[#4B8AFF] border-slate-300 dark:border-[#1E293B] bg-white dark:bg-[#0B0F19]"
                     />
                     <span>Hide empty</span>
                   </label>

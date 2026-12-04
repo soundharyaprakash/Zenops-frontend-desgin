@@ -348,16 +348,16 @@ export const ZENDEV_LOCATIONS: Record<string, CILocation> = {
   REMOTE_CLOUD: {
     id: "loc-remote-cloud",
     tenantId: "CMP_1001_ZENDEV",
-    name: "Remote/Cloud",
-    code: "GLOBAL-REMOTE",
+    name: "Remote / Work From Home",
+    code: "REMOTE",
     type: "Remote",
-    parentId: "loc-cloud-global",
+    parentId: null,
     city: "Multi-Region",
     country: "Remote & Global Cloud",
-    region: "Global Cloud",
+    region: "Other",
     timezone: "UTC",
     cloudProvider: "Other",
-    regionCode: "global",
+    regionCode: "remote",
     status: "Active",
   },
 };
@@ -402,13 +402,16 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
       { id: "loc-cyc-city-maa", name: "Chennai", code: "CYC-CITY-MAA", type: "City", parentId: "loc-cyc-zone-in-s", city: "Chennai", country: "India" },
       { id: "loc-cyc-city-blr", name: "Bangalore", code: "CYC-CITY-BLR", type: "City", parentId: "loc-cyc-zone-in-s", city: "Bangalore", country: "India" },
       { id: "loc-cyc-city-hyd", name: "Hyderabad", code: "CYC-CITY-HYD", type: "City", parentId: "loc-cyc-zone-in-s", city: "Hyderabad", country: "India" },
-      { id: "loc-cyc-city-cok", name: "Kochi", code: "CYC-CITY-COK", type: "City", parentId: "loc-cyc-zone-in-s", city: "Kochi", country: "India" },
+      { id: "loc-cyc-city-cok", name: "Kochi", code: "CYC-CITY-COK", type: "City", parentId: "loc-cyc-zone-in-s", city: "Kochi", country: "India", isOptional: true },
+      { id: "loc-cyc-city-cjb", name: "Coimbatore", code: "CYC-CITY-CJB", type: "City", parentId: "loc-cyc-zone-in-s", city: "Coimbatore", country: "India", isOptional: true },
       { id: "loc-cyc-city-bom", name: "Mumbai", code: "CYC-CITY-BOM", type: "City", parentId: "loc-cyc-zone-in-w", city: "Mumbai", country: "India" },
       { id: "loc-cyc-city-pnq", name: "Pune", code: "CYC-CITY-PNQ", type: "City", parentId: "loc-cyc-zone-in-w", city: "Pune", country: "India" },
       { id: "loc-cyc-city-del", name: "Delhi NCR", code: "CYC-CITY-DEL", type: "City", parentId: "loc-cyc-zone-in-n", city: "Delhi NCR", country: "India" },
+      { id: "loc-cyc-city-ixc", name: "Chandigarh", code: "CYC-CITY-IXC", type: "City", parentId: "loc-cyc-zone-in-n", city: "Chandigarh", country: "India", isOptional: true },
       { id: "loc-cyc-city-ccu", name: "Kolkata", code: "CYC-CITY-CCU", type: "City", parentId: "loc-cyc-zone-in-e", city: "Kolkata", country: "India" },
       { id: "loc-cyc-city-lon", name: "London", code: "CYC-CITY-LON", type: "City", parentId: "loc-cyc-ctry-uk", city: "London", country: "United Kingdom" },
       { id: "loc-cyc-city-fra", name: "Frankfurt", code: "CYC-CITY-FRA", type: "City", parentId: "loc-cyc-ctry-de", city: "Frankfurt", country: "Germany" },
+      { id: "loc-cyc-remote", name: "Remote / Work From Home", code: "REMOTE", type: "Remote", parentId: null, timezone: "UTC" },
 
       // Preserved existing Choose My Career CI locations
       {
@@ -515,11 +518,14 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
       { id: "loc-spz-city-maa", name: "Chennai", code: "SPZ-CITY-MAA", type: "City", parentId: "loc-spz-zone-in-s", city: "Chennai", country: "India" },
       { id: "loc-spz-city-blr", name: "Bangalore", code: "SPZ-CITY-BLR", type: "City", parentId: "loc-spz-zone-in-s", city: "Bangalore", country: "India" },
       { id: "loc-spz-city-hyd", name: "Hyderabad", code: "SPZ-CITY-HYD", type: "City", parentId: "loc-spz-zone-in-s", city: "Hyderabad", country: "India" },
-      { id: "loc-spz-city-cok", name: "Kochi", code: "SPZ-CITY-COK", type: "City", parentId: "loc-spz-zone-in-s", city: "Kochi", country: "India" },
+      { id: "loc-spz-city-cok", name: "Kochi", code: "SPZ-CITY-COK", type: "City", parentId: "loc-spz-zone-in-s", city: "Kochi", country: "India", isOptional: true },
+      { id: "loc-spz-city-cjb", name: "Coimbatore", code: "SPZ-CITY-CJB", type: "City", parentId: "loc-spz-zone-in-s", city: "Coimbatore", country: "India", isOptional: true },
       { id: "loc-spz-city-pnq", name: "Pune", code: "SPZ-CITY-PNQ", type: "City", parentId: "loc-spz-zone-in-w", city: "Pune", country: "India" },
       { id: "loc-spz-city-bom", name: "Mumbai", code: "SPZ-CITY-BOM", type: "City", parentId: "loc-spz-zone-in-w", city: "Mumbai", country: "India" },
       { id: "loc-spz-city-del", name: "Delhi NCR", code: "SPZ-CITY-DEL", type: "City", parentId: "loc-spz-zone-in-n", city: "Delhi NCR", country: "India" },
+      { id: "loc-spz-city-ixc", name: "Chandigarh", code: "SPZ-CITY-IXC", type: "City", parentId: "loc-spz-zone-in-n", city: "Chandigarh", country: "India", isOptional: true },
       { id: "loc-spz-city-ccu", name: "Kolkata", code: "SPZ-CITY-CCU", type: "City", parentId: "loc-spz-zone-in-e", city: "Kolkata", country: "India" },
+      { id: "loc-spz-remote", name: "Remote / Work From Home", code: "REMOTE", type: "Remote", parentId: null, timezone: "UTC" },
 
       // Preserved existing SpaceZen CI location
       {
@@ -605,11 +611,18 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
   // Default: ZenDev Software Technologies (CMP_1001_ZENDEV)
   return finalizeSeedList("CMP_1001_ZENDEV", [
     { id: "loc-reg-apac", name: "Asia Pacific", code: "REG-APAC", type: "Region", parentId: null },
+    { id: "loc-reg-emea", name: "Middle East & Europe", code: "REG-EMEA", type: "Region", parentId: null },
     { id: "loc-reg-na", name: "North America", code: "REG-NA", type: "Region", parentId: null },
     { id: "loc-reg-cloud", name: "Cloud Regions", code: "REG-CLOUD", type: "Region", parentId: null },
 
     { id: "loc-ctry-in", name: "India", code: "CTRY-IN", type: "Country", parentId: "loc-reg-apac", country: "India" },
+    { id: "loc-ctry-sg", name: "Singapore", code: "CTRY-SG", type: "Country", parentId: "loc-reg-apac", country: "Singapore" },
+    { id: "loc-ctry-jp", name: "Japan", code: "CTRY-JP", type: "Country", parentId: "loc-reg-apac", country: "Japan" },
+    { id: "loc-ctry-au", name: "Australia", code: "CTRY-AU", type: "Country", parentId: "loc-reg-apac", country: "Australia" },
+    { id: "loc-ctry-ae", name: "UAE", code: "CTRY-AE", type: "Country", parentId: "loc-reg-emea", country: "UAE" },
+    { id: "loc-ctry-uk", name: "UK", code: "CTRY-UK", type: "Country", parentId: "loc-reg-emea", country: "UK" },
     { id: "loc-ctry-us", name: "United States", code: "CTRY-US", type: "Country", parentId: "loc-reg-na", country: "United States" },
+    { id: "loc-ctry-ca", name: "Canada", code: "CTRY-CA", type: "Country", parentId: "loc-reg-na", country: "Canada" },
 
     { id: "loc-zone-in-south", name: "South India", code: "ZONE-IN-SOUTH", type: "Zone", parentId: "loc-ctry-in" },
     { id: "loc-zone-in-west", name: "West India", code: "ZONE-IN-WEST", type: "Zone", parentId: "loc-ctry-in" },
@@ -620,22 +633,48 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
     { id: "loc-in-maa", name: "Chennai", code: "CITY-IN-MAA", type: "City", parentId: "loc-zone-in-south", city: "Chennai", country: "India" },
     { id: "loc-in-blr", name: "Bangalore", code: "CITY-IN-BLR", type: "City", parentId: "loc-zone-in-south", city: "Bangalore", country: "India" },
     { id: "loc-in-hyd", name: "Hyderabad", code: "CITY-IN-HYD", type: "City", parentId: "loc-zone-in-south", city: "Hyderabad", country: "India" },
-    { id: "loc-in-cok", name: "Kochi", code: "CITY-IN-COK", type: "City", parentId: "loc-zone-in-south", city: "Kochi", country: "India" },
+    { id: "loc-in-cok", name: "Kochi", code: "CITY-IN-COK", type: "City", parentId: "loc-zone-in-south", city: "Kochi", country: "India", isOptional: true },
+    { id: "loc-in-cjb", name: "Coimbatore", code: "CITY-IN-CJB", type: "City", parentId: "loc-zone-in-south", city: "Coimbatore", country: "India", isOptional: true },
     { id: "loc-in-bom", name: "Mumbai", code: "CITY-IN-BOM", type: "City", parentId: "loc-zone-in-west", city: "Mumbai", country: "India" },
     { id: "loc-in-pnq", name: "Pune", code: "CITY-IN-PNQ", type: "City", parentId: "loc-zone-in-west", city: "Pune", country: "India" },
     { id: "loc-in-del", name: "Delhi NCR", code: "CITY-IN-DEL", type: "City", parentId: "loc-zone-in-north", city: "Delhi NCR", country: "India" },
+    { id: "loc-in-ixc", name: "Chandigarh", code: "CITY-IN-IXC", type: "City", parentId: "loc-zone-in-north", city: "Chandigarh", country: "India", isOptional: true },
     { id: "loc-in-ccu", name: "Kolkata", code: "CITY-IN-CCU", type: "City", parentId: "loc-zone-in-east", city: "Kolkata", country: "India" },
     { id: "loc-us-iad", name: "Ashburn", code: "CITY-US-IAD", type: "City", parentId: "loc-zone-us-east", city: "Ashburn", country: "United States" },
     { id: "loc-us-dfw", name: "Dallas", code: "CITY-US-DFW", type: "City", parentId: "loc-ctry-us", city: "Dallas", country: "United States" },
     { id: "loc-us-aus", name: "Austin", code: "CITY-US-AUS", type: "City", parentId: "loc-ctry-us", city: "Austin", country: "United States" },
 
-    // Preserved ZenDev physical sites + Bangalore
-    ZENDEV_LOCATIONS.MUMBAI_DC1,
+    // Preserved & complete ZenDev physical sites
     ZENDEV_LOCATIONS.CHENNAI_OFFICE,
     {
+      id: "loc-in-maa-dc1",
+      name: "Chennai DC1 (Siruseri)",
+      code: "CHN-DC1",
+      type: "Data Center",
+      parentId: "loc-in-maa",
+      city: "Chennai",
+      state: "Tamil Nadu",
+      country: "India",
+      region: "Asia Pacific",
+      addressLine1: "SIPCOT IT Park, Siruseri",
+      timezone: "Asia/Kolkata",
+    },
+    {
+      id: "loc-in-blr-office",
+      name: "Bangalore Office",
+      code: "BLR-OFC",
+      type: "Office",
+      parentId: "loc-in-blr",
+      city: "Bangalore",
+      state: "Karnataka",
+      country: "India",
+      region: "Asia Pacific",
+      timezone: "Asia/Kolkata",
+    },
+    {
       id: "loc-in-blr-dc1",
-      name: "Bangalore Tech Hub",
-      code: "IN-BLR-DC1",
+      name: "Bangalore DC1",
+      code: "BLR-DC1",
       type: "Data Center",
       parentId: "loc-in-blr",
       city: "Bangalore",
@@ -650,16 +689,251 @@ export function getSeedLocationsForTenant(tenantNameOrId: string): CILocation[] 
       contactName: "Priya Sharma",
       contactEmail: "blr-infra@zendev.io",
     },
+    {
+      id: "loc-in-hyd-office",
+      name: "Hyderabad Office",
+      code: "HYD-OFC",
+      type: "Office",
+      parentId: "loc-in-hyd",
+      city: "Hyderabad",
+      state: "Telangana",
+      country: "India",
+      region: "Asia Pacific",
+      timezone: "Asia/Kolkata",
+    },
+    ZENDEV_LOCATIONS.MUMBAI_DC1,
+    {
+      id: "loc-in-bom-dc2",
+      name: "Mumbai DC2 (DR)",
+      code: "MUM-DC2",
+      type: "Data Center",
+      parentId: "loc-in-bom",
+      city: "Mumbai",
+      state: "Maharashtra",
+      country: "India",
+      region: "Asia Pacific",
+      timezone: "Asia/Kolkata",
+    },
+    {
+      id: "loc-in-bom-office",
+      name: "Mumbai Office",
+      code: "MUM-OFC",
+      type: "Office",
+      parentId: "loc-in-bom",
+      city: "Mumbai",
+      state: "Maharashtra",
+      country: "India",
+      region: "Asia Pacific",
+      timezone: "Asia/Kolkata",
+    },
+    {
+      id: "loc-in-pnq-office",
+      name: "Pune Office",
+      code: "PUN-OFC",
+      type: "Office",
+      parentId: "loc-in-pnq",
+      city: "Pune",
+      state: "Maharashtra",
+      country: "India",
+      region: "Asia Pacific",
+      timezone: "Asia/Kolkata",
+    },
+    {
+      id: "loc-in-del-ggn",
+      name: "Gurgaon Office",
+      code: "GGN-OFC",
+      type: "Office",
+      parentId: "loc-in-del",
+      city: "Gurgaon",
+      state: "Haryana",
+      country: "India",
+      region: "Asia Pacific",
+      timezone: "Asia/Kolkata",
+    },
+    {
+      id: "loc-in-del-nda",
+      name: "Noida DC1",
+      code: "NDA-DC1",
+      type: "Data Center",
+      parentId: "loc-in-del",
+      city: "Noida",
+      state: "Uttar Pradesh",
+      country: "India",
+      region: "Asia Pacific",
+      timezone: "Asia/Kolkata",
+    },
+    {
+      id: "loc-in-ccu-office",
+      name: "Kolkata Office",
+      code: "KOL-OFC",
+      type: "Office",
+      parentId: "loc-in-ccu",
+      city: "Kolkata",
+      state: "West Bengal",
+      country: "India",
+      region: "Asia Pacific",
+      timezone: "Asia/Kolkata",
+    },
+    {
+      id: "loc-sg-sin-dc1",
+      name: "Singapore DC1",
+      code: "SIN-DC1",
+      type: "Data Center",
+      parentId: "loc-ctry-sg",
+      city: "Singapore",
+      country: "Singapore",
+      region: "Asia Pacific",
+      timezone: "Asia/Singapore",
+    },
+    {
+      id: "loc-jp-tyo-office",
+      name: "Tokyo Office",
+      code: "TYO-OFC",
+      type: "Office",
+      parentId: "loc-ctry-jp",
+      city: "Tokyo",
+      country: "Japan",
+      region: "Asia Pacific",
+      timezone: "Asia/Tokyo",
+    },
+    {
+      id: "loc-au-syd-office",
+      name: "Sydney Office",
+      code: "SYD-OFC",
+      type: "Office",
+      parentId: "loc-ctry-au",
+      city: "Sydney",
+      country: "Australia",
+      region: "Asia Pacific",
+      timezone: "Australia/Sydney",
+    },
+    {
+      id: "loc-ae-dxb-office",
+      name: "Dubai Office",
+      code: "DXB-OFC",
+      type: "Office",
+      parentId: "loc-ctry-ae",
+      city: "Dubai",
+      country: "UAE",
+      region: "Middle East & Europe",
+      timezone: "Asia/Dubai",
+    },
+    {
+      id: "loc-uk-lon-office",
+      name: "London Office",
+      code: "LON-OFC",
+      type: "Office",
+      parentId: "loc-ctry-uk",
+      city: "London",
+      country: "UK",
+      region: "Middle East & Europe",
+      timezone: "Europe/London",
+    },
+    {
+      id: "loc-us-nyc-office",
+      name: "New York Office",
+      code: "NYC-OFC",
+      type: "Office",
+      parentId: "loc-ctry-us",
+      city: "New York",
+      state: "NY",
+      country: "United States",
+      region: "North America",
+      timezone: "America/New_York",
+    },
+    {
+      id: "loc-us-use-dc",
+      name: "US-East DC",
+      code: "USE-DC",
+      type: "Data Center",
+      parentId: "loc-ctry-us",
+      city: "Ashburn",
+      state: "VA",
+      country: "United States",
+      region: "North America",
+      timezone: "America/New_York",
+    },
+    {
+      id: "loc-ca-tor-office",
+      name: "Toronto Office",
+      code: "TOR-OFC",
+      type: "Office",
+      parentId: "loc-ctry-ca",
+      city: "Toronto",
+      country: "Canada",
+      region: "North America",
+      timezone: "America/Toronto",
+    },
     ZENDEV_LOCATIONS.EQUINIX_DC1,
     ZENDEV_LOCATIONS.EQUINIX_DC2,
     ZENDEV_LOCATIONS.AUSTIN_DC,
+    ZENDEV_LOCATIONS.REMOTE_CLOUD,
 
-    // Cloud Regions group (all Cloud Region & Remote nodes grouped cleanly with provider + region code)
+    // Cloud Regions group
     { ...ZENDEV_LOCATIONS.AWS_AP_SOUTH_1, parentId: "loc-reg-cloud" },
+    {
+      id: "loc-aws-ap-south-2",
+      name: "AWS ap-south-2",
+      code: "AWS-AP-SOUTH-2",
+      type: "Cloud Region",
+      parentId: "loc-reg-cloud",
+      city: "Hyderabad",
+      country: "India",
+      timezone: "Asia/Kolkata",
+      cloudProvider: "AWS",
+      regionCode: "ap-south-2",
+    },
+    {
+      id: "loc-aws-ap-southeast-1",
+      name: "AWS ap-southeast-1",
+      code: "AWS-AP-SOUTHEAST-1",
+      type: "Cloud Region",
+      parentId: "loc-reg-cloud",
+      city: "Singapore",
+      country: "Singapore",
+      timezone: "Asia/Singapore",
+      cloudProvider: "AWS",
+      regionCode: "ap-southeast-1",
+    },
+    { ...ZENDEV_LOCATIONS.AWS_US_EAST_1, city: "N. Virginia", parentId: "loc-reg-cloud" },
     { ...ZENDEV_LOCATIONS.AZURE_CENTRAL_INDIA, parentId: "loc-reg-cloud" },
-    { ...ZENDEV_LOCATIONS.AWS_US_EAST_1, parentId: "loc-reg-cloud" },
+    {
+      id: "loc-azure-south-india",
+      name: "Azure South India",
+      code: "AZ-SOUTH-IN",
+      type: "Cloud Region",
+      parentId: "loc-reg-cloud",
+      city: "Chennai",
+      country: "India",
+      timezone: "Asia/Kolkata",
+      cloudProvider: "Azure",
+      regionCode: "southindia",
+    },
+    {
+      id: "loc-gcp-asia-south1",
+      name: "GCP asia-south1",
+      code: "GCP-ASIA-S1",
+      type: "Cloud Region",
+      parentId: "loc-reg-cloud",
+      city: "Mumbai",
+      country: "India",
+      timezone: "Asia/Kolkata",
+      cloudProvider: "GCP",
+      regionCode: "asia-south1",
+    },
+    {
+      id: "loc-gcp-asia-south2",
+      name: "GCP asia-south2",
+      code: "GCP-ASIA-S2",
+      type: "Cloud Region",
+      parentId: "loc-reg-cloud",
+      city: "Delhi",
+      country: "India",
+      timezone: "Asia/Kolkata",
+      cloudProvider: "GCP",
+      regionCode: "asia-south2",
+    },
     { ...ZENDEV_LOCATIONS.GCP_US_CENTRAL1, parentId: "loc-reg-cloud" },
-    { ...ZENDEV_LOCATIONS.REMOTE_CLOUD, parentId: "loc-reg-cloud" },
 
     // Granular Building > Floor > Room > Rack hierarchy example under Mumbai DC1
     {
@@ -1110,15 +1384,18 @@ export function migrateTenantLocationsAndCIs(
         let nextParentId = loc.parentId;
         if (
           seedMatch &&
-          seedMatch.parentId &&
-          loc.parentId &&
           loc.parentId !== seedMatch.parentId &&
-          legacyReparentTargets.has(loc.parentId)
+          (!loc.parentId || legacyReparentTargets.has(loc.parentId))
         ) {
-          // Re-parent legacy city/cloud nodes under the new Zone / Cloud Regions group automatically
-          nextParentId = seedMatch.parentId;
+          // Re-parent legacy city/cloud/remote nodes under the updated hierarchy automatically
+          nextParentId = seedMatch.parentId ?? null;
         }
-        masterMap.set(loc.id, { ...loc, tenantId, parentId: nextParentId });
+        masterMap.set(loc.id, {
+          ...loc,
+          tenantId,
+          parentId: nextParentId,
+          isOptional: loc.isOptional ?? seedMatch?.isOptional,
+        });
       }
     });
   }
@@ -1289,6 +1566,21 @@ export function resolveMasterLocationFromInput(
     (l) => l.code && l.code.trim().toLowerCase() === lower
   );
   if (byCode) return { location: byCode, matchedBy: "code" };
+
+  const SHORT_CODE_ALIASES: Record<string, string> = {
+    "mum-dc1": "loc-in-bom-dc1",
+    "chn-hq": "loc-in-maa-office",
+    "in-maa-off1": "loc-in-maa-office",
+    "in-blr-dc1": "loc-in-blr-dc1",
+    "global-remote": "loc-remote-cloud",
+    "chennai office (hq)": "loc-in-maa-office",
+    "bangalore tech hub": "loc-in-blr-dc1",
+    "remote/cloud": "loc-remote-cloud",
+  };
+  const aliasId = SHORT_CODE_ALIASES[lower];
+  if (aliasId && byId.has(aliasId)) {
+    return { location: byId.get(aliasId)!, matchedBy: "alias" };
+  }
 
   const byPath = normalizedList.find((l) => {
     if (!l.path) return false;
@@ -1465,10 +1757,13 @@ export function validateLocationIdsForTenant(
     });
   }
 
+  const allowUnassigned =
+    Boolean(tenantMasterLocations && tenantMasterLocations.length > 0) || hasUnassigned;
+
   return Array.from(
     new Set(
       ids.filter(
-        (id) => (id === "unassigned" && hasUnassigned) || validSet.has(id)
+        (id) => (id === "unassigned" && allowUnassigned) || validSet.has(id)
       )
     )
   );

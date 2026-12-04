@@ -282,6 +282,7 @@ export interface CILocation {
   timezone?: string;
   cloudProvider?: CloudProviderType;
   regionCode?: string;
+  isOptional?: boolean;
   contactName?: string;
   contactEmail?: string;
   contactPhone?: string;

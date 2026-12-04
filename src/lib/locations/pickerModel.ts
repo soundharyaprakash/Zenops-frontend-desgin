@@ -1,5 +1,7 @@
-import { CILocation, CILocationType } from "@/types/cmdb";
-import { MasterLocationNode, MasterLocationTree } from "@/lib/cmdb/locations";
+import { CILocation, CILocationType, UserRole } from "../../types/cmdb";
+import { MasterLocationNode, MasterLocationTree } from "../cmdb/locations";
+import { can, UserContext } from "../rbac";
+import { PERMISSIONS } from "../rbac/permissions";
 
 export type LocationPickerTab = "sites" | "cloud";
 
@@ -605,4 +607,23 @@ export function formatLocationPickerTrigger(
     label: `${selectedIds.length} locations`,
     tooltip: `${firstName} (+${selectedIds.length - 1} more)`,
   };
+}
+
+export function canShowManageLocationLinks(
+  userOrRole: UserContext | UserRole | string
+): boolean {
+  const user: UserContext =
+    typeof userOrRole === "string"
+      ? {
+          id: "U-LOC-CHECK",
+          name: "RBAC Check",
+          email: "rbac@zenops.local",
+          role: userOrRole as UserRole,
+          tenantId: "CMP_1001_ZENDEV",
+          tenantName: "ZenDev Software Technologies",
+          groups: [],
+          services: [],
+        }
+      : userOrRole;
+  return can(user, PERMISSIONS.LOCATION_MANAGE).allowed;
 }

@@ -31,6 +31,13 @@ import { reconcileRecords } from "../lib/cmdb/reconcileEngine";
 import { INITIAL_RECONCILIATION_RULES, INITIAL_DISCOVERY_SOURCES } from "../services/mock-data";
 import { can } from "../lib/rbac/policy";
 import { PERMISSIONS } from "../lib/rbac/permissions";
+import {
+  buildLocationPickerGroups,
+  canShowManageLocationLinks,
+  flattenPickerRows,
+  formatLocationPickerTrigger,
+  getInitialTabForSelection,
+} from "../lib/locations/pickerModel";
 import { CIItem, CILocation } from "../types/cmdb";
 
 let passed = 0;
@@ -635,6 +642,151 @@ assert(
   perfFiltered.length > 0 && elapsedMs < 250,
   "3.4 Filtering & tree rollup for 3,250 CIs executes cleanly under budget",
   { datasetSize: largeDataset.length, matched: perfFiltered.length, elapsedMs }
+);
+
+// ---------------------------------------------------------------------------
+// 17. AWS-Style LocationPicker Model: Grouping, Sort, Search, Tabs, Optional, RBAC, Labels
+// ---------------------------------------------------------------------------
+const zenPickerTree = buildMasterLocationTree(zenMaster, migrationResult.cis);
+const choosePickerTree = buildMasterLocationTree(chooseMaster, chooseCyCIs);
+
+const zenSitesGroups = buildLocationPickerGroups(zenPickerTree, { tab: "sites" });
+const zenCloudGroups = buildLocationPickerGroups(zenPickerTree, { tab: "cloud" });
+const chooseSitesGroups = buildLocationPickerGroups(choosePickerTree, { tab: "sites" });
+const chooseCloudGroups = buildLocationPickerGroups(choosePickerTree, { tab: "cloud" });
+
+const zenFlatSites = flattenPickerRows(zenSitesGroups);
+const zenFlatCloud = flattenPickerRows(zenCloudGroups);
+
+const expectedSiteCodes = [
+  "CHN-HQ", "CHN-DC1", "BLR-OFC", "BLR-DC1", "HYD-OFC",
+  "MUM-DC1", "MUM-DC2", "MUM-OFC", "PUN-OFC", "GGN-OFC",
+  "NDA-DC1", "KOL-OFC", "SIN-DC1", "TYO-OFC", "SYD-OFC",
+  "DXB-OFC", "LON-OFC", "NYC-OFC", "USE-DC", "TOR-OFC",
+  "REMOTE", "UNASSIGNED",
+];
+const presentSiteCodes = new Set(zenFlatSites.map((r) => r.code));
+const allSiteCodesPresent = expectedSiteCodes.every((c) => presentSiteCodes.has(c));
+
+const expectedCloudCodes = [
+  "ap-south-1", "ap-south-2", "ap-southeast-1", "us-east-1",
+  "centralindia", "southindia", "asia-south1", "asia-south2",
+];
+const presentCloudCodes = new Set(zenFlatCloud.map((r) => r.code));
+const allCloudCodesPresent = expectedCloudCodes.every((c) => presentCloudCodes.has(c));
+
+assert(
+  zenSitesGroups.map((g) => g.label).join("|") ===
+    "Asia Pacific (APAC)|Middle East & Europe (EMEA)|Americas|Other" &&
+    !chooseSitesGroups.some((g) => g.label === "Americas") &&
+    zenCloudGroups.map((g) => g.label).join("|") === "AWS|Azure|GCP" &&
+    chooseCloudGroups.length === 1 &&
+    chooseCloudGroups[0].label === "AWS" &&
+    allSiteCodesPresent &&
+    allCloudCodesPresent,
+  "4.1 LocationPicker groups APAC/EMEA/Americas/Other + AWS/Azure/GCP, hides empty tenant groups, and seeds all codes",
+  {
+    zenSiteGroups: zenSitesGroups.map((g) => g.label),
+    chooseSiteGroups: chooseSitesGroups.map((g) => g.label),
+    chooseCloudGroups: chooseCloudGroups.map((g) => g.label),
+  }
+);
+
+// 4.2 Alphabetical sorting inside groups/cities/providers
+const apacGroup = zenSitesGroups.find((g) => g.id === "apac")!;
+const southIndiaSection = apacGroup.subSections.find((s) => s.subLabel === "India · South India")!;
+const southCityNames = southIndiaSection.rows.filter((r) => r.isCity).map((r) => r.name);
+const chennaiSiteNames = southIndiaSection.rows
+  .filter((r) => r.indentLevel === 1 && (r.code === "CHN-HQ" || r.code === "CHN-DC1"))
+  .map((r) => r.name);
+const awsNames = zenCloudGroups.find((g) => g.id === "aws")!.subSections[0].rows.map((r) => r.name);
+
+assert(
+  southCityNames.join(",") === "Bangalore,Chennai,Coimbatore,Hyderabad,Kochi" &&
+    chennaiSiteNames.join(",") === "Chennai DC1 (Siruseri),Chennai Office (HQ)" &&
+    awsNames.join(",") === "Hyderabad,Mumbai,N. Virginia,Singapore",
+  "4.2 Rows inside sub-sections, cities, and cloud providers are sorted alphabetically",
+  { southCityNames, chennaiSiteNames, awsNames }
+);
+
+// 4.3 Search filtering & empty state
+const searchChennai = flattenPickerRows(
+  buildLocationPickerGroups(zenPickerTree, { tab: "sites", searchQuery: "CHN-DC1" })
+);
+const searchCloud = flattenPickerRows(
+  buildLocationPickerGroups(zenPickerTree, { tab: "cloud", searchQuery: "ap-south-1" })
+);
+const searchEmpty = buildLocationPickerGroups(zenPickerTree, { tab: "sites", searchQuery: "zzznomatch" });
+
+assert(
+  searchChennai.some((r) => r.code === "CHN-DC1") &&
+    searchCloud.length === 1 &&
+    searchCloud[0].code === "ap-south-1" &&
+    searchEmpty.length === 0,
+  "4.3 Search filters by name/code/regionCode across Sites & Cloud Regions and produces empty state on miss",
+  {
+    searchChennaiCodes: searchChennai.map((r) => r.code),
+    searchCloudCodes: searchCloud.map((r) => r.code),
+  }
+);
+
+// 4.4 Parent -> descendants selection + tab switching + optional entries + Hide empty
+const chennaiCityCIs = [
+  { ...INITIAL_CIS[0], id: "CI-MAA-HQ", locationId: "loc-in-maa-office" },
+  { ...INITIAL_CIS[0], id: "CI-MAA-DC1", locationId: "loc-in-maa-dc1" },
+  { ...INITIAL_CIS[0], id: "CI-COK-1", locationId: "loc-in-cok" },
+];
+const chennaiMatched = chennaiCityCIs.filter((ci) =>
+  matchesLocationFilter(ci, ["loc-in-maa"], zenPickerTree.byId, zenPickerTree.descendantsById)
+);
+
+const treeWithKochiCI = buildMasterLocationTree(zenMaster, [chennaiCityCIs[2]]);
+const sitesShownNormally = flattenPickerRows(
+  buildLocationPickerGroups(zenPickerTree, { tab: "sites", hideEmpty: false })
+);
+const sitesHideEmptyZero = flattenPickerRows(
+  buildLocationPickerGroups(zenPickerTree, { tab: "sites", hideEmpty: true })
+);
+const sitesHideEmptyWithKochi = flattenPickerRows(
+  buildLocationPickerGroups(treeWithKochiCI, { tab: "sites", hideEmpty: true })
+);
+
+assert(
+  chennaiMatched.length === 2 &&
+    getInitialTabForSelection(["loc-aws-ap-south-1"], zenPickerTree) === "cloud" &&
+    getInitialTabForSelection(["loc-in-maa"], zenPickerTree) === "sites" &&
+    sitesShownNormally.some((r) => r.id === "loc-in-cok") &&
+    sitesShownNormally.some((r) => r.id === "loc-in-cjb") &&
+    sitesShownNormally.some((r) => r.id === "loc-in-ixc") &&
+    !sitesHideEmptyZero.some((r) => r.id === "loc-in-cok") &&
+    !sitesHideEmptyZero.some((r) => r.id === "loc-in-cjb") &&
+    !sitesHideEmptyZero.some((r) => r.id === "loc-in-ixc") &&
+    sitesHideEmptyWithKochi.some((r) => r.id === "loc-in-cok") &&
+    !sitesHideEmptyWithKochi.some((r) => r.id === "loc-in-cjb"),
+  "4.4 Selecting city matches all descendant sites, tab switching detects cloud/site, and Hide empty hides only 0-CI optional entries",
+  {
+    chennaiMatchedIds: chennaiMatched.map((c) => c.id),
+  }
+);
+
+// 4.5 Trigger label formatting & RBAC Manage Links check
+const labelAll = formatLocationPickerTrigger([], zenPickerTree).label;
+const labelChennai = formatLocationPickerTrigger(["loc-in-maa"], zenPickerTree).label;
+const labelAws = formatLocationPickerTrigger(["loc-aws-ap-south-1"], zenPickerTree).label;
+const labelAzure = formatLocationPickerTrigger(["loc-azure-central-india"], zenPickerTree).label;
+const labelUnassigned = formatLocationPickerTrigger(["unassigned"], zenPickerTree).label;
+
+assert(
+  labelAll === "All locations" &&
+    labelChennai === "South India (Chennai)" &&
+    labelAws === "Cloud Regions (ap-south-1)" &&
+    labelAzure === "Cloud Regions (centralindia)" &&
+    labelUnassigned === "Other (Unassigned)" &&
+    canShowManageLocationLinks("CMDB Administrator") === true &&
+    canShowManageLocationLinks("Data Steward") === false &&
+    canShowManageLocationLinks("Auditor") === false,
+  "4.5 Trigger label formatting (<Parent> (<Selected>) / All locations) and RBAC hide of Manage links work accurately",
+  { labelAll, labelChennai, labelAws, labelAzure, labelUnassigned }
 );
 
 console.log("================================================================================");

@@ -13,9 +13,14 @@
 import React from "react";
 import ReactDOMServer from "react-dom/server";
 import { respond } from "../lib/copilot/mockEngine";
-import { INITIAL_SUGGESTIONS } from "../lib/copilot/mockData";
+import { INITIAL_SUGGESTIONS, getAvailableCIs } from "../lib/copilot/mockData";
+import { resolvePageContext } from "../lib/copilot/pageContext";
+import {
+  getSuggestedPromptsForContext,
+  mergeFollowUpSuggestions,
+} from "../lib/copilot/suggestedPrompts";
 import { MarkdownText } from "../components/copilot/MarkdownText";
-import type { CopilotContext } from "../lib/copilot/types";
+import type { CopilotContext, CopilotMessage } from "../lib/copilot/types";
 
 let passedCount = 0;
 let failedCount = 0;
@@ -128,6 +133,153 @@ async function runTests() {
       mdHtml.includes("10.240.4.88") &&
       mdHtml.includes("00:1B:44:11:3A:B7"),
     "5.1: MarkdownText renders bold, lists, inline code, and monospace CI/IP/MAC tokens"
+  );
+
+  // 10. Page Context Resolver across routes
+  const sampleCis = getAvailableCIs(baseContext);
+  const dashPage = resolvePageContext("/dashboard", { cis: sampleCis });
+  const ciListPage = resolvePageContext("/cis", { cis: sampleCis });
+  const ci360Page = resolvePageContext("/cis/CI-000492", { cis: sampleCis });
+  const dqPage = resolvePageContext("/data-quality", { cis: sampleCis });
+  const rolesPage = resolvePageContext("/settings/security/roles", { cis: sampleCis });
+  const relPage = resolvePageContext("/relationships", { cis: sampleCis });
+  const fallbackPage = resolvePageContext("/some-unknown-route", { cis: sampleCis });
+
+  assert(
+    dashPage.pageKey === "dashboard" &&
+      ciListPage.pageKey === "ci-list" &&
+      ci360Page.pageKey === "ci-360" &&
+      ci360Page.entity?.id === "CI-000492" &&
+      ci360Page.entity?.name === "PROD-DB-MUMBAI-01" &&
+      dqPage.pageKey === "data-quality" &&
+      rolesPage.pageKey === "roles" &&
+      relPage.pageKey === "relationships" &&
+      fallbackPage.pageKey === "default",
+    "6.1: resolvePageContext maps dashboard, ci-list, ci-360 (+ entity), data-quality, roles, relationships, and default",
+    {
+      ci360Entity: ci360Page.entity,
+      rolesLabel: rolesPage.pageLabel,
+    }
+  );
+
+  // 11. Page-aware suggested prompts: RBAC filtering + tenant scoping + zero fallbacks across all key pages
+  const testPages = [
+    { route: "/dashboard", key: "dashboard" as const },
+    { route: "/cis", key: "ci-list" as const },
+    { route: "/cis/CI-000492", key: "ci-360" as const },
+    { route: "/data-quality", key: "data-quality" as const },
+    { route: "/settings/roles", key: "roles" as const },
+    { route: "/relationships", key: "relationships" as const },
+    { route: "/services", key: "services" as const },
+  ];
+
+  let allPromptsValidWithCards = true;
+  const failedPrompts: string[] = [];
+
+  for (const p of testPages) {
+    const resolved = resolvePageContext(p.route, { cis: sampleCis });
+    const ctx: CopilotContext = {
+      ...baseContext,
+      currentRoute: p.route,
+      pageTitle: resolved.pageLabel,
+      pageKey: resolved.pageKey,
+      pageLabel: resolved.pageLabel,
+      entity: resolved.entity,
+      ciId: resolved.entity?.id,
+      ciName: resolved.entity?.name,
+    };
+    const prompts = getSuggestedPromptsForContext(ctx, 4);
+    if (prompts.length === 0 || prompts.length > 4) {
+      allPromptsValidWithCards = false;
+      failedPrompts.push(`${p.key}: count=${prompts.length}`);
+    }
+    for (const q of prompts) {
+      const r = await respond(q, ctx, resolved);
+      if (r.cards.length === 0 || r.text.includes("I didn't recognize")) {
+        allPromptsValidWithCards = false;
+        failedPrompts.push(`${p.key}: "${q}" -> fallback/no-cards`);
+      }
+    }
+  }
+
+  assert(
+    allPromptsValidWithCards,
+    "6.2: Every page-suggested prompt across 7 key routes returns a real answer with cards (no fallback)",
+    failedPrompts
+  );
+
+  // 12. RBAC filtering hides edit/approve suggestions for read-only Viewer/Auditor
+  const rolesPromptsAdmin = getSuggestedPromptsForContext({
+    ...baseContext,
+    currentRoute: "/settings/roles",
+    pageKey: "roles",
+    pageLabel: "Roles & RBAC",
+    ciId: undefined,
+    ciName: undefined,
+    userRole: "CMDB Administrator",
+  });
+  const rolesPromptsViewer = getSuggestedPromptsForContext({
+    ...baseContext,
+    currentRoute: "/settings/roles",
+    pageKey: "roles",
+    pageLabel: "Roles & RBAC",
+    ciId: undefined,
+    ciName: undefined,
+    userRole: "Service Desk Agent",
+  });
+  const dqPromptsViewer = getSuggestedPromptsForContext({
+    ...baseContext,
+    currentRoute: "/data-quality",
+    pageKey: "data-quality",
+    pageLabel: "Data Quality",
+    ciId: undefined,
+    ciName: undefined,
+    userRole: "Auditor",
+  });
+
+  assert(
+    rolesPromptsAdmin.some((p) => p.toLowerCase().includes("approve")) &&
+      !rolesPromptsViewer.some((p) => /\b(edit|approve|fix)\b/i.test(p)) &&
+      !dqPromptsViewer.some((p) => /\b(who can edit|who can approve|who should fix)\b/i.test(p)),
+    "6.3: RBAC filters out edit/approve/fix prompts for read-only roles (Viewer/Auditor)",
+    { rolesPromptsAdmin, rolesPromptsViewer, dqPromptsViewer }
+  );
+
+  // 13. Ambiguous query on ci-360 uses context.entity automatically + mergeFollowUpSuggestions dedupes/skips asked
+  const ci1002 = sampleCis.find((c) => c.id === "CI-1002")!;
+  const ci1002Page = resolvePageContext("/cis/CI-1002", { cis: sampleCis });
+  const ambiguousRes = await respond("who owns this?", {
+    tenantName: "ZenDev Software Technologies",
+    userRole: "CMDB Administrator",
+    currentRoute: "/cis/CI-1002",
+    pageTitle: ci1002Page.pageLabel,
+    pageKey: ci1002Page.pageKey,
+    pageLabel: ci1002Page.pageLabel,
+    entity: ci1002Page.entity,
+    cis: sampleCis,
+  });
+
+  const askedHistory: CopilotMessage[] = [
+    {
+      id: "u1",
+      role: "user",
+      content: `Who owns ${ci1002.name}?`,
+      timestamp: new Date().toISOString(),
+    },
+  ];
+  const merged = mergeFollowUpSuggestions(
+    ["Who owns this CI?", `What is the blast radius if ${ci1002.name} goes down?`, "Show RBAC permission matrix"],
+    [`Who owns ${ci1002.name}?`, `What data quality issues does ${ci1002.name} have?`, "Show dependencies of this CI"],
+    askedHistory,
+    4
+  );
+
+  assert(
+    ambiguousRes.cards.some((c) => c.type === "ci" && c.id === "CI-1002") &&
+      merged.length <= 4 &&
+      !merged.some((m) => m.toLowerCase() === `who owns ${ci1002.name.toLowerCase()}?`),
+    "6.4: Ambiguous ci-360 prompt resolves context.entity CI-1002 and mergeFollowUpSuggestions skips already-asked prompts",
+    { cardIds: ambiguousRes.cards.map((c) => (c.type === "ci" ? c.id : c.type)), merged }
   );
 
   console.log("\n================================================================================");

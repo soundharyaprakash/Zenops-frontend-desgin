@@ -12,6 +12,7 @@ import React, {
 import { usePathname } from "next/navigation";
 import { useCMDB } from "@/context/cmdb-context";
 import { respond } from "@/lib/copilot/mockEngine";
+import { resolvePageContext } from "@/lib/copilot/pageContext";
 import type { CopilotContext, CopilotMessage } from "@/lib/copilot/types";
 
 interface CopilotContextValue {
@@ -35,29 +36,6 @@ interface CopilotContextValue {
 }
 
 const CopilotCtx = createContext<CopilotContextValue | undefined>(undefined);
-
-function resolvePageTitle(pathname: string): string {
-  if (!pathname || pathname === "/" || pathname === "/dashboard") return "Dashboard";
-  if (pathname === "/cis") return "Configuration Items";
-  if (pathname === "/cis/new") return "New Configuration Item";
-  if (pathname.startsWith("/cis/")) return "CI 360 Detail";
-  if (pathname.startsWith("/services")) return "Business Services";
-  if (pathname.startsWith("/relationships")) return "Relationships & Graph";
-  if (pathname.startsWith("/discovery-sources")) return "Discovery Sources";
-  if (pathname.startsWith("/reconciliation-rules")) return "Reconciliation Rules";
-  if (pathname.startsWith("/data-quality")) return "Data Quality Tasks";
-  if (pathname.startsWith("/attestation-campaigns")) return "Attestation Campaigns";
-  if (pathname.startsWith("/audit-history")) return "Audit History";
-  if (pathname.startsWith("/staging")) return "Raw Discovery Staging";
-  if (pathname.startsWith("/ire-console")) return "IRE Test Console";
-  if (pathname.startsWith("/getting-started")) return "Getting Started";
-  if (pathname.startsWith("/profile")) return "User Profile";
-  if (pathname.startsWith("/settings/classes")) return "Class Hierarchy";
-  if (pathname.startsWith("/settings/trust-score")) return "Trust Score Weights";
-  if (pathname.startsWith("/settings/security/matrix")) return "RBAC Permissions Matrix";
-  if (pathname.startsWith("/settings/security")) return "Security & Access";
-  return "CMDB";
-}
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -86,23 +64,21 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
   const streamRunRef = useRef(0);
   const previousRouteKeyRef = useRef("");
 
-  // Detect active CI from URL (/cis/[id] or /cis/[id]/edit)
-  const routeCiMatch = pathname.match(/^\/cis\/([^/]+)/);
-  const routeCiId =
-    routeCiMatch && routeCiMatch[1] !== "new"
-      ? decodeURIComponent(routeCiMatch[1])
-      : undefined;
-  const routeCi = routeCiId ? getCIById(routeCiId) : undefined;
-  const pageTitle = resolvePageTitle(pathname);
+  const resolvedPage = useMemo(
+    () => resolvePageContext(pathname, { cis, getCIById }),
+    [pathname, cis, getCIById]
+  );
+  const routeCiId = resolvedPage.entity?.id;
+  const routeCiName = resolvedPage.entity?.name;
 
   // Re-enable context chip automatically when navigating to a new route or CI
   useEffect(() => {
-    const key = `${pathname}::${routeCiId || ""}`;
+    const key = `${pathname}::${resolvedPage.pageKey}::${routeCiId || ""}`;
     if (previousRouteKeyRef.current !== key) {
       previousRouteKeyRef.current = key;
       setContextChipDismissed(false);
     }
-  }, [pathname, routeCiId]);
+  }, [pathname, resolvedPage.pageKey, routeCiId]);
 
   const currentContext: CopilotContext = useMemo(
     () => ({
@@ -111,9 +87,12 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
       userName: session?.name,
       userEmail: session?.email,
       currentRoute: pathname,
-      pageTitle,
+      pageTitle: resolvedPage.pageLabel,
+      pageKey: resolvedPage.pageKey,
+      pageLabel: resolvedPage.pageLabel,
+      entity: resolvedPage.entity,
       ciId: routeCiId,
-      ciName: routeCi?.name,
+      ciName: routeCiName,
       dismissedContext: contextChipDismissed,
       cis,
       relationships,
@@ -125,9 +104,9 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
       session?.name,
       session?.email,
       pathname,
-      pageTitle,
+      resolvedPage,
       routeCiId,
-      routeCi?.name,
+      routeCiName,
       contextChipDismissed,
       cis,
       relationships,
@@ -169,9 +148,13 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
 
       // Snapshot context at request time
       const requestContext = currentContext;
+      const pageSnapshot = resolvePageContext(requestContext.currentRoute, {
+        cis: requestContext.cis,
+        getCIById,
+      });
 
       try {
-        const res = await respond(promptText, requestContext);
+        const res = await respond(promptText, requestContext, pageSnapshot);
         if (streamRunRef.current !== runId) return;
 
         setIsThinking(false);

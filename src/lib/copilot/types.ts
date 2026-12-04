@@ -1,4 +1,5 @@
 import type { CIItem, CIRelationship, DataQualityTask } from "../../types/cmdb";
+import type { CopilotPageEntity, CopilotPageKey } from "./pageContext";
 
 export interface CICardData {
   type: "ci";
@@ -147,6 +148,9 @@ export interface CopilotContext {
   userEmail?: string;
   currentRoute: string;
   pageTitle: string;
+  pageKey?: CopilotPageKey;
+  pageLabel?: string;
+  entity?: CopilotPageEntity;
   ciId?: string;
   ciName?: string;
   dismissedContext?: boolean;

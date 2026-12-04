@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Check,
@@ -15,7 +15,10 @@ import {
   X,
 } from "lucide-react";
 import { useCopilot } from "./CopilotProvider";
-import { INITIAL_SUGGESTIONS } from "@/lib/copilot/mockData";
+import {
+  getSuggestedPromptsForContext,
+  mergeFollowUpSuggestions,
+} from "@/lib/copilot/suggestedPrompts";
 import { MarkdownText } from "./MarkdownText";
 import { CopilotCardRenderer } from "./CopilotCards";
 import { cn } from "@/lib/utils";
@@ -54,6 +57,13 @@ export function CopilotPanel() {
   const panelRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const pageSuggestions = useMemo(
+    () => getSuggestedPromptsForContext(currentContext, 4),
+    [currentContext]
+  );
+
+  const displayPageLabel = currentContext.pageLabel || currentContext.pageTitle;
 
   // Focus input on open
   useEffect(() => {
@@ -207,19 +217,29 @@ export function CopilotPanel() {
       {/* 2. CONTEXT CHIP ROW */}
       {!contextChipDismissed && (
         <div className="px-4 py-2 border-b border-border/70 dark:border-white/10 bg-sunken/50 shrink-0 flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface dark:bg-raised border border-border dark:ring-1 dark:ring-white/10 text-[11px] text-secondary min-w-0 max-w-full">
+          <div
+            data-testid="copilot-context-chip"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface dark:bg-raised border border-border dark:ring-1 dark:ring-white/10 text-[11px] text-secondary min-w-0 max-w-full"
+          >
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
             <span className="text-muted shrink-0">Viewing:</span>
-            {currentContext.ciId ? (
+            {currentContext.entity ? (
               <span className="truncate font-medium text-default">
-                <span className="font-mono font-semibold text-primary">
-                  {currentContext.ciId}
-                </span>
-                {currentContext.ciName ? ` · ${currentContext.ciName}` : ""}
+                <span>{displayPageLabel}</span>
+                <span className="text-muted mx-1">·</span>
+                <span>{currentContext.entity.name}</span>
+                {currentContext.entity.name !== currentContext.entity.id && (
+                  <>
+                    <span className="text-muted mx-1">·</span>
+                    <span className="font-mono font-semibold text-primary">
+                      {currentContext.entity.id}
+                    </span>
+                  </>
+                )}
               </span>
             ) : (
               <span className="truncate font-medium text-default">
-                {currentContext.pageTitle}
+                {displayPageLabel}
               </span>
             )}
             <button
@@ -264,10 +284,13 @@ export function CopilotPanel() {
 
             <div className="space-y-1.5 pl-9">
               <p className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">
-                Try asking
+                Suggested for this page
               </p>
-              <div className="flex flex-col items-start gap-1.5">
-                {INITIAL_SUGGESTIONS.map((suggestion) => (
+              <div
+                className="flex flex-col items-start gap-1.5"
+                data-testid="copilot-page-suggestions"
+              >
+                {pageSuggestions.map((suggestion) => (
                   <button
                     key={suggestion}
                     type="button"
@@ -404,21 +427,30 @@ export function CopilotPanel() {
                       </span>
                     </div>
 
-                    {msg.followUps && msg.followUps.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {msg.followUps.map((fup) => (
-                          <button
-                            key={fup}
-                            type="button"
-                            disabled={isThinking}
-                            onClick={() => sendMessage(fup)}
-                            className="text-left text-[11px] px-2.5 py-1 rounded-full bg-surface dark:bg-raised hover:bg-selected dark:hover:bg-overlay text-secondary hover:text-primary border border-border dark:ring-1 dark:ring-white/10 transition-colors disabled:opacity-50"
-                          >
-                            {fup}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {(() => {
+                      const mergedFollowUps = mergeFollowUpSuggestions(
+                        msg.followUps || [],
+                        pageSuggestions,
+                        messages,
+                        4
+                      );
+                      if (mergedFollowUps.length === 0) return null;
+                      return (
+                        <div className="flex flex-wrap gap-1.5" data-testid="copilot-followup-chips">
+                          {mergedFollowUps.map((fup) => (
+                            <button
+                              key={fup}
+                              type="button"
+                              disabled={isThinking}
+                              onClick={() => sendMessage(fup)}
+                              className="text-left text-[11px] px-2.5 py-1 rounded-full bg-surface dark:bg-raised hover:bg-selected dark:hover:bg-overlay text-secondary hover:text-primary border border-border dark:ring-1 dark:ring-white/10 transition-colors disabled:opacity-50"
+                            >
+                              {fup}
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>

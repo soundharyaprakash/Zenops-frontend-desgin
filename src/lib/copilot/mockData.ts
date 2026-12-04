@@ -102,10 +102,13 @@ export function resolveTargetCI(userText: string, context: CopilotContext): CIIt
   );
   if (foundByName) return foundByName;
 
-  // 3. Active page CI context (if not dismissed)
-  if (!context.dismissedContext && context.ciId) {
+  // 3. Active page CI context (from entity or ciId, if not dismissed)
+  const activeEntityId = !context.dismissedContext
+    ? context.entity?.id || context.ciId
+    : undefined;
+  if (activeEntityId) {
     const contextCI = pool.find(
-      (c) => c.id.toLowerCase() === context.ciId!.toLowerCase()
+      (c) => c.id.toLowerCase() === activeEntityId.toLowerCase()
     );
     if (contextCI) return contextCI;
   }

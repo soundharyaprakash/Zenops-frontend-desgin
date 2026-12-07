@@ -75,6 +75,7 @@ export function CMDBDashboardView() {
     userRole,
     activeTenant,
     selectedEnvironment,
+    trustScoreWeights,
     showToast,
   } = useCMDB();
   const { selectedLocationIds, filteredCIsByLocation, locationsById } = useLocationFilter();
@@ -103,7 +104,8 @@ export function CMDBDashboardView() {
       activeTenant,
       discoveryRuns,
       selectedLocationIds,
-      locations
+      locations,
+      trustScoreWeights
     );
   }, [
     cis,
@@ -117,6 +119,7 @@ export function CMDBDashboardView() {
     selectedEnvironment,
     activeTenant,
     selectedLocationIds,
+    trustScoreWeights,
   ]);
 
   // Export as formatted CSV spreadsheet compatible with Microsoft Excel

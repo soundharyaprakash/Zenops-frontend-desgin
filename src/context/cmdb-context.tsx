@@ -91,7 +91,12 @@ import {
   authorizeDelegationAction,
 } from "@/lib/attestation/guards";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
-import { recalculateCITrustScore } from "@/lib/cmdb-metrics/trust-score";
+import {
+  DEFAULT_TRUST_SCORE_WEIGHTS,
+  recalculateCITrustScore,
+  validateTrustScoreWeights,
+  type TrustScoreWeights,
+} from "@/lib/cmdb-metrics/trust-score";
 import { CurrencyCode, isSupportedCurrency } from "@/lib/currency";
 
 export interface ToastMessage {
@@ -347,6 +352,11 @@ interface CMDBContextType {
     code: CurrencyCode,
     actor?: string
   ) => { success: boolean; error?: string };
+  trustScoreWeights: TrustScoreWeights;
+  updateTrustScoreWeights: (
+    weights: TrustScoreWeights,
+    actor?: string
+  ) => { success: boolean; recalculatedCount: number; error?: string };
   activeTenant: string;
   setActiveTenant: (tenant: string) => void;
   selectedEnvironment: string;
@@ -417,6 +427,10 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const [loadedAudTenant, setLoadedAudTenant] = useState<string | null>(null);
   const [loadedCisTenant, setLoadedCisTenant] = useState<string | null>(null);
   const [loadedRulesTenant, setLoadedRulesTenant] = useState<string | null>(null);
+  const [trustScoreWeights, setTrustScoreWeights] = useState<TrustScoreWeights>(
+    DEFAULT_TRUST_SCORE_WEIGHTS
+  );
+  const [loadedWeightsTenant, setLoadedWeightsTenant] = useState<string | null>(null);
   const [hydratedTenant, setHydratedTenant] = useState<string | null>(null);
   const hydratedTenantRef = useRef<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -921,6 +935,31 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       setDiscoveryRuns(buildInitialDiscoveryRuns(INITIAL_DISCOVERY_SOURCES));
     }
     setLoadedSourcesTenant(activeTenant);
+
+    setLoadedWeightsTenant(null);
+    try {
+      const weightsKey = `${STORAGE_KEY_PREFIX}weights_${tenantSlug}`;
+      const storedWeights = localStorage.getItem(weightsKey);
+      if (storedWeights) {
+        const parsed = JSON.parse(storedWeights) as Partial<TrustScoreWeights>;
+        if (validateTrustScoreWeights(parsed).valid) {
+          setTrustScoreWeights({
+            freshness: Number(parsed.freshness),
+            completeness: Number(parsed.completeness),
+            consistency: Number(parsed.consistency),
+            relationships: Number(parsed.relationships),
+            ownership: Number(parsed.ownership),
+          });
+        } else {
+          setTrustScoreWeights(DEFAULT_TRUST_SCORE_WEIGHTS);
+        }
+      } else {
+        setTrustScoreWeights(DEFAULT_TRUST_SCORE_WEIGHTS);
+      }
+    } catch {
+      setTrustScoreWeights(DEFAULT_TRUST_SCORE_WEIGHTS);
+    }
+    setLoadedWeightsTenant(activeTenant);
   }, [activeTenant]);
 
   // Mark activeTenant hydrated ONLY after every tenant slice has completed loading
@@ -933,7 +972,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       loadedDQTenant === activeTenant &&
       loadedSourcesTenant === activeTenant &&
       loadedRulesTenant === activeTenant &&
-      loadedAttTenant === activeTenant;
+      loadedAttTenant === activeTenant &&
+      loadedWeightsTenant === activeTenant;
 
     if (!allSlicesHydrated) {
       hydratedTenantRef.current = null;
@@ -960,6 +1000,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     loadedSourcesTenant,
     loadedRulesTenant,
     loadedAttTenant,
+    loadedWeightsTenant,
   ]);
 
   // Save changes to localStorage per tenant (strictly gated on full hydration for activeTenant)
@@ -1051,6 +1092,19 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       // Handle storage quota or private mode
     }
   }, [auditHistory, activeTenant, isLoaded, hydratedTenant, loadedAudTenant]);
+
+  useEffect(() => {
+    if (!canPersistForTenant(loadedWeightsTenant)) return;
+    try {
+      const tenantSlug = activeTenant.replace(/\s+/g, "_");
+      localStorage.setItem(
+        `${STORAGE_KEY_PREFIX}weights_${tenantSlug}`,
+        JSON.stringify(trustScoreWeights)
+      );
+    } catch {
+      // Handle storage quota or private mode
+    }
+  }, [trustScoreWeights, activeTenant, isLoaded, hydratedTenant, loadedWeightsTenant]);
 
   useEffect(() => {
     if (!canPersistForTenant(loadedAttTenant)) return;
@@ -1339,7 +1393,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       updatedAt: now,
     };
 
-    const recalc = recalculateCITrustScore(baseItem, new Date(now));
+    const recalc = recalculateCITrustScore(baseItem, new Date(now), trustScoreWeights);
     const calculatedTrustScore =
       isLive && (!hasOwner || !hasSupport)
         ? Math.min(recalc.trustScore, 55)
@@ -2657,7 +2711,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           attestationCampaignId: campaignId,
           updatedAt: nowIso,
         };
-        const recalc = recalculateCITrustScore(nextCi);
+        const recalc = recalculateCITrustScore(nextCi, new Date(), trustScoreWeights);
         return {
           ...nextCi,
           trustScore: recalc.trustScore,
@@ -3284,7 +3338,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           attestationCampaignId: campaignId,
           updatedAt: nowIso,
         };
-        const recalc = recalculateCITrustScore(nextCi);
+        const recalc = recalculateCITrustScore(nextCi, new Date(), trustScoreWeights);
         return { ...nextCi, trustScore: recalc.trustScore, scoreComponents: recalc.scoreComponents };
       })
     );
@@ -3548,7 +3602,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
             attestationCampaignId: campaignId,
             updatedAt: nowIso,
           };
-          const recalc = recalculateCITrustScore(nextCi);
+          const recalc = recalculateCITrustScore(nextCi, new Date(), trustScoreWeights);
           return {
             ...nextCi,
             trustScore: recalc.trustScore,
@@ -4263,6 +4317,64 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     return { success: true };
   };
 
+  const updateTrustScoreWeights = (
+    weights: TrustScoreWeights,
+    actor?: string
+  ): { success: boolean; recalculatedCount: number; error?: string } => {
+    const validation = validateTrustScoreWeights(weights);
+    if (!validation.valid) {
+      const msg = validation.error || "Total weight sum must equal exactly 100%.";
+      showToast("error", "Invalid Weights", msg);
+      return { success: false, recalculatedCount: 0, error: msg };
+    }
+
+    const normalized: TrustScoreWeights = {
+      freshness: Number(weights.freshness),
+      completeness: Number(weights.completeness),
+      consistency: Number(weights.consistency),
+      relationships: Number(weights.relationships),
+      ownership: Number(weights.ownership),
+    };
+
+    const prevSummary = `F:${trustScoreWeights.freshness}% C:${trustScoreWeights.completeness}% I:${trustScoreWeights.consistency}% T:${trustScoreWeights.relationships}% O:${trustScoreWeights.ownership}%`;
+    const nextSummary = `F:${normalized.freshness}% C:${normalized.completeness}% I:${normalized.consistency}% T:${normalized.relationships}% O:${normalized.ownership}%`;
+
+    const now = new Date();
+    const count = cis.length;
+    const recalculatedCIs = cis.map((ci) => {
+      const recalc = recalculateCITrustScore(ci, now, normalized);
+      return {
+        ...ci,
+        trustScore: recalc.trustScore,
+        scoreComponents: recalc.scoreComponents,
+        attestationExpired: recalc.attestationExpired,
+      };
+    });
+
+    setTrustScoreWeights(normalized);
+    setCis(recalculatedCIs);
+
+    const resolvedActor = actor || session?.name || "CMDB Administrator";
+    logAudit(
+      "TRUST-SCORE-POLICY",
+      activeTenant,
+      "trustWeights",
+      prevSummary,
+      nextSummary,
+      resolvedActor,
+      "Policy",
+      `Trust score weights updated, ${count} CIs recalculated`
+    );
+
+    showToast(
+      "success",
+      "Trust Weights Saved",
+      `Updated 5-pillar Trust Score weights for ${activeTenant}. ${count} CI${count === 1 ? "" : "s"} recalculated.`
+    );
+
+    return { success: true, recalculatedCount: count };
+  };
+
   return (
     <CMDBContext.Provider
       value={{
@@ -4329,6 +4441,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         setUserRole,
         tenantDefaultCurrency,
         setTenantDefaultCurrency,
+        trustScoreWeights,
+        updateTrustScoreWeights,
         activeTenant,
         setActiveTenant,
         selectedEnvironment,

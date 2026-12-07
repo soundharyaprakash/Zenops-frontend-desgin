@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import {
   Award,
@@ -18,19 +18,32 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { TrustScoreRing } from "@/components/ui/TrustScoreRing";
 import { useCMDB } from "@/context/cmdb-context";
+import { validateTrustScoreWeights } from "@/lib/cmdb-metrics/trust-score";
 
 export function TrustScoreSettingsView() {
-  const { activeTenant, showToast } = useCMDB();
+  const { activeTenant, trustScoreWeights, updateTrustScoreWeights, showToast } = useCMDB();
 
   // 5 Pillar weights (must sum to 100)
-  const [freshness, setFreshness] = useState<number>(30);
-  const [completeness, setCompleteness] = useState<number>(25);
-  const [consistency, setConsistency] = useState<number>(20);
-  const [relationships, setRelationships] = useState<number>(15);
-  const [ownership, setOwnership] = useState<number>(10);
+  const [freshness, setFreshness] = useState<number>(trustScoreWeights.freshness);
+  const [completeness, setCompleteness] = useState<number>(trustScoreWeights.completeness);
+  const [consistency, setConsistency] = useState<number>(trustScoreWeights.consistency);
+  const [relationships, setRelationships] = useState<number>(trustScoreWeights.relationships);
+  const [ownership, setOwnership] = useState<number>(trustScoreWeights.ownership);
 
-  const totalWeight = freshness + completeness + consistency + relationships + ownership;
-  const isValid = totalWeight === 100;
+  useEffect(() => {
+    setFreshness(trustScoreWeights.freshness);
+    setCompleteness(trustScoreWeights.completeness);
+    setConsistency(trustScoreWeights.consistency);
+    setRelationships(trustScoreWeights.relationships);
+    setOwnership(trustScoreWeights.ownership);
+  }, [activeTenant, trustScoreWeights]);
+
+  const currentWeights = { freshness, completeness, consistency, relationships, ownership };
+  const validation = validateTrustScoreWeights(currentWeights);
+  const totalWeight = Number.isFinite(validation.total)
+    ? validation.total
+    : freshness + completeness + consistency + relationships + ownership;
+  const isValid = validation.valid;
 
   // Worked example calculation for sample CI: PROD-DB-MUMBAI-01
   // Pillar raw scores: Freshness 100%, Completeness 95%, Consistency 90%, Relationships 80%, Ownership 100%
@@ -57,15 +70,15 @@ export function TrustScoreSettingsView() {
     setConsistency(20);
     setRelationships(15);
     setOwnership(10);
-    showToast("info", "Weights Reset", "Restored standard enterprise default Trust Score weights.");
+    showToast("info", "Weights Reset", "Restored standard enterprise default Trust Score weights. Click Save Weights to apply & recalculate.");
   };
 
   const handleSave = () => {
-    if (!isValid) {
-      showToast("error", "Invalid Total", "Total weight sum must equal exactly 100%.");
+    if (!validation.valid) {
+      showToast("error", "Invalid Weights", validation.error || "Total weight sum must equal exactly 100%.");
       return;
     }
-    showToast("success", "Trust Weights Saved", `Updated 5-pillar calculation weights for ${activeTenant}.`);
+    updateTrustScoreWeights(currentWeights);
   };
 
   return (

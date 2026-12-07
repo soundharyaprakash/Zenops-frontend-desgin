@@ -37,6 +37,7 @@ export function TrustScoreAnalyticsCard() {
     auditHistory,
     selectedEnvironment,
     activeTenant,
+    trustScoreWeights,
   } = useCMDB();
   const { selectedLocationIds } = useLocationFilter();
 
@@ -58,7 +59,8 @@ export function TrustScoreAnalyticsCard() {
       activeTenant,
       discoveryRuns,
       selectedLocationIds,
-      locations
+      locations,
+      trustScoreWeights
     );
   }, [
     cis,
@@ -72,6 +74,7 @@ export function TrustScoreAnalyticsCard() {
     selectedEnvironment,
     activeTenant,
     selectedLocationIds,
+    trustScoreWeights,
   ]);
 
   const totalCIs = Math.max(1, dashboardData.totalCIs);

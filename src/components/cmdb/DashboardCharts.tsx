@@ -56,6 +56,7 @@ export function DashboardCharts() {
     auditHistory,
     selectedEnvironment,
     activeTenant,
+    trustScoreWeights,
     currentUser,
     triggerDiscoveryRun,
   } = useCMDB();
@@ -82,7 +83,8 @@ export function DashboardCharts() {
       activeTenant,
       discoveryRuns,
       selectedLocationIds,
-      locations
+      locations,
+      trustScoreWeights
     );
   }, [
     cis,
@@ -96,6 +98,7 @@ export function DashboardCharts() {
     selectedEnvironment,
     activeTenant,
     selectedLocationIds,
+    trustScoreWeights,
   ]);
 
   // Categories matching KPI tile counts 1:1 (Priority 1, Item 3)

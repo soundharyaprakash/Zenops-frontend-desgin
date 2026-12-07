@@ -37,6 +37,61 @@ export interface TrustScoreCalculationResult {
   asOfTimestamp: string;
 }
 
+export interface TrustScoreWeights {
+  freshness: number;
+  completeness: number;
+  consistency: number;
+  relationships: number;
+  ownership: number;
+}
+
+export const DEFAULT_TRUST_SCORE_WEIGHTS: TrustScoreWeights = {
+  freshness: 30,
+  completeness: 25,
+  consistency: 20,
+  relationships: 15,
+  ownership: 10,
+};
+
+export function validateTrustScoreWeights(weights: Partial<TrustScoreWeights> | null | undefined): {
+  valid: boolean;
+  total: number;
+  error?: string;
+} {
+  if (!weights) {
+    return { valid: false, total: 0, error: "Weights configuration is required." };
+  }
+  const fields: Array<[keyof TrustScoreWeights, string]> = [
+    ["freshness", "Telemetry Freshness"],
+    ["completeness", "Attribute Completeness"],
+    ["consistency", "Identifier Consistency"],
+    ["relationships", "Topology & Relationships"],
+    ["ownership", "Ownership Designation"],
+  ];
+
+  let total = 0;
+  for (const [key, label] of fields) {
+    const val = weights[key];
+    if (typeof val !== "number" || !Number.isFinite(val)) {
+      return { valid: false, total: NaN, error: `${label} weight must be a valid number.` };
+    }
+    if (val < 0) {
+      return { valid: false, total: NaN, error: `${label} weight cannot be negative.` };
+    }
+    total += val;
+  }
+
+  if (Math.abs(total - 100) > 1e-6) {
+    return {
+      valid: false,
+      total,
+      error: `Total weight sum must equal exactly 100% (currently ${total}%).`,
+    };
+  }
+
+  return { valid: true, total };
+}
+
 export const CANONICAL_FORMULA_LABEL =
   "weighted formula: Freshness 30, Completeness 25, Consistency 20, Topology 15, Owner 10";
 
@@ -248,7 +303,8 @@ export function isAttestationValid(
  */
 export function recalculateCITrustScore(
   ci: CIItem,
-  now: Date = new Date()
+  now: Date = new Date(),
+  weights: TrustScoreWeights = DEFAULT_TRUST_SCORE_WEIGHTS
 ): { trustScore: number; scoreComponents: CIItem["scoreComponents"]; attestationExpired: boolean } {
   const stale = isCIStale(ci.lastDiscovered, ci.ciClass).isStale;
   const attestationValid = isAttestationValid(ci.lastVerified, now);
@@ -293,12 +349,18 @@ export function recalculateCITrustScore(
     ? 95
     : 72;
 
+  const wFresh = weights.freshness / 100;
+  const wComp = weights.completeness / 100;
+  const wCons = weights.consistency / 100;
+  const wRels = weights.relationships / 100;
+  const wOwn = weights.ownership / 100;
+
   const weighted = Math.round(
-    freshness * 0.3 +
-      completeness * 0.25 +
-      ((accuracy + reconciliation) / 2) * 0.2 +
-      (ci.qualityFlags?.includes("Orphan CI") ? 65 : 88) * 0.15 +
-      ownerScore * 0.1
+    freshness * wFresh +
+      completeness * wComp +
+      ((accuracy + reconciliation) / 2) * wCons +
+      (ci.qualityFlags?.includes("Orphan CI") ? 65 : 88) * wRels +
+      ownerScore * wOwn
   );
 
   return {

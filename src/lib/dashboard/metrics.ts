@@ -22,7 +22,12 @@ import {
   DiscoverySourceRecord,
 } from "../discovery/sourceRecord";
 import { computeEstateDiscoveryCoverage } from "../discovery/sourceSelectors";
-import { isCIStale, hasOwner } from "../cmdb-metrics";
+import {
+  isCIStale,
+  hasOwner,
+  DEFAULT_TRUST_SCORE_WEIGHTS,
+  type TrustScoreWeights,
+} from "../cmdb-metrics";
 import {
   buildMasterLocationTree,
   getSeedLocationsForTenant,
@@ -272,7 +277,8 @@ export function getDashboardMetrics(
   tenantName: string = "",
   discoveryRuns: DiscoveryRunRecord[] = [],
   locationFilterIds: string[] = [],
-  locations: CILocation[] = []
+  locations: CILocation[] = [],
+  trustWeights: TrustScoreWeights = DEFAULT_TRUST_SCORE_WEIGHTS
 ): DashboardMetricsResult {
   // 1. Filter CIs by Global Location first (including descendants), then Environment (AND logic)
   const effectiveLocations =
@@ -373,12 +379,18 @@ export function getDashboardMetrics(
   const ownershipScore = Math.min(100, Math.max(0, Math.round((ownedCIsCount / safeTotal) * 100)));
 
   // Single unified weighted score formula across entire dashboard
+  const wFresh = trustWeights.freshness;
+  const wComp = trustWeights.completeness;
+  const wCons = trustWeights.consistency;
+  const wTop = trustWeights.relationships;
+  const wOwn = trustWeights.ownership;
+
   const weightedTrustScore = Math.round(
-    freshnessScore * 0.30 +
-      completenessScore * 0.25 +
-      consistencyScore * 0.20 +
-      topologyScore * 0.15 +
-      ownershipScore * 0.10
+    freshnessScore * (wFresh / 100) +
+      completenessScore * (wComp / 100) +
+      consistencyScore * (wCons / 100) +
+      topologyScore * (wTop / 100) +
+      ownershipScore * (wOwn / 100)
   );
   const trustBand = getHealthBand(weightedTrustScore);
 
@@ -386,10 +398,10 @@ export function getDashboardMetrics(
     {
       id: "freshness",
       label: "Freshness",
-      weightPct: 30,
-      weightLabel: "30%",
+      weightPct: wFresh,
+      weightLabel: `${wFresh}%`,
       score: freshnessScore,
-      contribution: Number((freshnessScore * 0.3).toFixed(1)),
+      contribution: Number(((freshnessScore * wFresh) / 100).toFixed(1)),
       color: "#1F845A",
       description: "Telemetry age <14 days across all connectors",
       status: freshnessScore >= 80 ? "Healthy" : "Needs Sync",
@@ -397,10 +409,10 @@ export function getDashboardMetrics(
     {
       id: "completeness",
       label: "Completeness",
-      weightPct: 25,
-      weightLabel: "25%",
+      weightPct: wComp,
+      weightLabel: `${wComp}%`,
       score: completenessScore,
-      contribution: Number((completenessScore * 0.25).toFixed(1)),
+      contribution: Number(((completenessScore * wComp) / 100).toFixed(1)),
       color: "#1F6BFF",
       description: "Mandatory core attributes filled & valid",
       status: completenessScore >= 80 ? "Healthy" : "Missing Data",
@@ -408,10 +420,10 @@ export function getDashboardMetrics(
     {
       id: "consistency",
       label: "Consistency",
-      weightPct: 20,
-      weightLabel: "20%",
+      weightPct: wCons,
+      weightLabel: `${wCons}%`,
       score: consistencyScore,
-      contribution: Number((consistencyScore * 0.2).toFixed(1)),
+      contribution: Number(((consistencyScore * wCons) / 100).toFixed(1)),
       color: "#19C8F0",
       description: "Reconciliation engine collision-free status",
       status: consistencyScore >= 80 ? "Reconciled" : "Conflicts",
@@ -419,10 +431,10 @@ export function getDashboardMetrics(
     {
       id: "topology",
       label: "Topology",
-      weightPct: 15,
-      weightLabel: "15%",
+      weightPct: wTop,
+      weightLabel: `${wTop}%`,
       score: topologyScore,
-      contribution: Number((topologyScore * 0.15).toFixed(1)),
+      contribution: Number(((topologyScore * wTop) / 100).toFixed(1)),
       color: "#6E5DC6",
       description: "Upstream & downstream dependency links",
       status: topologyScore >= 80 ? "Mapped" : "Orphan CIs",
@@ -430,10 +442,10 @@ export function getDashboardMetrics(
     {
       id: "ownership",
       label: "Ownership",
-      weightPct: 10,
-      weightLabel: "10%",
+      weightPct: wOwn,
+      weightLabel: `${wOwn}%`,
       score: ownershipScore,
-      contribution: Number((ownershipScore * 0.1).toFixed(1)),
+      contribution: Number(((ownershipScore * wOwn) / 100).toFixed(1)),
       color: "#3EF2B5",
       description: "Assigned technical engineer & support group",
       status: ownershipScore >= 80 ? "Assigned" : "Unassigned",

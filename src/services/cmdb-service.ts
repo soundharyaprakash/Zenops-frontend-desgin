@@ -18,17 +18,17 @@ import {
   StagingDiscoveryRecord,
   IREPayload,
   IRESimulationResult,
-} from "@/types/cmdb";
+} from "../types/cmdb";
 
-import zendevData from "@/data/tenants/CMP_1001_ZENDEV.json";
-import chooseCyData from "@/data/tenants/CMP_1009_CHOOSECY.json";
-import spaceZenData from "@/data/tenants/CMP_1015_SPACEZEN.json";
-import businessServicesData from "@/data/business-services.json";
-import stagingRecordsData from "@/data/staging-records.json";
-import { backfillCISources } from "@/lib/discovery/sourceSelectors";
-import { backfillTenantLocations, normalizeCILocation } from "@/lib/cmdb/locations";
-import { buildSeededCampaignsForTenant } from "@/lib/attestation/seed";
-import { resolveTenantId } from "@/lib/attestation/selectors";
+import zendevData from "../data/tenants/CMP_1001_ZENDEV.json";
+import chooseCyData from "../data/tenants/CMP_1009_CHOOSECY.json";
+import spaceZenData from "../data/tenants/CMP_1015_SPACEZEN.json";
+import businessServicesData from "../data/business-services.json";
+import stagingRecordsData from "../data/staging-records.json";
+import { backfillCISources } from "../lib/discovery/sourceSelectors";
+import { backfillTenantLocations, normalizeCILocation } from "../lib/cmdb/locations";
+import { buildSeededCampaignsForTenant } from "../lib/attestation/seed";
+import { resolveTenantId } from "../lib/attestation/selectors";
 import {
   INITIAL_CIS,
   INITIAL_RELATIONSHIPS,

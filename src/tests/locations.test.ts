@@ -6,6 +6,7 @@ import chooseCyData from "../data/tenants/CMP_1009_CHOOSECY.json";
 import spaceZenData from "../data/tenants/CMP_1015_SPACEZEN.json";
 import zendevData from "../data/tenants/CMP_1001_ZENDEV.json";
 import {
+  backfillTenantLocations,
   backfillZenDevLocations,
   buildLocationHierarchyForCIs,
   buildMasterLocationTree,
@@ -787,6 +788,83 @@ assert(
     canShowManageLocationLinks("Auditor") === false,
   "4.5 Trigger label formatting (<Parent> (<Selected>) / All locations) and RBAC hide of Manage links work accurately",
   { labelAll, labelChennai, labelAws, labelAzure, labelUnassigned }
+);
+
+// ---------------------------------------------------------------------------
+// 18. Non-ZenDev Backfill Isolation (CMP_1009_CHOOSECY & CMP_1015_SPACEZEN)
+// ---------------------------------------------------------------------------
+const zenDevLocIdSet = new Set(getSeedLocationsForTenant("CMP_1001_ZENDEV").map((l) => l.id));
+const chooseSeedIdSet = new Set(getSeedLocationsForTenant("CMP_1009_CHOOSECY").map((l) => l.id));
+const spaceSeedIdSet = new Set(getSeedLocationsForTenant("CMP_1015_SPACEZEN").map((l) => l.id));
+
+const chooseSyntheticUnlocated: CIItem[] = [
+  ...(chooseCyData as unknown as CIItem[]),
+  {
+    ...(chooseCyData[0] as unknown as CIItem),
+    id: "CI-CCY-SYNTH-01",
+    name: "ccy-unlocated-test-01",
+    locationId: null,
+    location: undefined,
+  },
+  {
+    ...(chooseCyData[0] as unknown as CIItem),
+    id: "CI-CCY-SYNTH-02",
+    name: "ccy-legacy-test-02",
+    locationId: undefined,
+    location: "Unknown Legacy DC",
+  },
+];
+
+const spaceSyntheticUnlocated: CIItem[] = [
+  ...(spaceZenData as unknown as CIItem[]),
+  {
+    ...(spaceZenData[0] as unknown as CIItem),
+    id: "CI-SPZ-SYNTH-01",
+    name: "spz-unlocated-test-01",
+    locationId: null,
+    location: undefined,
+  },
+  {
+    ...(spaceZenData[0] as unknown as CIItem),
+    id: "CI-SPZ-SYNTH-02",
+    name: "spz-legacy-test-02",
+    locationId: undefined,
+    location: "Unknown Legacy DC",
+  },
+];
+
+const backfilledChoose = backfillTenantLocations(chooseSyntheticUnlocated, "CMP_1009_CHOOSECY");
+const backfilledSpace = backfillTenantLocations(spaceSyntheticUnlocated, "CMP_1015_SPACEZEN");
+
+const chooseHasZenLocation = backfilledChoose.some(
+  (ci) =>
+    Boolean(ci.locationId && zenDevLocIdSet.has(ci.locationId)) ||
+    (ci.location && typeof ci.location !== "string" && zenDevLocIdSet.has(ci.location.id))
+);
+const spaceHasZenLocation = backfilledSpace.some(
+  (ci) =>
+    Boolean(ci.locationId && zenDevLocIdSet.has(ci.locationId)) ||
+    (ci.location && typeof ci.location !== "string" && zenDevLocIdSet.has(ci.location.id))
+);
+const chooseAllBelongToTenant = backfilledChoose.every(
+  (ci) => Boolean(ci.locationId && chooseSeedIdSet.has(ci.locationId))
+);
+const spaceAllBelongToTenant = backfilledSpace.every(
+  (ci) => Boolean(ci.locationId && spaceSeedIdSet.has(ci.locationId))
+);
+
+assert(
+  !chooseHasZenLocation &&
+    !spaceHasZenLocation &&
+    chooseAllBelongToTenant &&
+    spaceAllBelongToTenant,
+  "4.6 Generic location backfill for CMP_1009_CHOOSECY & CMP_1015_SPACEZEN never assigns ZenDev locations",
+  {
+    chooseCount: backfilledChoose.length,
+    spaceCount: backfilledSpace.length,
+    chooseHasZenLocation,
+    spaceHasZenLocation,
+  }
 );
 
 console.log("================================================================================");

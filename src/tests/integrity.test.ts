@@ -34,7 +34,12 @@ import {
   INITIAL_DISCOVERY_SOURCES,
   INITIAL_RECONCILIATION_RULES,
   INITIAL_RELATIONSHIPS,
+  getSeedAuditHistoryForTenant,
+  getSeedRelationshipsForTenant,
 } from "../services/mock-data";
+import { CMDBService } from "../services/cmdb-service";
+import { enrichAndReconcileTasks } from "../lib/governance/dataQuality";
+import { validateTrustScoreWeights } from "../lib/cmdb-metrics/trust-score";
 import {
   CIItem,
   CIRelationship,
@@ -560,10 +565,230 @@ assert(
   { chooseIssues: chooseIntegrity.totalIssues, spaceIssues: spaceIntegrity.totalIssues }
 );
 
-console.log("================================================================================");
-console.log(`Integrity Test Results: ${passed} Passed, ${failed} Failed`);
-console.log("================================================================================");
+// 4.4 Trust Score Weight Validation Check
+const invalidSumWeights = validateTrustScoreWeights({
+  freshness: 40,
+  completeness: 25,
+  consistency: 20,
+  relationships: 15,
+  ownership: 10,
+});
+const negativeWeights = validateTrustScoreWeights({
+  freshness: -5,
+  completeness: 35,
+  consistency: 30,
+  relationships: 20,
+  ownership: 20,
+});
+const nanWeights = validateTrustScoreWeights({
+  freshness: Number.NaN,
+  completeness: 25,
+  consistency: 25,
+  relationships: 25,
+  ownership: 25,
+});
+const validWeights = validateTrustScoreWeights({
+  freshness: 40,
+  completeness: 20,
+  consistency: 20,
+  relationships: 10,
+  ownership: 10,
+});
+assert(
+  !invalidSumWeights.valid &&
+    !negativeWeights.valid &&
+    !nanWeights.valid &&
+    validWeights.valid &&
+    validWeights.total === 100,
+  "4.4 Trust score weight validator enforces finite numbers, non-negative values, and exact 100% sum",
+  { validTotal: validWeights.total }
+);
 
-if (failed > 0) {
-  process.exit(1);
+// 4.5 Stale Discovery Duplicate Check (no duplicate CI+issueType across repeated evaluations)
+const staleAnchorNow = Date.parse("2026-12-07T00:00:00Z");
+const staleSubjectCI: CIItem = {
+  ...INITIAL_CIS[0],
+  id: "CI-STALE-DEDUPE-01",
+  name: "stale-dedupe-worker-01",
+  owner: "Priya Sharma",
+  locationId: INITIAL_CIS[0].locationId || "loc-in-bom-dc1",
+  lastDiscovered: new Date(staleAnchorNow - 20 * 86400000).toISOString(),
+};
+const preSeededDuplicateTasks = [
+  {
+    id: "DQ-STL-PRE-1",
+    ciId: staleSubjectCI.id,
+    ciName: staleSubjectCI.name,
+    ciClass: staleSubjectCI.ciClass,
+    issueType: "Stale Discovery" as const,
+    proposedFix: "Trigger sync",
+    confidence: 88,
+    approver: "Marcus Vance",
+    approverRole: "CMDB Manager",
+    status: "Pending" as const,
+    severity: "High" as const,
+    createdAt: new Date(staleAnchorNow - 5 * 86400000).toISOString(),
+  },
+  {
+    id: "DQ-STL-PRE-2",
+    ciId: staleSubjectCI.id,
+    ciName: staleSubjectCI.name,
+    ciClass: staleSubjectCI.ciClass,
+    issueType: "Stale Discovery" as const,
+    proposedFix: "Duplicate copy",
+    confidence: 88,
+    approver: "Marcus Vance",
+    approverRole: "CMDB Manager",
+    status: "Pending" as const,
+    severity: "High" as const,
+    createdAt: new Date(staleAnchorNow - 4 * 86400000).toISOString(),
+  },
+];
+const pass1Tasks = enrichAndReconcileTasks(
+  preSeededDuplicateTasks,
+  [staleSubjectCI],
+  staleAnchorNow
+);
+const pass2Tasks = enrichAndReconcileTasks(pass1Tasks, [staleSubjectCI], staleAnchorNow + 300000);
+const staleTasksPass1 = pass1Tasks.filter(
+  (t) => t.ciId === staleSubjectCI.id && t.issueType === "Stale Discovery"
+);
+const staleTasksPass2 = pass2Tasks.filter(
+  (t) => t.ciId === staleSubjectCI.id && t.issueType === "Stale Discovery"
+);
+const refreshedCI: CIItem = {
+  ...staleSubjectCI,
+  lastDiscovered: new Date(staleAnchorNow + 300000).toISOString(),
+};
+const pass3AutoResolved = enrichAndReconcileTasks(
+  pass2Tasks,
+  [refreshedCI],
+  staleAnchorNow + 600000
+);
+const staleTasksPass3 = pass3AutoResolved.filter(
+  (t) => t.ciId === staleSubjectCI.id && t.issueType === "Stale Discovery"
+);
+assert(
+  staleTasksPass1.length === 1 &&
+    staleTasksPass2.length === 1 &&
+    staleTasksPass3.length === 1 &&
+    staleTasksPass3[0].status === "Auto-resolved",
+  "4.5 Stale Discovery periodic evaluation deduplicates CI+defect and auto-resolves once without creating duplicates",
+  {
+    pass1Count: staleTasksPass1.length,
+    pass2Count: staleTasksPass2.length,
+    pass3Count: staleTasksPass3.length,
+    pass3Status: staleTasksPass3[0]?.status,
+  }
+);
+
+// 4.6 Active-Tenant Data Isolation across /services, Dashboard Services-by-Trust-Score, /staging, /relationships, and /audit-history
+const zenCIsAll = INITIAL_CIS;
+const chooseCIsAll = chooseCyData as unknown as CIItem[];
+const spaceCIsAll = spaceZenData as unknown as CIItem[];
+
+const zenRelsAll = getSeedRelationshipsForTenant("CMP_1001_ZENDEV");
+const chooseRelsAll = getSeedRelationshipsForTenant("CMP_1009_CHOOSECY");
+const spaceRelsAll = getSeedRelationshipsForTenant("CMP_1015_SPACEZEN");
+
+const zenAudAll = getSeedAuditHistoryForTenant("CMP_1001_ZENDEV");
+const chooseAudAll = getSeedAuditHistoryForTenant("CMP_1009_CHOOSECY");
+const spaceAudAll = getSeedAuditHistoryForTenant("CMP_1015_SPACEZEN");
+
+const zenServicesList = getCanonicalServiceRecords(zenCIsAll, zenRelsAll);
+const chooseServicesList = getCanonicalServiceRecords(chooseCIsAll, chooseRelsAll);
+const spaceServicesList = getCanonicalServiceRecords(spaceCIsAll, spaceRelsAll);
+
+const chooseDash = getDashboardMetrics(
+  chooseCIsAll,
+  chooseRelsAll,
+  INITIAL_DISCOVERY_SOURCES,
+  [],
+  [],
+  chooseAudAll,
+  "All",
+  "Choose My Career"
+);
+const spaceDash = getDashboardMetrics(
+  spaceCIsAll,
+  spaceRelsAll,
+  INITIAL_DISCOVERY_SOURCES,
+  [],
+  [],
+  spaceAudAll,
+  "All",
+  "SpaceZen LLC"
+);
+
+const zenIdSet = new Set(zenCIsAll.map((c) => c.id));
+const chooseIdSet = new Set(chooseCIsAll.map((c) => c.id));
+const spaceIdSet = new Set(spaceCIsAll.map((c) => c.id));
+
+async function verifyAsyncTenantServiceScoping() {
+  const [zenBiz, chooseBiz, spaceBiz] = await Promise.all([
+    CMDBService.fetchBusinessServices("CMP_1001_ZENDEV"),
+    CMDBService.fetchBusinessServices("CMP_1009_CHOOSECY"),
+    CMDBService.fetchBusinessServices("CMP_1015_SPACEZEN"),
+  ]);
+  const [zenStg, chooseStg, spaceStg] = await Promise.all([
+    CMDBService.fetchStagingRecords("CMP_1001_ZENDEV"),
+    CMDBService.fetchStagingRecords("CMP_1009_CHOOSECY"),
+    CMDBService.fetchStagingRecords("CMP_1015_SPACEZEN"),
+  ]);
+
+  const servicesIsolated =
+    zenBiz.every((b) => !b.tenantId || b.tenantId === "CMP_1001_ZENDEV") &&
+    chooseBiz.length > 0 &&
+    chooseBiz.every((b) => b.tenantId === "CMP_1009_CHOOSECY") &&
+    spaceBiz.length > 0 &&
+    spaceBiz.every((b) => b.tenantId === "CMP_1015_SPACEZEN") &&
+    chooseServicesList.every((s) => chooseIdSet.has(s.ciId) && !zenIdSet.has(s.ciId)) &&
+    spaceServicesList.every((s) => spaceIdSet.has(s.ciId) && !zenIdSet.has(s.ciId)) &&
+    chooseDash.servicesHealth.every((s) => chooseIdSet.has(s.id) && !zenIdSet.has(s.id)) &&
+    spaceDash.servicesHealth.every((s) => spaceIdSet.has(s.id) && !zenIdSet.has(s.id));
+
+  const stagingIsolated =
+    zenStg.length > 0 &&
+    zenStg.every((r) => !r.tenantId || r.tenantId === "CMP_1001_ZENDEV") &&
+    chooseStg.length > 0 &&
+    chooseStg.every((r) => r.tenantId === "CMP_1009_CHOOSECY") &&
+    spaceStg.length > 0 &&
+    spaceStg.every((r) => r.tenantId === "CMP_1015_SPACEZEN");
+
+  const relsIsolated =
+    zenRelsAll.every((r) => zenIdSet.has(r.parentCiId) && zenIdSet.has(r.childCiId)) &&
+    chooseRelsAll.every((r) => chooseIdSet.has(r.parentCiId) && chooseIdSet.has(r.childCiId)) &&
+    spaceRelsAll.every((r) => spaceIdSet.has(r.parentCiId) && spaceIdSet.has(r.childCiId));
+
+  const auditIsolated =
+    zenAudAll.every((a) => zenIdSet.has(a.ciId)) &&
+    chooseAudAll.length > 0 &&
+    chooseAudAll.every((a) => chooseIdSet.has(a.ciId) && !zenIdSet.has(a.ciId)) &&
+    spaceAudAll.length > 0 &&
+    spaceAudAll.every((a) => spaceIdSet.has(a.ciId) && !zenIdSet.has(a.ciId));
+
+  assert(
+    servicesIsolated && stagingIsolated && relsIsolated && auditIsolated,
+    "4.6 Tenant scoping isolates /services, dashboard Services-by-Trust-Score, /staging, /relationships, and /audit-history",
+    {
+      servicesIsolated,
+      stagingIsolated,
+      relsIsolated,
+      auditIsolated,
+      services: { zen: zenServicesList.length, choose: chooseServicesList.length, space: spaceServicesList.length },
+      staging: { zen: zenStg.length, choose: chooseStg.length, space: spaceStg.length },
+      relationships: { zen: zenRelsAll.length, choose: chooseRelsAll.length, space: spaceRelsAll.length },
+      audits: { zen: zenAudAll.length, choose: chooseAudAll.length, space: spaceAudAll.length },
+    }
+  );
+
+  console.log("================================================================================");
+  console.log(`Integrity Test Results: ${passed} Passed, ${failed} Failed`);
+  console.log("================================================================================");
+
+  if (failed > 0) {
+    process.exit(1);
+  }
 }
+
+void verifyAsyncTenantServiceScoping();

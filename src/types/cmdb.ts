@@ -539,6 +539,7 @@ export type DataQualityStatus =
   | "Approved"
   | "Rejected"
   | "Applied"
+  | "Auto-resolved"
   | "Awaiting owner acceptance"
   | "Dismissed";
 

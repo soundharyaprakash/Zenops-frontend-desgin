@@ -459,6 +459,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   );
   const dqTasksRef = useRef<DataQualityTask[]>(dataQualityTasks);
   dqTasksRef.current = dataQualityTasks;
+  const cisRef = useRef<CIItem[]>(cis);
+  cisRef.current = cis;
   const [loadedDQTenant, setLoadedDQTenant] = useState<string | null>(null);
   const [attestationCampaigns, setAttestationCampaigns] = useState<AttestationCampaign[]>(INITIAL_ATTESTATION_CAMPAIGNS);
   const [attestationDelegations, setAttestationDelegations] = useState<OwnerDelegation[]>([]);
@@ -1079,6 +1081,48 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     loadedAttTenant,
   ]);
 
+  // Shared guarded DQ reconciliation + external "Auto-resolved" audit emitter (no render loops)
+  const runDQReconciliation = (targetCis: CIItem[]) => {
+    if (!targetCis || targetCis.length === 0) return;
+    const prev = dqTasksRef.current;
+    const next = enrichAndReconcileTasks(prev, targetCis);
+
+    const prevMap = new Map(prev.map((t) => [t.id, t]));
+    const changed =
+      prev.length !== next.length ||
+      next.some((t) => {
+        const p = prevMap.get(t.id);
+        return !p || p.status !== t.status || p.decidedAt !== t.decidedAt;
+      });
+    if (!changed) return;
+
+    dqTasksRef.current = next;
+    setDataQualityTasks(next);
+
+    const autoResolvedEntries = next
+      .filter((t) => {
+        const p = prevMap.get(t.id);
+        return t.status === "Auto-resolved" && p && p.status !== "Auto-resolved";
+      })
+      .map((t) => {
+        const p = prevMap.get(t.id)!;
+        return logAuditEvent({
+          who: "System Reconciliation",
+          role: "Automation Engine",
+          task: t,
+          ci: { id: t.ciId, name: t.ciName },
+          oldValue: p.status,
+          newValue: "Auto-resolved",
+          allowed: true,
+          reason: `CI defect (${t.issueType}) remediated outside the Data Quality flow; automatically resolved.`,
+        });
+      });
+
+    if (autoResolvedEntries.length > 0) {
+      setAuditHistory((prevAud) => [...autoResolvedEntries, ...prevAud]);
+    }
+  };
+
   // Reconcile Data Quality tasks whenever CIs change for the loaded tenant
   useEffect(() => {
     if (
@@ -1089,9 +1133,37 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       loadedDQTenant === activeTenant &&
       loadedLocationsTenant === activeTenant
     ) {
-      setDataQualityTasks((prev) => enrichAndReconcileTasks(prev, cis));
+      runDQReconciliation(cis);
     }
   }, [cis, activeTenant, isLoaded, hydratedTenant, loadedDQTenant, loadedLocationsTenant]);
+
+  // Periodically re-evaluate time-based "Stale Discovery" tasks (mount, 5-min interval, tab focus)
+  useEffect(() => {
+    if (
+      !isLoaded ||
+      hydratedTenant !== activeTenant ||
+      hydratedTenantRef.current !== activeTenant ||
+      loadedDQTenant !== activeTenant ||
+      loadedLocationsTenant !== activeTenant
+    ) {
+      return;
+    }
+
+    const evaluate = () => {
+      if (hydratedTenantRef.current === activeTenant && cisRef.current.length > 0) {
+        runDQReconciliation(cisRef.current);
+      }
+    };
+
+    evaluate();
+    const intervalId = window.setInterval(evaluate, 5 * 60 * 1000);
+    window.addEventListener("focus", evaluate);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", evaluate);
+    };
+  }, [activeTenant, isLoaded, hydratedTenant, loadedDQTenant, loadedLocationsTenant]);
 
   const showToast = (type: ToastMessage["type"], title: string, message?: string) => {
     const id = Math.random().toString(36).substring(2, 9);

@@ -414,6 +414,7 @@ export function DataQualityView() {
     criticalOpenCount: criticalCount,
     approvedNotAppliedCount,
     appliedCount,
+    autoResolvedCount,
     scorePointsRecovered,
     avgPendingConfidence: avgFixConfidence,
     dismissedCount: dismissedTasksCount,
@@ -567,7 +568,7 @@ export function DataQualityView() {
           <div className="flex items-baseline gap-2 mt-1">
             <span className="text-2xl font-bold font-mono text-success">+{scorePointsRecovered} pts</span>
             <span className="text-xs text-success font-semibold">
-              {appliedCount} remediations applied
+              {appliedCount} applied{autoResolvedCount > 0 ? ` · ${autoResolvedCount} auto-resolved` : ""}
             </span>
           </div>
           <p className="text-[11px] text-text-muted mt-2">
@@ -769,6 +770,7 @@ export function DataQualityView() {
             <option value="Awaiting owner acceptance">Awaiting acceptance</option>
             <option value="Approved">Approved</option>
             <option value="Applied">Applied</option>
+            <option value="Auto-resolved">Auto-resolved</option>
             <option value="Dismissed">Dismissed</option>
           </select>
 
@@ -1332,6 +1334,7 @@ function TaskCardItem({
   const isPending = task.status === "Pending";
   const isAwaitingOwner = task.status === "Awaiting owner acceptance";
   const isApplied = task.status === "Applied";
+  const isAutoResolved = task.status === "Auto-resolved";
   const isDismissed = task.status === "Dismissed" || task.status === "Rejected";
 
   const sevConfig = DQ_SEVERITY_LEVELS[task.severity] || DQ_SEVERITY_LEVELS.Low;
@@ -1625,10 +1628,16 @@ function TaskCardItem({
             </Button>
           </div>
         ) : isApplied ? (
-          /* Applied State */
+          /* User-Approved Applied State */
           <div className="flex items-center gap-1.5 text-success font-semibold text-xs bg-success/10 px-3 py-1 rounded border border-success/30">
             <CheckCircle2 className="w-4 h-4 text-success" />
             <span>Remediation Applied</span>
+          </div>
+        ) : isAutoResolved ? (
+          /* Externally Remediated Auto-resolved State */
+          <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-semibold text-xs bg-emerald-500/10 px-3 py-1 rounded border border-emerald-500/30">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <span>Auto-resolved</span>
           </div>
         ) : (
           /* Dismissed / Rejected State */

@@ -178,6 +178,7 @@ export const CANONICAL_CATEGORY_LIST: DQCategorySpec[] = Object.values(DQ_CATEGO
 // ============================================================================
 export const RESOLVED_DQ_STATUSES: ReadonlySet<DataQualityStatus> = new Set([
   "Applied",
+  "Auto-resolved",
   "Dismissed",
   "Rejected",
 ]);
@@ -209,6 +210,7 @@ export interface DataQualityCounts {
   criticalOpenCount: number;
   approvedNotAppliedCount: number;
   appliedCount: number;
+  autoResolvedCount: number;
   dismissedCount: number;
   rejectedCount: number;
   scorePointsRecovered: number;
@@ -559,10 +561,11 @@ export function computeDataQualityCounts(
   ).length;
 
   const appliedTasks = resolvedTasks.filter((t) => t.status === "Applied");
+  const autoResolvedTasks = resolvedTasks.filter((t) => t.status === "Auto-resolved");
   const dismissedCount = resolvedTasks.filter((t) => t.status === "Dismissed").length;
   const rejectedCount = resolvedTasks.filter((t) => t.status === "Rejected").length;
 
-  const scorePointsRecovered = appliedTasks.reduce(
+  const scorePointsRecovered = [...appliedTasks, ...autoResolvedTasks].reduce(
     (sum, t) => sum + (t.scoreGain || calculateTaskScoreGain(t)),
     0
   );
@@ -574,10 +577,11 @@ export function computeDataQualityCounts(
         ).toFixed(1)
       : "91.8";
 
+  const resolvedRemediatedCount = appliedTasks.length + autoResolvedTasks.length;
   const autoResolvedSharePct =
     scopedTasks.length > 0
       ? Math.round(
-          (appliedTasks.length / Math.max(1, appliedTasks.length + dismissedCount)) * 100
+          (resolvedRemediatedCount / Math.max(1, resolvedRemediatedCount + dismissedCount)) * 100
         )
       : 80;
 
@@ -606,6 +610,7 @@ export function computeDataQualityCounts(
     criticalOpenCount,
     approvedNotAppliedCount,
     appliedCount: appliedTasks.length,
+    autoResolvedCount: autoResolvedTasks.length,
     dismissedCount,
     rejectedCount,
     scorePointsRecovered,
@@ -692,13 +697,19 @@ export const createDataQualityAuditRecord = (params: any) =>
 // ============================================================================
 export function enrichAndReconcileTasks(
   existingTasks: DataQualityTask[],
-  cis: CIItem[]
+  cis: CIItem[],
+  now: number = Date.now()
 ): DataQualityTask[] {
-  const now = Date.now();
   const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
 
   const taskMap = new Map<string, DataQualityTask>();
-  existingTasks.forEach((t) => taskMap.set(t.id, { ...t }));
+  const seenCiIssue = new Set<string>();
+  existingTasks.forEach((t) => {
+    const dedupeKey = `${t.ciId}::${t.issueType}`;
+    if (seenCiIssue.has(dedupeKey)) return;
+    seenCiIssue.add(dedupeKey);
+    taskMap.set(t.id, { ...t });
+  });
 
   const enrich = (task: DataQualityTask): DataQualityTask => {
     const enriched = { ...task };
@@ -805,15 +816,23 @@ export function enrichAndReconcileTasks(
     taskMap.set(id, enrich(task));
   });
 
-  // 2. Detection completeness: ensure every flagged CI in the active tenant has a task
+  // 2. Detection completeness & external fix auto-resolution per active-tenant CI
   cis.forEach((ci) => {
+    const findExistingForIssue = (issueType: DataQualityTask["issueType"]) => {
+      for (const t of Array.from(taskMap.values())) {
+        if ((t.ciId === ci.id || t.ciName === ci.name) && t.issueType === issueType) {
+          return t;
+        }
+      }
+      return undefined;
+    };
+
     // Check missing owner
-    const isMissingOwner = !ci.owner || ci.owner.trim() === "" || ci.owner.trim().toLowerCase() === "unassigned";
+    const isMissingOwner =
+      !ci.owner || ci.owner.trim() === "" || ci.owner.trim().toLowerCase() === "unassigned";
+    const existingOwnerTask = findExistingForIssue("Missing Required Ownership");
     if (isMissingOwner) {
-      const hasOwnerTask = Array.from(taskMap.values()).some(
-        (t) => (t.ciId === ci.id || t.ciName === ci.name) && t.issueType === "Missing Required Ownership"
-      );
-      if (!hasOwnerTask) {
+      if (!existingOwnerTask) {
         const taskId = `DQ-OWN-${ci.id}`;
         taskMap.set(
           taskId,
@@ -842,10 +861,26 @@ export function enrichAndReconcileTasks(
             },
           })
         );
+      } else if (existingOwnerTask.status === "Auto-resolved") {
+        taskMap.set(existingOwnerTask.id, {
+          ...existingOwnerTask,
+          status: "Pending",
+          decidedAt: undefined,
+        });
       }
+    } else if (
+      existingOwnerTask &&
+      (existingOwnerTask.status === "Pending" ||
+        existingOwnerTask.status === "Awaiting owner acceptance")
+    ) {
+      taskMap.set(existingOwnerTask.id, {
+        ...existingOwnerTask,
+        status: "Auto-resolved",
+        decidedAt: new Date(now).toISOString(),
+      });
     }
 
-    // Check stale discovery
+    // Check stale discovery (time-based > 14 days)
     let isStale = false;
     if (!ci.lastDiscovered) {
       isStale = true;
@@ -856,11 +891,9 @@ export function enrichAndReconcileTasks(
       }
     }
 
+    const existingStaleTask = findExistingForIssue("Stale Discovery");
     if (isStale) {
-      const hasStaleTask = Array.from(taskMap.values()).some(
-        (t) => (t.ciId === ci.id || t.ciName === ci.name) && t.issueType === "Stale Discovery"
-      );
-      if (!hasStaleTask) {
+      if (!existingStaleTask) {
         const taskId = `DQ-STL-${ci.id}`;
         taskMap.set(
           taskId,
@@ -899,7 +932,23 @@ export function enrichAndReconcileTasks(
             ],
           })
         );
+      } else if (existingStaleTask.status === "Auto-resolved") {
+        taskMap.set(existingStaleTask.id, {
+          ...existingStaleTask,
+          status: "Pending",
+          decidedAt: undefined,
+        });
       }
+    } else if (
+      existingStaleTask &&
+      (existingStaleTask.status === "Pending" ||
+        existingStaleTask.status === "Awaiting owner acceptance")
+    ) {
+      taskMap.set(existingStaleTask.id, {
+        ...existingStaleTask,
+        status: "Auto-resolved",
+        decidedAt: new Date(now).toISOString(),
+      });
     }
 
     // Check missing master location
@@ -909,14 +958,9 @@ export function enrichAndReconcileTasks(
       Boolean(ci.locationId) ||
       Boolean(legacyLocName && legacyLocName.toLowerCase() !== "unassigned");
 
+    const existingLocTask = findExistingForIssue("Missing Location");
     if (!hasAssignedLocation) {
-      const hasLocTask = Array.from(taskMap.values()).some(
-        (t) =>
-          (t.ciId === ci.id || t.ciName === ci.name) &&
-          t.issueType === "Missing Location" &&
-          t.status !== "Applied"
-      );
-      if (!hasLocTask) {
+      if (!existingLocTask) {
         const taskId = `DQ-LOC-${ci.id}`;
         taskMap.set(
           taskId,
@@ -940,17 +984,23 @@ export function enrichAndReconcileTasks(
             },
           })
         );
+      } else if (existingLocTask.status === "Auto-resolved") {
+        taskMap.set(existingLocTask.id, {
+          ...existingLocTask,
+          status: "Pending",
+          decidedAt: undefined,
+        });
       }
-    } else {
-      // Auto-resolve pending Missing Location tasks once CI receives a valid location
-      taskMap.forEach((t, key) => {
-        if (t.ciId === ci.id && t.issueType === "Missing Location" && t.status === "Pending") {
-          taskMap.set(key, {
-            ...t,
-            status: "Applied",
-            decidedAt: new Date(now).toISOString(),
-          });
-        }
+    } else if (
+      existingLocTask &&
+      (existingLocTask.status === "Pending" ||
+        existingLocTask.status === "Awaiting owner acceptance")
+    ) {
+      // Auto-resolve tasks fixed externally outside the DQ workflow
+      taskMap.set(existingLocTask.id, {
+        ...existingLocTask,
+        status: "Auto-resolved",
+        decidedAt: new Date(now).toISOString(),
       });
     }
   });

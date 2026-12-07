@@ -96,6 +96,7 @@ export function ServiceDetailDrawer({
       (t) =>
         nodeIds.has(t.ciId) &&
         t.status !== "Applied" &&
+        t.status !== "Auto-resolved" &&
         t.status !== "Dismissed" &&
         t.status !== "Rejected"
     );

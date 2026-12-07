@@ -316,6 +316,7 @@ export function deriveDiscoverySourceStats(
     (t) =>
       linkedIds.has(t.ciId) &&
       t.status !== "Applied" &&
+      t.status !== "Auto-resolved" &&
       t.status !== "Dismissed" &&
       t.status !== "Rejected"
   );

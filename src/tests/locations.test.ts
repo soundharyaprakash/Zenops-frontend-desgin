@@ -606,7 +606,7 @@ const recLocTest = reconcileRecords(
 assert(
   missingLocTask !== undefined &&
     missingLocTask.status === "Pending" &&
-    resolvedLocTask?.status === "Applied" &&
+    resolvedLocTask?.status === "Auto-resolved" &&
     southIndiaMatchedCIs.every((c) => c.locationId === "loc-in-maa-office" || c.locationId === "loc-in-blr-dc1") &&
     scopeText.includes("South India") &&
     recLocTest.toCreate.find((c) => c.proposedCI.name === "rec-matched-bom")?.proposedCI.locationId === "loc-in-bom-dc1" &&

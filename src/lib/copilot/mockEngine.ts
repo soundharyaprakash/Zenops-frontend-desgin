@@ -506,6 +506,7 @@ export async function respond(
     const highMedCount = pendingTasks.filter(
       (t) => t.severity === "High" || t.severity === "Medium"
     ).length;
+    const autoResolvedCount = allTasks.filter((t) => t.status === "Auto-resolved").length;
 
     let approvalNote = "";
     if (effectiveContext.userRole) {
@@ -520,7 +521,7 @@ export async function respond(
 
     const headerLine = lower.includes("overdue")
       ? `**${criticalCount} Critical** / high-priority pending task(s) require immediate SLA attention out of **${taskCard.totalPendingCount} open task(s)** in **${effectiveContext.tenantName}**:`
-      : `There are currently **${taskCard.totalPendingCount} pending Data Quality task(s)** in **${effectiveContext.tenantName}**:`;
+      : `There are currently **${taskCard.totalPendingCount} pending Data Quality task(s)** in **${effectiveContext.tenantName}**${autoResolvedCount > 0 ? ` (**${autoResolvedCount}** auto-resolved externally)` : ""}:`;
 
     return {
       text:

@@ -334,6 +334,7 @@ export function getDashboardMetrics(
     (t) =>
       t.issueType === "Duplicate Suspect" &&
       t.status !== "Applied" &&
+      t.status !== "Auto-resolved" &&
       t.status !== "Dismissed" &&
       t.status !== "Rejected"
   );
@@ -647,8 +648,8 @@ export function getDashboardMetrics(
     stale: staleCount,
     missingOwner: missingOwnerCount,
     duplicate: duplicateSuspectsCount,
-    conflicts: scopedDataQualityTasks.filter((t) => t.issueType === "Attribute Conflict" && t.status !== "Applied" && t.status !== "Dismissed").length,
-    compliance: scopedDataQualityTasks.filter((t) => t.issueType === "Compliance Mismatch" && t.status !== "Applied" && t.status !== "Dismissed").length,
+    conflicts: scopedDataQualityTasks.filter((t) => t.issueType === "Attribute Conflict" && t.status !== "Applied" && t.status !== "Auto-resolved" && t.status !== "Dismissed" && t.status !== "Rejected").length,
+    compliance: scopedDataQualityTasks.filter((t) => t.issueType === "Compliance Mismatch" && t.status !== "Applied" && t.status !== "Auto-resolved" && t.status !== "Dismissed" && t.status !== "Rejected").length,
     unassignedSupport: filteredCIs.filter((c) => !c.supportGroup || c.supportGroup === "Unassigned").length,
   };
 

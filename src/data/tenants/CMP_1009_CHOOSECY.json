@@ -184,5 +184,82 @@
     },
     "createdAt": "2026-06-19T09:31:23.154Z",
     "updatedAt": "2026-11-15T09:31:23.154Z"
+  },
+  {
+    "id": "CI-001003",
+    "sys_id": "SYS_CI_CHOOSE_03",
+    "name": "Career Guidance Portal",
+    "sys_class_name": "cmdb_ci_service",
+    "sys_class_path": "cmdb > cmdb_ci > cmdb_ci_service",
+    "company": "Choose My Career",
+    "company_id": "CMP_1009_CHOOSECY",
+    "sys_domain": "choosecy.zenops.io",
+    "department": "Product Engineering",
+    "ciClass": "Business Service",
+    "description": "End-to-end student career advisory and assessment delivery business service",
+    "lifecycleStatus": "In Use",
+    "install_status": "1 - Installed",
+    "operationalStatus": "Operational",
+    "environment": "Production",
+    "businessCriticality": "Tier 1 - Mission Critical",
+    "owner": "Kavitha R (Lead Architect)",
+    "owned_by": "Kavitha R (Lead Architect)",
+    "managed_by": "Kavitha R (Lead Architect)",
+    "supported_by": "DevOps Tier 2",
+    "supportGroup": "Core Infrastructure & Cloud Ops",
+    "support_group": "Core Infrastructure & Cloud Ops",
+    "assignment_group": "Core Infrastructure & Cloud Ops",
+    "vendor": "Choose My Career Digital",
+    "location": {
+      "id": "loc-uk-lon-hub",
+      "name": "London FinOps Hub",
+      "type": "Office",
+      "parentId": "loc-uk-lon",
+      "city": "London",
+      "country": "United Kingdom",
+      "region": "EU-West"
+    },
+    "costCenter": "CC-CCY-PROD",
+    "dataClassification": "PII / PCI",
+    "complianceFlags": [
+      "SOC2",
+      "GDPR"
+    ],
+    "identificationKeys": {
+      "fqdn": "service.choosemycareer.com"
+    },
+    "tags": [
+      "business-service",
+      "choosecy",
+      "tier-1"
+    ],
+    "discoverySource": "AWS Discovery Connector",
+    "firstDiscovered": "2026-06-19T09:31:23.154Z",
+    "lastDiscovered": "2026-11-15T09:31:23.154Z",
+    "lastVerified": "2026-11-15T09:31:23.154Z",
+    "sourceRanking": 5,
+    "trustScore": 94,
+    "scoreComponents": {
+      "completeness": 94,
+      "freshness": 100,
+      "accuracy": 92,
+      "reconciliation": 90
+    },
+    "qualityFlags": [],
+    "revenuePerHour": 48000,
+    "currency": "GBP",
+    "revenueCurrency": "GBP",
+    "revenueSource": "Finance validated",
+    "rtoMinutes": 30,
+    "rpoMinutes": 5,
+    "businessUnit": "Career Platform",
+    "businessCapability": "Student Career Advisory",
+    "attributes": {
+      "businessOwner": "Kavitha R (Lead Architect)",
+      "technicalOwner": "Kavitha R (Lead Architect)",
+      "availabilityTarget": "99.95%"
+    },
+    "createdAt": "2026-06-19T09:31:23.154Z",
+    "updatedAt": "2026-11-15T09:31:23.154Z"
   }
 ]

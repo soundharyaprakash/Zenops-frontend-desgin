@@ -47,6 +47,8 @@ export function StagingView() {
 
   useEffect(() => {
     let isCurrent = true;
+    setLoading(true);
+    setSelectedRecord(null);
     CMDBService.fetchStagingRecords(activeTenant).then((data) => {
       if (isCurrent) {
         setStagingRecords(data);

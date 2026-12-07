@@ -2906,3 +2906,125 @@ export const INITIAL_AUDIT_HISTORY: CIAuditHistory[] = [
   },
 ];
 
+function resolveSeedTenantKey(tenantNameOrId?: string): "CMP_1001_ZENDEV" | "CMP_1009_CHOOSECY" | "CMP_1015_SPACEZEN" {
+  const s = (tenantNameOrId || "").toLowerCase();
+  if (s.includes("choose") || s.includes("career")) return "CMP_1009_CHOOSECY";
+  if (s.includes("space")) return "CMP_1015_SPACEZEN";
+  return "CMP_1001_ZENDEV";
+}
+
+export const CHOOSECY_SEED_RELATIONSHIPS: CIRelationship[] = [
+  {
+    id: "REL-CCY-001",
+    parentCiId: "CI-001003",
+    parentCiName: "Career Guidance Portal",
+    parentCiClass: "Business Service",
+    childCiId: "CI-001001",
+    childCiName: "choosecy-career-portal-web",
+    childCiClass: "Application",
+    relationshipType: "Depends on",
+    direction: "Downstream",
+    criticalityWeight: "Critical",
+    notes: "Primary student web frontend backing Choose My Career guidance service",
+    createdAt: "2026-06-19T09:31:23.154Z",
+  },
+  {
+    id: "REL-CCY-002",
+    parentCiId: "CI-001001",
+    parentCiName: "choosecy-career-portal-web",
+    parentCiClass: "Application",
+    childCiId: "CI-001002",
+    childCiName: "choosecy-candidate-postgres",
+    childCiClass: "Database",
+    relationshipType: "Depends on",
+    direction: "Downstream",
+    criticalityWeight: "Critical",
+    notes: "Reads and persists candidate psychometric profiles in Frankfurt RDS",
+    createdAt: "2026-06-19T09:31:23.154Z",
+  },
+];
+
+export const SPACEZEN_SEED_RELATIONSHIPS: CIRelationship[] = [
+  {
+    id: "REL-SPZ-001",
+    parentCiId: "CI-002002",
+    parentCiName: "Orbital Telemetry Service",
+    parentCiClass: "Business Service",
+    childCiId: "CI-002001",
+    childCiName: "spacezen-telemetry-gateway-01",
+    childCiClass: "Server/VM",
+    relationshipType: "Depends on",
+    direction: "Downstream",
+    criticalityWeight: "Critical",
+    notes: "Colorado ground station ingestion gateway supporting satellite telemetry downlink",
+    createdAt: "2026-04-20T09:31:23.154Z",
+  },
+];
+
+export const CHOOSECY_SEED_AUDIT_HISTORY: CIAuditHistory[] = [
+  {
+    id: "AUD-CCY-001",
+    ciId: "CI-001001",
+    ciName: "choosecy-career-portal-web",
+    fieldChanged: "appVersion",
+    beforeValue: "v2.8.1",
+    afterValue: "v2.8.4",
+    changedBy: "Kavitha R (Lead Architect)",
+    timestamp: "2026-11-15T09:31:23.154Z",
+    changeRecord: "CHG-CCY-2041",
+    changeType: "Update",
+  },
+  {
+    id: "AUD-CCY-002",
+    ciId: "CI-001002",
+    ciName: "choosecy-candidate-postgres",
+    fieldChanged: "trustScore",
+    beforeValue: "89",
+    afterValue: "92",
+    changedBy: "AWS Discovery Connector",
+    timestamp: "2026-11-15T09:35:00.000Z",
+    changeType: "Reconcile",
+  },
+];
+
+export const SPACEZEN_SEED_AUDIT_HISTORY: CIAuditHistory[] = [
+  {
+    id: "AUD-SPZ-001",
+    ciId: "CI-002001",
+    ciName: "spacezen-telemetry-gateway-01",
+    fieldChanged: "complianceFlags",
+    beforeValue: "ISO27001",
+    afterValue: "ITAR, ISO27001",
+    changedBy: "Dr. Vikram Seth (Chief Scientist)",
+    timestamp: "2026-11-15T09:31:23.154Z",
+    changeRecord: "CHG-SPZ-1102",
+    changeType: "Attestation",
+  },
+  {
+    id: "AUD-SPZ-002",
+    ciId: "CI-002002",
+    ciName: "Orbital Telemetry Service",
+    fieldChanged: "trustScore",
+    beforeValue: "95",
+    afterValue: "97",
+    changedBy: "Agent-based (osquery)",
+    timestamp: "2026-11-15T09:40:00.000Z",
+    changeType: "Reconcile",
+  },
+];
+
+export function getSeedRelationshipsForTenant(tenantNameOrId?: string): CIRelationship[] {
+  const key = resolveSeedTenantKey(tenantNameOrId);
+  if (key === "CMP_1009_CHOOSECY") return CHOOSECY_SEED_RELATIONSHIPS;
+  if (key === "CMP_1015_SPACEZEN") return SPACEZEN_SEED_RELATIONSHIPS;
+  return INITIAL_RELATIONSHIPS;
+}
+
+export function getSeedAuditHistoryForTenant(tenantNameOrId?: string): CIAuditHistory[] {
+  const key = resolveSeedTenantKey(tenantNameOrId);
+  if (key === "CMP_1009_CHOOSECY") return CHOOSECY_SEED_AUDIT_HISTORY;
+  if (key === "CMP_1015_SPACEZEN") return SPACEZEN_SEED_AUDIT_HISTORY;
+  return INITIAL_AUDIT_HISTORY;
+}
+
+

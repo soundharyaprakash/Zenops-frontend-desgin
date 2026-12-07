@@ -80,12 +80,22 @@ export function getShortOwnerName(name: string): string {
   return parts[0];
 }
 
-export function getOwnerRoleLabel(ownerName: string): "Technical Owner" | "Business Owner" {
+export function getOwnerRoleLabel(
+  ownerName: string,
+  tenantIdOrName?: string
+): "Technical Owner" | "Business Owner" {
   const lower = normalizePersonName(ownerName).toLowerCase();
-  const services = businessServicesData as Array<{
+  const targetTenantId = tenantIdOrName ? resolveTenantId(tenantIdOrName) : null;
+  const services = (businessServicesData as Array<{
     owner?: string;
     technicalOwner?: string;
-  }>;
+    tenantId?: string;
+    companyId?: string;
+  }>).filter((s) =>
+    targetTenantId
+      ? resolveTenantId(s.tenantId || s.companyId || "CMP_1001_ZENDEV") === targetTenantId
+      : true
+  );
   const isBusinessOwner = services.some(
     (s) => s.owner && normalizePersonName(s.owner).toLowerCase() === lower
   );

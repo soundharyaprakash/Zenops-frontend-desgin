@@ -63,6 +63,19 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
   const launcherButtonRef = useRef<HTMLButtonElement | null>(null);
   const streamRunRef = useRef(0);
   const previousRouteKeyRef = useRef("");
+  const previousTenantRef = useRef(activeTenant);
+
+  // Clear stale Copilot messages & in-flight streams when switching tenants
+  useEffect(() => {
+    if (previousTenantRef.current !== activeTenant) {
+      previousTenantRef.current = activeTenant;
+      streamRunRef.current += 1;
+      setIsThinking(false);
+      setIsStreaming(false);
+      setMessages([]);
+      setContextChipDismissed(false);
+    }
+  }, [activeTenant]);
 
   const resolvedPage = useMemo(
     () => resolvePageContext(pathname, { cis, getCIById }),

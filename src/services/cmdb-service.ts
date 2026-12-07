@@ -28,6 +28,7 @@ import stagingRecordsData from "@/data/staging-records.json";
 import { backfillCISources } from "@/lib/discovery/sourceSelectors";
 import { backfillZenDevLocations, normalizeCILocation } from "@/lib/cmdb/locations";
 import { buildSeededCampaignsForTenant } from "@/lib/attestation/seed";
+import { resolveTenantId } from "@/lib/attestation/selectors";
 import {
   INITIAL_CIS,
   INITIAL_RELATIONSHIPS,
@@ -36,6 +37,8 @@ import {
   INITIAL_DATA_QUALITY_TASKS,
   INITIAL_ATTESTATION_CAMPAIGNS,
   INITIAL_AUDIT_HISTORY,
+  getSeedRelationshipsForTenant,
+  getSeedAuditHistoryForTenant,
 } from "./mock-data";
 
 export interface PaginatedResult<T> {
@@ -198,21 +201,37 @@ export class CMDBService {
   // BUSINESS SERVICES
   // ---------------------------------------------------------------------------
   static async fetchBusinessServices(tenant = "ZenDev Software Technologies"): Promise<BusinessServiceItem[]> {
-    return businessServicesData as unknown as BusinessServiceItem[];
+    const targetTenantId = resolveTenantId(tenant);
+    return (businessServicesData as unknown as BusinessServiceItem[]).filter(
+      (svc) => resolveTenantId(svc.tenantId || svc.companyId || "CMP_1001_ZENDEV") === targetTenantId
+    );
   }
 
   // ---------------------------------------------------------------------------
   // RAW DISCOVERY STAGING
   // ---------------------------------------------------------------------------
   static async fetchStagingRecords(tenant = "ZenDev Software Technologies"): Promise<StagingDiscoveryRecord[]> {
-    return stagingRecordsData as unknown as StagingDiscoveryRecord[];
+    const targetTenantId = resolveTenantId(tenant);
+    return (stagingRecordsData as unknown as StagingDiscoveryRecord[]).filter(
+      (rec) =>
+        resolveTenantId(rec.tenantId || rec.companyId || rec.companyName || "CMP_1001_ZENDEV") ===
+        targetTenantId
+    );
   }
 
   // ---------------------------------------------------------------------------
   // IRE SIMULATION ENGINE
   // ---------------------------------------------------------------------------
-  static async simulateIRE(payload: IREPayload): Promise<IRESimulationResult[]> {
+  static async simulateIRE(
+    payload: IREPayload,
+    tenantOrCIs?: string | CIItem[]
+  ): Promise<IRESimulationResult[]> {
     const results: IRESimulationResult[] = [];
+    const targetPool: CIItem[] = Array.isArray(tenantOrCIs)
+      ? tenantOrCIs
+      : this.getTenantDataset(
+          tenantOrCIs || payload.company_id || "ZenDev Software Technologies"
+        );
 
     payload.items.forEach((item) => {
       const { className, values } = item;
@@ -227,7 +246,7 @@ export class CMDBService {
 
       // Rule 1: MAC address identification rule
       if (mac) {
-        matchedCI = INITIAL_CIS.find(
+        matchedCI = targetPool.find(
           (c) =>
             c.identificationKeys?.macAddress?.toLowerCase() === mac.toLowerCase() ||
             c.mac_address?.toLowerCase() === mac.toLowerCase()
@@ -241,7 +260,7 @@ export class CMDBService {
 
       // Rule 2: Serial number identification rule
       if (!matchedCI && serial) {
-        matchedCI = INITIAL_CIS.find(
+        matchedCI = targetPool.find(
           (c) =>
             c.serialNumber?.toLowerCase() === serial.toLowerCase() ||
             c.identificationKeys?.serialNumber?.toLowerCase() === serial.toLowerCase()
@@ -255,7 +274,7 @@ export class CMDBService {
 
       // Rule 3: Name + sys_class_name identification rule
       if (!matchedCI && name) {
-        matchedCI = INITIAL_CIS.find((c) => c.name.toLowerCase() === name.toLowerCase());
+        matchedCI = targetPool.find((c) => c.name.toLowerCase() === name.toLowerCase());
         if (matchedCI) {
           matchedRule = "Rule 3: Composite Name + Class Match (name + sys_class_name)";
           action = "Update";
@@ -313,8 +332,8 @@ export class CMDBService {
   // ---------------------------------------------------------------------------
   // GOVERNANCE, AUDIT & METRICS
   // ---------------------------------------------------------------------------
-  static async fetchRelationships(): Promise<CIRelationship[]> {
-    return INITIAL_RELATIONSHIPS;
+  static async fetchRelationships(tenant = "ZenDev Software Technologies"): Promise<CIRelationship[]> {
+    return getSeedRelationshipsForTenant(tenant);
   }
 
   static async fetchDiscoverySources(): Promise<DiscoverySource[]> {
@@ -325,8 +344,8 @@ export class CMDBService {
     return INITIAL_RECONCILIATION_RULES;
   }
 
-  static async fetchDataQualityTasks(tenant?: string): Promise<DataQualityTask[]> {
-    return INITIAL_DATA_QUALITY_TASKS;
+  static async fetchDataQualityTasks(tenant = "ZenDev Software Technologies"): Promise<DataQualityTask[]> {
+    return resolveTenantId(tenant) === "CMP_1001_ZENDEV" ? INITIAL_DATA_QUALITY_TASKS : [];
   }
 
   static async fetchAttestationCampaigns(tenant = "ZenDev Software Technologies"): Promise<AttestationCampaign[]> {
@@ -334,8 +353,8 @@ export class CMDBService {
     return buildSeededCampaignsForTenant(tenant, dataset);
   }
 
-  static async fetchAuditHistory(tenant?: string): Promise<CIAuditHistory[]> {
-    return INITIAL_AUDIT_HISTORY;
+  static async fetchAuditHistory(tenant = "ZenDev Software Technologies"): Promise<CIAuditHistory[]> {
+    return getSeedAuditHistoryForTenant(tenant);
   }
 
   static async saveCI(ci: Partial<CIItem>): Promise<CIItem | null> {

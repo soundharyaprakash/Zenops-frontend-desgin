@@ -91,5 +91,82 @@
     },
     "createdAt": "2026-04-20T09:31:23.154Z",
     "updatedAt": "2026-11-15T09:31:23.154Z"
+  },
+  {
+    "id": "CI-002002",
+    "sys_id": "SYS_CI_SPACE_02",
+    "name": "Orbital Telemetry Service",
+    "sys_class_name": "cmdb_ci_service",
+    "sys_class_path": "cmdb > cmdb_ci > cmdb_ci_service",
+    "company": "SpaceZen LLC",
+    "company_id": "CMP_1015_SPACEZEN",
+    "sys_domain": "spacezen.zenops.io",
+    "department": "Mission Operations",
+    "ciClass": "Business Service",
+    "description": "Mission-critical ground station telemetry downlink and orbital Doppler tracking service",
+    "lifecycleStatus": "In Use",
+    "install_status": "1 - Installed",
+    "operationalStatus": "Operational",
+    "environment": "Production",
+    "businessCriticality": "Tier 1 - Mission Critical",
+    "owner": "Dr. Vikram Seth (Chief Scientist)",
+    "owned_by": "Dr. Vikram Seth (Chief Scientist)",
+    "managed_by": "Dr. Vikram Seth (Chief Scientist)",
+    "supported_by": "Satellite Ground Ops",
+    "supportGroup": "Core Infrastructure & Cloud Ops",
+    "support_group": "Core Infrastructure & Cloud Ops",
+    "assignment_group": "Core Infrastructure & Cloud Ops",
+    "vendor": "SpaceZen Mission Systems",
+    "location": {
+      "id": "loc-us-cos-dc1",
+      "name": "Colorado Ground Station DC",
+      "type": "Data Center",
+      "parentId": "loc-us-cos",
+      "city": "Colorado Springs",
+      "country": "United States",
+      "region": "US Mountain"
+    },
+    "costCenter": "CC-SPZ-MISSION-01",
+    "dataClassification": "Restricted",
+    "complianceFlags": [
+      "ITAR",
+      "ISO27001"
+    ],
+    "identificationKeys": {
+      "fqdn": "telemetry-service.ground.spacezen.io"
+    },
+    "tags": [
+      "business-service",
+      "spacezen",
+      "itar-restricted"
+    ],
+    "discoverySource": "Agent-based (osquery)",
+    "firstDiscovered": "2026-04-20T09:31:23.154Z",
+    "lastDiscovered": "2026-11-15T09:31:23.154Z",
+    "lastVerified": "2026-11-15T09:31:23.154Z",
+    "sourceRanking": 5,
+    "trustScore": 97,
+    "scoreComponents": {
+      "completeness": 98,
+      "freshness": 100,
+      "accuracy": 96,
+      "reconciliation": 94
+    },
+    "qualityFlags": [],
+    "revenuePerHour": 120000,
+    "currency": "USD",
+    "revenueCurrency": "USD",
+    "revenueSource": "Declared by owner",
+    "rtoMinutes": 15,
+    "rpoMinutes": 1,
+    "businessUnit": "Mission Control",
+    "businessCapability": "Satellite Downlink & Tracking",
+    "attributes": {
+      "businessOwner": "Dr. Vikram Seth (Chief Scientist)",
+      "technicalOwner": "Dr. Vikram Seth (Chief Scientist)",
+      "availabilityTarget": "99.99%"
+    },
+    "createdAt": "2026-04-20T09:31:23.154Z",
+    "updatedAt": "2026-11-15T09:31:23.154Z"
   }
 ]

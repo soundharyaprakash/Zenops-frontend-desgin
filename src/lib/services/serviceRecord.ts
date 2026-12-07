@@ -107,13 +107,32 @@ interface BusinessServiceSeedEntry {
   rto?: string;
   rpo?: string;
   revenuePerHour?: number;
+  companyId?: string;
+  tenantId?: string;
 }
 
 const SEED_ENTRIES = businessServicesSeed as BusinessServiceSeedEntry[];
 
-function findSeedMetadataForCI(ciName: string): BusinessServiceSeedEntry | undefined {
+function normalizeSeedTenantId(raw?: string): string {
+  const s = (raw || "").trim().toLowerCase();
+  if (!s) return "CMP_1001_ZENDEV";
+  if (s.includes("choose") || s.includes("career")) return "CMP_1009_CHOOSECY";
+  if (s.includes("space")) return "CMP_1015_SPACEZEN";
+  return "CMP_1001_ZENDEV";
+}
+
+function findSeedMetadataForCI(
+  ciName: string,
+  tenantIdOrName?: string
+): BusinessServiceSeedEntry | undefined {
   const lower = ciName.trim().toLowerCase();
-  return SEED_ENTRIES.find((s) => {
+  const targetTenant = tenantIdOrName ? normalizeSeedTenantId(tenantIdOrName) : null;
+  const scopedSeeds = targetTenant
+    ? SEED_ENTRIES.filter(
+        (s) => normalizeSeedTenantId(s.tenantId || s.companyId) === targetTenant
+      )
+    : SEED_ENTRIES;
+  return scopedSeeds.find((s) => {
     const seedLower = s.name.trim().toLowerCase();
     return seedLower === lower || seedLower.includes(lower) || lower.includes(seedLower);
   });
@@ -267,7 +286,7 @@ export function getCanonicalServiceRecords(
   const calculatedAt = new Date().toISOString();
 
   const records = serviceCIs.map((ci) => {
-    const seedHint = findSeedMetadataForCI(ci.name);
+    const seedHint = findSeedMetadataForCI(ci.name, ci.company_id || ci.company);
     const tier = parseTierFromCriticality(ci.businessCriticality);
 
     const rtoMinutes =

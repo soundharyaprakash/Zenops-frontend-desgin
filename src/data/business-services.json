@@ -14,7 +14,8 @@
     "userCount": 420000,
     "slaReference": "SLA-GOLD-9999",
     "operationalStatus": "Operational",
-    "companyId": "CMP_1001_ZENDEV"
+    "companyId": "CMP_1001_ZENDEV",
+    "tenantId": "CMP_1001_ZENDEV"
   },
   {
     "id": "BS-002",
@@ -31,7 +32,8 @@
     "userCount": 890000,
     "slaReference": "SLA-GOLD-9995",
     "operationalStatus": "Operational",
-    "companyId": "CMP_1001_ZENDEV"
+    "companyId": "CMP_1001_ZENDEV",
+    "tenantId": "CMP_1001_ZENDEV"
   },
   {
     "id": "BS-003",
@@ -48,7 +50,8 @@
     "userCount": 120000,
     "slaReference": "SLA-SILVER-9990",
     "operationalStatus": "Operational",
-    "companyId": "CMP_1001_ZENDEV"
+    "companyId": "CMP_1001_ZENDEV",
+    "tenantId": "CMP_1001_ZENDEV"
   },
   {
     "id": "BS-004",
@@ -66,7 +69,8 @@
     "slaReference": "SLA-BRONZE-9950",
     "operationalStatus": "Degraded",
     "warning": "Impact analysis for this service may be incomplete (Stale worker node detected)",
-    "companyId": "CMP_1001_ZENDEV"
+    "companyId": "CMP_1001_ZENDEV",
+    "tenantId": "CMP_1001_ZENDEV"
   },
   {
     "id": "BS-005",
@@ -84,6 +88,83 @@
     "slaReference": "SLA-INTERNAL-HR",
     "operationalStatus": "Degraded",
     "warning": "Impact analysis for this service is incomplete (Retired host still transmitting)",
-    "companyId": "CMP_1001_ZENDEV"
+    "companyId": "CMP_1001_ZENDEV",
+    "tenantId": "CMP_1001_ZENDEV"
+  },
+  {
+    "id": "BS-101",
+    "name": "Career Guidance Portal",
+    "owner": "Kavitha R (Lead Architect)",
+    "technicalOwner": "Kavitha R (Lead Architect)",
+    "tier": "Tier 1 - Mission Critical",
+    "trustScore": 94,
+    "ciCount": 2,
+    "availabilityTarget": "99.95%",
+    "rto": "< 30 mins",
+    "rpo": "< 5 mins",
+    "revenuePerHour": 48000,
+    "currency": "GBP",
+    "userCount": 185000,
+    "slaReference": "SLA-CCY-GOLD",
+    "operationalStatus": "Operational",
+    "companyId": "CMP_1009_CHOOSECY",
+    "tenantId": "CMP_1009_CHOOSECY"
+  },
+  {
+    "id": "BS-102",
+    "name": "Candidate Assessment Pipeline",
+    "owner": "Kavitha R (Lead Architect)",
+    "technicalOwner": "Kavitha R (Lead Architect)",
+    "tier": "Tier 2 - High",
+    "trustScore": 90,
+    "ciCount": 2,
+    "availabilityTarget": "99.90%",
+    "rto": "< 1 hour",
+    "rpo": "< 15 mins",
+    "revenuePerHour": 22000,
+    "currency": "GBP",
+    "userCount": 74000,
+    "slaReference": "SLA-CCY-SILVER",
+    "operationalStatus": "Operational",
+    "companyId": "CMP_1009_CHOOSECY",
+    "tenantId": "CMP_1009_CHOOSECY"
+  },
+  {
+    "id": "BS-201",
+    "name": "Orbital Telemetry Service",
+    "owner": "Dr. Vikram Seth (Chief Scientist)",
+    "technicalOwner": "Dr. Vikram Seth (Chief Scientist)",
+    "tier": "Tier 1 - Mission Critical",
+    "trustScore": 97,
+    "ciCount": 2,
+    "availabilityTarget": "99.99%",
+    "rto": "< 15 mins",
+    "rpo": "< 1 min",
+    "revenuePerHour": 120000,
+    "currency": "USD",
+    "userCount": 640,
+    "slaReference": "SLA-SPZ-MISSION",
+    "operationalStatus": "Operational",
+    "companyId": "CMP_1015_SPACEZEN",
+    "tenantId": "CMP_1015_SPACEZEN"
+  },
+  {
+    "id": "BS-202",
+    "name": "Ground Station Relay Network",
+    "owner": "Dr. Vikram Seth (Chief Scientist)",
+    "technicalOwner": "Dr. Vikram Seth (Chief Scientist)",
+    "tier": "Tier 2 - High",
+    "trustScore": 91,
+    "ciCount": 1,
+    "availabilityTarget": "99.90%",
+    "rto": "< 30 mins",
+    "rpo": "< 5 mins",
+    "revenuePerHour": 54000,
+    "currency": "USD",
+    "userCount": 210,
+    "slaReference": "SLA-SPZ-GROUND",
+    "operationalStatus": "Operational",
+    "companyId": "CMP_1015_SPACEZEN",
+    "tenantId": "CMP_1015_SPACEZEN"
   }
 ]

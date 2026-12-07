@@ -196,6 +196,7 @@ export interface BusinessServiceItem {
   status?: string;
   warning?: string;
   companyId?: string;
+  tenantId?: string;
   description?: string;
   businessOwner?: string;
   dependentCIs?: string[];
@@ -209,6 +210,7 @@ export interface StagingDiscoveryRecord {
   reconcileStatus: "New" | "Matched" | "Needs review" | "Rejected";
   matchedCiId?: string;
   companyId: string;
+  tenantId?: string;
   companyName: string;
   sourceFeed?: string;
   className?: string;

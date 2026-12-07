@@ -48,6 +48,7 @@ import { logAuditEvent } from "@/lib/governance/dataQuality";
 import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { checkCMDBIntegrity } from "@/lib/cmdb/integrity";
+import { resolveTenantId } from "@/lib/attestation/selectors";
 
 export interface EnrichedAuditEvent {
   id: string; // Sequence: AUD-901 to AUD-908 (rising with time)
@@ -376,46 +377,20 @@ export function AuditHistoryView() {
     ]
   );
 
-  const handleVerifyIntegrity = () => {
-    setIsVerifying(true);
-    setTimeout(() => {
-      setIsVerifying(false);
-      setLastVerifiedTime(new Date().toISOString());
-      setIsIntegrityModalOpen(true);
-      showToast(
-        integrityReport.passed ? "success" : "warning",
-        integrityReport.passed
-          ? "Catalog & Hash-Chain Integrity Verified"
-          : "Integrity Warnings Detected",
-        integrityReport.passed
-          ? `All 8 audit blocks + ${cis.length} CIs, ${relationships.length} relationships, and ${discoverySources.length} sources verified with 0 referential breaks.`
-          : `Hash chain valid, but ${integrityReport.totalIssues} catalog referential check(s) require attention.`
-      );
-    }, 300);
-  };
-
-  // Risky Events Pre-computed Counts (Screen 2 Improve)
-  const riskyMetrics = useMemo(() => {
-    const prodNoCR = CANONICAL_AUDIT_LOGS.filter(
-      (e) => e.environment === "Production" && !e.changeRecord && e.eventClass === "configuration"
-    ).length;
-    const bulkMutations = CANONICAL_AUDIT_LOGS.filter(
-      (e) => e.sourceType === "Reconciliation Rule" || e.changeType === "Reconcile"
-    ).length;
-    const serviceAccountChanges = CANONICAL_AUDIT_LOGS.filter(
-      (e) => e.actorType === "service_account" || e.actorType === "automation"
-    ).length;
-    return {
-      prodNoCR,
-      bulkMutations,
-      serviceAccountChanges,
-      chainStatus: "8 Blocks Sealed",
-    };
-  }, []);
+  const isZenDevTenant = useMemo(
+    () => resolveTenantId(activeTenant) === "CMP_1001_ZENDEV",
+    [activeTenant]
+  );
 
   const combinedAuditLogs = useMemo(() => {
+    const baseCanonical = isZenDevTenant ? CANONICAL_AUDIT_LOGS : [];
+    const lastCanonicalHash =
+      baseCanonical.length > 0
+        ? baseCanonical[baseCanonical.length - 1].hash
+        : "0000000000000000000000000000000000000000000000000000000000000000";
+
     const runtimeEntries: EnrichedAuditEvent[] = (auditHistory || [])
-      .filter((entry) => !/^AUD-90\d$/.test(entry.id))
+      .filter((entry) => (isZenDevTenant ? !/^AUD-90\d$/.test(entry.id) : true))
       .map((entry, idx) => {
         const isRuleChange = entry.ciId.startsWith("REC-") || entry.changeType === "Reconcile";
         const isDiscoveryScan = entry.ciId.startsWith("DSC-");
@@ -423,9 +398,10 @@ export function AuditHistoryView() {
           entry.ciId.startsWith("ATC-") ||
           entry.ciId.startsWith("ATT-") ||
           entry.changeType === "Attestation";
+        const targetCi = cis.find((c) => c.id === entry.ciId);
         return {
           id: entry.id,
-          sequence: 909 + ((auditHistory || []).length - idx),
+          sequence: (isZenDevTenant ? 909 : 100) + ((auditHistory || []).length - idx),
           timestamp: entry.timestamp,
           ciId: entry.ciId,
           ciName: entry.ciName,
@@ -435,8 +411,9 @@ export function AuditHistoryView() {
             ? "Reconciliation Rule"
             : isAttestation
             ? "Attestation Campaign"
-            : "Server/VM",
-          environment: "Production",
+            : targetCi?.ciClass || "Server/VM",
+          environment:
+            targetCi?.environment === "Staging" ? "Staging" : "Production",
           fieldChanged: entry.fieldChanged,
           beforeValue: entry.beforeValue,
           afterValue: entry.afterValue,
@@ -459,7 +436,7 @@ export function AuditHistoryView() {
           changeRecord: entry.changeRecord,
           changeType: entry.changeType,
           eventClass: "configuration",
-          previousHash: CANONICAL_AUDIT_LOGS[CANONICAL_AUDIT_LOGS.length - 1].hash,
+          previousHash: lastCanonicalHash,
           hash: `live-${entry.id.toLowerCase()}`,
           correlationId: `CORR-${entry.ciId}`,
           clientIp: "10.0.14.90",
@@ -467,8 +444,45 @@ export function AuditHistoryView() {
         };
       });
 
-    return [...runtimeEntries, ...CANONICAL_AUDIT_LOGS];
-  }, [auditHistory, session?.role]);
+    return [...runtimeEntries, ...baseCanonical];
+  }, [auditHistory, session?.role, isZenDevTenant, cis]);
+
+  // Risky Events Pre-computed Counts (scoped to active tenant audit stream)
+  const riskyMetrics = useMemo(() => {
+    const prodNoCR = combinedAuditLogs.filter(
+      (e) => e.environment === "Production" && !e.changeRecord && e.eventClass === "configuration"
+    ).length;
+    const bulkMutations = combinedAuditLogs.filter(
+      (e) => e.sourceType === "Reconciliation Rule" || e.changeType === "Reconcile"
+    ).length;
+    const serviceAccountChanges = combinedAuditLogs.filter(
+      (e) => e.actorType === "service_account" || e.actorType === "automation"
+    ).length;
+    return {
+      prodNoCR,
+      bulkMutations,
+      serviceAccountChanges,
+      chainStatus: `${combinedAuditLogs.length} Block${combinedAuditLogs.length === 1 ? "" : "s"} Sealed`,
+    };
+  }, [combinedAuditLogs]);
+
+  const handleVerifyIntegrity = () => {
+    setIsVerifying(true);
+    setTimeout(() => {
+      setIsVerifying(false);
+      setLastVerifiedTime(new Date().toISOString());
+      setIsIntegrityModalOpen(true);
+      showToast(
+        integrityReport.passed ? "success" : "warning",
+        integrityReport.passed
+          ? "Catalog & Hash-Chain Integrity Verified"
+          : "Integrity Warnings Detected",
+        integrityReport.passed
+          ? `All ${combinedAuditLogs.length} audit entries + ${cis.length} CIs, ${relationships.length} relationships, and ${discoverySources.length} sources verified with 0 referential breaks.`
+          : `Hash chain valid, but ${integrityReport.totalIssues} catalog referential check(s) require attention.`
+      );
+    }, 300);
+  };
 
   const filteredAudits = useMemo(() => {
     let list = [...combinedAuditLogs];

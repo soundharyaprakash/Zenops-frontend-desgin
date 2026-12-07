@@ -16,6 +16,7 @@
     "reconcileStatus": "Matched",
     "matchedCiId": "CI-000619",
     "companyId": "CMP_1001_ZENDEV",
+    "tenantId": "CMP_1001_ZENDEV",
     "companyName": "ZenDev Software Technologies"
   },
   {
@@ -32,6 +33,7 @@
     "reconcileStatus": "Matched",
     "matchedCiId": "CI-000103",
     "companyId": "CMP_1001_ZENDEV",
+    "tenantId": "CMP_1001_ZENDEV",
     "companyName": "ZenDev Software Technologies"
   },
   {
@@ -51,6 +53,7 @@
     "reconcileStatus": "Needs review",
     "matchedCiId": "CI-000305",
     "companyId": "CMP_1001_ZENDEV",
+    "tenantId": "CMP_1001_ZENDEV",
     "companyName": "ZenDev Software Technologies"
   },
   {
@@ -65,6 +68,73 @@
     "receivedAt": "2026-11-15T21:31:23.154Z",
     "reconcileStatus": "New",
     "companyId": "CMP_1001_ZENDEV",
+    "tenantId": "CMP_1001_ZENDEV",
     "companyName": "ZenDev Software Technologies"
+  },
+  {
+    "id": "STG-CCY-1001",
+    "source": "AWS Discovery Connector",
+    "rawPayload": {
+      "fqdn": "portal.choosemycareer.com",
+      "runtime": "Node.js 20 LTS",
+      "region": "eu-west-2",
+      "tags": {
+        "Name": "choosecy-career-portal-web",
+        "Environment": "Production"
+      }
+    },
+    "receivedAt": "2026-11-16T08:15:00.000Z",
+    "reconcileStatus": "Matched",
+    "matchedCiId": "CI-001001",
+    "companyId": "CMP_1009_CHOOSECY",
+    "tenantId": "CMP_1009_CHOOSECY",
+    "companyName": "Choose My Career"
+  },
+  {
+    "id": "STG-CCY-1002",
+    "source": "AWS Discovery Connector",
+    "rawPayload": {
+      "fqdn": "db-primary.choosemycareer.internal",
+      "ip": "10.250.4.12",
+      "engine": "PostgreSQL 15.4",
+      "region": "eu-central-1"
+    },
+    "receivedAt": "2026-11-16T06:30:00.000Z",
+    "reconcileStatus": "Needs review",
+    "matchedCiId": "CI-001002",
+    "companyId": "CMP_1009_CHOOSECY",
+    "tenantId": "CMP_1009_CHOOSECY",
+    "companyName": "Choose My Career"
+  },
+  {
+    "id": "STG-SPZ-2001",
+    "source": "Agent-based (osquery)",
+    "rawPayload": {
+      "fqdn": "telemetry-gw-01.ground.spacezen.io",
+      "ip": "192.168.100.12",
+      "mac": "00:1E:67:89:AB:CD",
+      "os": "Rocky Linux 9"
+    },
+    "receivedAt": "2026-11-16T09:05:00.000Z",
+    "reconcileStatus": "Matched",
+    "matchedCiId": "CI-002001",
+    "companyId": "CMP_1015_SPACEZEN",
+    "tenantId": "CMP_1015_SPACEZEN",
+    "companyName": "SpaceZen LLC"
+  },
+  {
+    "id": "STG-SPZ-2002",
+    "source": "Nmap Network Scanner",
+    "rawPayload": {
+      "fqdn": "relay-dish-04.ground.spacezen.io",
+      "ip": "192.168.100.44",
+      "mac": "00:1E:67:89:AB:FF",
+      "openPorts": [443, 8443]
+    },
+    "receivedAt": "2026-11-16T09:20:00.000Z",
+    "reconcileStatus": "New",
+    "companyId": "CMP_1015_SPACEZEN",
+    "tenantId": "CMP_1015_SPACEZEN",
+    "companyName": "SpaceZen LLC"
   }
 ]

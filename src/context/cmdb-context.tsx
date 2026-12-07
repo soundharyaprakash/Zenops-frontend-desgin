@@ -57,6 +57,8 @@ import {
   INITIAL_DATA_QUALITY_TASKS,
   INITIAL_ATTESTATION_CAMPAIGNS,
   INITIAL_AUDIT_HISTORY,
+  getSeedRelationshipsForTenant,
+  getSeedAuditHistoryForTenant,
 } from "@/services/mock-data";
 import { CMDBService } from "@/services/cmdb-service";
 import {
@@ -394,6 +396,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     useState<LocationMigrationSummary | null>(null);
   const [loadedLocationsTenant, setLoadedLocationsTenant] = useState<string | null>(null);
   const [relationships, setRelationships] = useState<CIRelationship[]>(INITIAL_RELATIONSHIPS);
+  const [loadedRelsTenant, setLoadedRelsTenant] = useState<string | null>(null);
   const [discoverySources, setDiscoverySources] = useState<DiscoverySource[]>(INITIAL_DISCOVERY_SOURCES);
   const [discoveryRuns, setDiscoveryRuns] = useState<DiscoveryRunRecord[]>(() =>
     buildInitialDiscoveryRuns(INITIAL_DISCOVERY_SOURCES)
@@ -411,6 +414,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const [attestationDelegations, setAttestationDelegations] = useState<OwnerDelegation[]>([]);
   const [loadedAttTenant, setLoadedAttTenant] = useState<string | null>(null);
   const [auditHistory, setAuditHistory] = useState<CIAuditHistory[]>(INITIAL_AUDIT_HISTORY);
+  const [loadedAudTenant, setLoadedAudTenant] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -658,21 +662,88 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     };
   }, [activeTenant]);
 
-  // Load supporting governance data from localStorage if present
+  // One-time cleanup/migration of legacy global relationship, audit, and v1 attestation keys
   useEffect(() => {
     try {
-      const storedRels = localStorage.getItem(`${STORAGE_KEY_PREFIX}rels`);
-      if (storedRels) setRelationships(JSON.parse(storedRels));
+      const legacyRelsKey = `${STORAGE_KEY_PREFIX}rels`;
+      const zenDevRelsKey = `${STORAGE_KEY_PREFIX}rels_ZenDev_Software_Technologies`;
+      const legacyRelsRaw = localStorage.getItem(legacyRelsKey);
+      if (legacyRelsRaw !== null) {
+        try {
+          const parsed = JSON.parse(legacyRelsRaw);
+          if (Array.isArray(parsed) && parsed.length > 0 && !localStorage.getItem(zenDevRelsKey)) {
+            localStorage.setItem(zenDevRelsKey, JSON.stringify(parsed));
+          }
+        } catch {
+          // Ignore malformed legacy payload and remove it safely
+        }
+        localStorage.removeItem(legacyRelsKey);
+      }
 
-      const storedAud = localStorage.getItem(`${STORAGE_KEY_PREFIX}aud`);
-      if (storedAud) setAuditHistory(JSON.parse(storedAud));
+      const legacyAudKey = `${STORAGE_KEY_PREFIX}aud`;
+      const zenDevAudKey = `${STORAGE_KEY_PREFIX}aud_ZenDev_Software_Technologies`;
+      const legacyAudRaw = localStorage.getItem(legacyAudKey);
+      if (legacyAudRaw !== null) {
+        try {
+          const parsed = JSON.parse(legacyAudRaw);
+          if (Array.isArray(parsed) && parsed.length > 0 && !localStorage.getItem(zenDevAudKey)) {
+            localStorage.setItem(zenDevAudKey, JSON.stringify(parsed));
+          }
+        } catch {
+          // Ignore malformed legacy payload and remove it safely
+        }
+        localStorage.removeItem(legacyAudKey);
+      }
 
       // Discard legacy counter-only attestation storage (v1 -> v2 migration)
       localStorage.removeItem(`${STORAGE_KEY_PREFIX}att`);
     } catch {
-      // Fallback to initial
+      // Fallback safely
     }
   }, []);
+
+  // Load relationships & audit history strictly per activeTenant
+  useEffect(() => {
+    setLoadedRelsTenant(null);
+    setLoadedAudTenant(null);
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    const relsKey = `${STORAGE_KEY_PREFIX}rels_${tenantSlug}`;
+    const audKey = `${STORAGE_KEY_PREFIX}aud_${tenantSlug}`;
+
+    try {
+      const storedRels = localStorage.getItem(relsKey);
+      if (storedRels) {
+        const parsed = JSON.parse(storedRels);
+        if (Array.isArray(parsed)) {
+          setRelationships(parsed);
+        } else {
+          setRelationships(getSeedRelationshipsForTenant(activeTenant));
+        }
+      } else {
+        setRelationships(getSeedRelationshipsForTenant(activeTenant));
+      }
+    } catch {
+      setRelationships(getSeedRelationshipsForTenant(activeTenant));
+    }
+    setLoadedRelsTenant(activeTenant);
+
+    try {
+      const storedAud = localStorage.getItem(audKey);
+      if (storedAud) {
+        const parsed = JSON.parse(storedAud);
+        if (Array.isArray(parsed)) {
+          setAuditHistory(parsed);
+        } else {
+          setAuditHistory(getSeedAuditHistoryForTenant(activeTenant));
+        }
+      } else {
+        setAuditHistory(getSeedAuditHistoryForTenant(activeTenant));
+      }
+    } catch {
+      setAuditHistory(getSeedAuditHistoryForTenant(activeTenant));
+    }
+    setLoadedAudTenant(activeTenant);
+  }, [activeTenant]);
 
   // Load Data Quality tasks strictly per activeTenant (migrating legacy ZenDev key once)
   useEffect(() => {
@@ -797,11 +868,15 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       if (loadedLocationsTenant === activeTenant) {
         localStorage.setItem(`${STORAGE_KEY_PREFIX}locations_${tenantSlug}`, JSON.stringify(locations));
       }
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}rels`, JSON.stringify(relationships));
+      if (loadedRelsTenant === activeTenant) {
+        localStorage.setItem(`${STORAGE_KEY_PREFIX}rels_${tenantSlug}`, JSON.stringify(relationships));
+      }
       if (loadedDQTenant === activeTenant) {
         localStorage.setItem(`${STORAGE_KEY_PREFIX}dq_${tenantSlug}`, JSON.stringify(dataQualityTasks));
       }
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}aud`, JSON.stringify(auditHistory));
+      if (loadedAudTenant === activeTenant) {
+        localStorage.setItem(`${STORAGE_KEY_PREFIX}aud_${tenantSlug}`, JSON.stringify(auditHistory));
+      }
       if (loadedAttTenant === activeTenant) {
         localStorage.setItem(
           `${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`,
@@ -825,9 +900,11 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     locations,
     loadedLocationsTenant,
     relationships,
+    loadedRelsTenant,
     dataQualityTasks,
     loadedDQTenant,
     auditHistory,
+    loadedAudTenant,
     attestationCampaigns,
     attestationDelegations,
     loadedAttTenant,
@@ -2130,7 +2207,11 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       ? "spacezen.zenops.io"
       : "zendev.zenops.io";
 
-    const stagingList = stagingRecordsData as unknown as StagingDiscoveryRecord[];
+    const stagingList = (stagingRecordsData as unknown as StagingDiscoveryRecord[]).filter(
+      (rec) =>
+        resolveTenantId(rec.tenantId || rec.companyId || rec.companyName || "CMP_1001_ZENDEV") ===
+        compId
+    );
     const payloads =
       customPayloads ??
       buildDiscoveryPayloadsForSource(source, stagingList, cis, nowIso);

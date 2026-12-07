@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import {
   GitMerge,
@@ -25,6 +25,7 @@ import { IREPayload, IRESimulationResult } from "@/types/cmdb";
 import { CMDBService } from "@/services/cmdb-service";
 import { useCMDB } from "@/context/cmdb-context";
 import { cn } from "@/lib/utils";
+import { resolveTenantId } from "@/lib/attestation/selectors";
 
 const SAMPLE_PAYLOAD_EC2: IREPayload = {
   source: "AWS CloudTrail",
@@ -63,12 +64,43 @@ const SAMPLE_PAYLOAD_K8S: IREPayload = {
 };
 
 export function IREConsoleView() {
-  const { activeTenant, showToast } = useCMDB();
-  const [jsonText, setJsonText] = useState(JSON.stringify(SAMPLE_PAYLOAD_EC2, null, 2));
+  const { activeTenant, cis, showToast } = useCMDB();
+  const activeTenantId = resolveTenantId(activeTenant);
+
+  const samplePrimaryPayload = useMemo<IREPayload>(() => {
+    const tenantCI = cis.find((c) => c.ciClass !== "Business Service") || cis[0];
+    if (!tenantCI || activeTenantId === "CMP_1001_ZENDEV") {
+      return SAMPLE_PAYLOAD_EC2;
+    }
+    return {
+      source: tenantCI.discoverySource || "AWS Discovery Connector",
+      company_id: activeTenantId,
+      items: [
+        {
+          className: tenantCI.sys_class_name || "cmdb_ci_server",
+          values: {
+            name: tenantCI.name,
+            ip_address: tenantCI.identificationKeys?.ipAddress || tenantCI.ip_address || "10.0.1.10",
+            mac_address: tenantCI.identificationKeys?.macAddress || tenantCI.mac_address || "",
+            serial_number: tenantCI.serialNumber || "",
+            fqdn: tenantCI.identificationKeys?.fqdn || "",
+          },
+        },
+      ],
+    };
+  }, [cis, activeTenantId]);
+
+  const [jsonText, setJsonText] = useState(JSON.stringify(samplePrimaryPayload, null, 2));
   const [simulationResults, setSimulationResults] = useState<IRESimulationResult[] | null>(null);
   const [isSimulating, setIsSimulating] = useState(false);
   const [activeStep, setActiveStep] = useState<number>(0);
   const [datadogEventSent, setDatadogEventSent] = useState(false);
+
+  useEffect(() => {
+    setJsonText(JSON.stringify(samplePrimaryPayload, null, 2));
+    setSimulationResults(null);
+    setActiveStep(0);
+  }, [activeTenantId, samplePrimaryPayload]);
 
   const handleSimulate = async () => {
     try {
@@ -81,10 +113,10 @@ export function IREConsoleView() {
         setActiveStep(2);
         setTimeout(async () => {
           setActiveStep(3);
-          const results = await CMDBService.simulateIRE(parsed);
+          const results = await CMDBService.simulateIRE(parsed, cis);
           setSimulationResults(results);
           setIsSimulating(false);
-          showToast("success", "IRE Simulation Completed", `Matched ${results.length} incoming items against active rules.`);
+          showToast("success", "IRE Simulation Completed", `Matched ${results.length} incoming items against ${activeTenant} catalog.`);
         }, 400);
       }, 400);
     } catch {
@@ -95,20 +127,30 @@ export function IREConsoleView() {
 
   const handleLoadSample = (type: "ec2" | "k8s") => {
     if (type === "ec2") {
-      setJsonText(JSON.stringify(SAMPLE_PAYLOAD_EC2, null, 2));
+      setJsonText(JSON.stringify(samplePrimaryPayload, null, 2));
     } else {
-      setJsonText(JSON.stringify(SAMPLE_PAYLOAD_K8S, null, 2));
+      setJsonText(
+        JSON.stringify({ ...SAMPLE_PAYLOAD_K8S, company_id: activeTenantId }, null, 2)
+      );
     }
     setSimulationResults(null);
     setActiveStep(0);
   };
 
+  const webhookTargetCI = useMemo(
+    () => cis.find((c) => c.id === "CI-000492") || cis[0],
+    [cis]
+  );
+
   const handleSendDatadogEvent = () => {
     setDatadogEventSent(true);
+    const label = webhookTargetCI
+      ? `${webhookTargetCI.name} (${webhookTargetCI.id})`
+      : activeTenant;
     showToast(
       "warning",
       "Datadog Alert Triggered",
-      "CPU spike webhook received for PROD-DB-MUMBAI-01 (CI-000492). Correlating with Change record..."
+      `CPU spike webhook received for ${label}. Correlating with Change record...`
     );
     setTimeout(() => setDatadogEventSent(false), 5000);
   };
@@ -191,7 +233,7 @@ export function IREConsoleView() {
               <div className="flex justify-between items-center text-xs text-text-muted">
                 <span>Schema: ServiceNow IRE Compliant</span>
                 <button
-                  onClick={() => setJsonText(JSON.stringify(SAMPLE_PAYLOAD_EC2, null, 2))}
+                  onClick={() => setJsonText(JSON.stringify(samplePrimaryPayload, null, 2))}
                   className="text-primary hover:underline font-medium"
                 >
                   Reset Sample
@@ -213,7 +255,11 @@ export function IREConsoleView() {
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
               <p className="text-text-secondary leading-relaxed text-xs">
-                Sends a synthetic CPU spike webhook for <strong>PROD-DB-MUMBAI-01 (CI-000492)</strong> to demonstrate automated CI correlation.
+                Sends a synthetic CPU spike webhook for{" "}
+                <strong>
+                  {webhookTargetCI ? `${webhookTargetCI.name} (${webhookTargetCI.id})` : activeTenant}
+                </strong>{" "}
+                to demonstrate automated CI correlation.
               </p>
 
               <Button

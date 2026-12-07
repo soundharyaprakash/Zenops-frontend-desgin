@@ -1,10 +1,13 @@
 import zendevData from "../../data/tenants/CMP_1001_ZENDEV.json";
+import chooseCyData from "../../data/tenants/CMP_1009_CHOOSECY.json";
+import spaceZenData from "../../data/tenants/CMP_1015_SPACEZEN.json";
 import businessServicesData from "../../data/business-services.json";
 import {
   INITIAL_CIS,
-  INITIAL_RELATIONSHIPS,
   INITIAL_DATA_QUALITY_TASKS,
+  getSeedRelationshipsForTenant,
 } from "../../services/mock-data";
+import { resolveTenantId } from "../attestation/selectors";
 import {
   getAllRoles,
   normalizeRoleKey,
@@ -50,6 +53,13 @@ export function getAvailableCIs(context?: CopilotContext): CIItem[] {
   if (context?.cis && context.cis.length > 0) {
     return context.cis;
   }
+  const tenantId = resolveTenantId(context?.tenantName);
+  if (tenantId === "CMP_1009_CHOOSECY") {
+    return chooseCyData as unknown as CIItem[];
+  }
+  if (tenantId === "CMP_1015_SPACEZEN") {
+    return spaceZenData as unknown as CIItem[];
+  }
   const combined = [...(zendevData as unknown as CIItem[])];
   for (const ci of INITIAL_CIS) {
     if (!combined.some((item) => item.id === ci.id)) {
@@ -63,14 +73,16 @@ export function getAvailableRelationships(context?: CopilotContext): CIRelations
   if (context?.relationships && context.relationships.length > 0) {
     return context.relationships;
   }
-  return INITIAL_RELATIONSHIPS;
+  return getSeedRelationshipsForTenant(context?.tenantName);
 }
 
 export function getAvailableDQTasks(context?: CopilotContext): DataQualityTask[] {
   if (context?.dataQualityTasks && context.dataQualityTasks.length > 0) {
     return context.dataQualityTasks;
   }
-  return INITIAL_DATA_QUALITY_TASKS;
+  return resolveTenantId(context?.tenantName) === "CMP_1001_ZENDEV"
+    ? INITIAL_DATA_QUALITY_TASKS
+    : [];
 }
 
 /**
@@ -89,11 +101,14 @@ export function resolveTargetCI(userText: string, context: CopilotContext): CIIt
     );
     if (foundById) return foundById;
 
-    // Also search global ZenDev dataset in case tenant filter didn't include it
-    const globalFallback = (zendevData as unknown as CIItem[])
-      .concat(INITIAL_CIS)
-      .find((c) => c.id.toLowerCase() === idMatch[0].toLowerCase());
-    if (globalFallback) return globalFallback;
+    // Fallback strictly scoped to the active tenant's seed pool (never cross-tenant)
+    const tenantId = resolveTenantId(context.tenantName);
+    if (tenantId === "CMP_1001_ZENDEV") {
+      const tenantFallback = (zendevData as unknown as CIItem[])
+        .concat(INITIAL_CIS)
+        .find((c) => c.id.toLowerCase() === idMatch[0].toLowerCase());
+      if (tenantFallback) return tenantFallback;
+    }
   }
 
   // 2. Explicit CI name mentioned in query
@@ -122,7 +137,14 @@ export function resolveTargetCI(userText: string, context: CopilotContext): CIIt
 
   if (pool.length > 0) return pool[0];
 
-  // Ultimate fallback from ZenDev seed JSON
+  // Ultimate fallback scoped to active tenant seed JSON
+  const fallbackTenantId = resolveTenantId(context.tenantName);
+  if (fallbackTenantId === "CMP_1009_CHOOSECY") {
+    return (chooseCyData as unknown as CIItem[])[0];
+  }
+  if (fallbackTenantId === "CMP_1015_SPACEZEN") {
+    return (spaceZenData as unknown as CIItem[])[0];
+  }
   return (zendevData as unknown as CIItem[])[0] || INITIAL_CIS[0];
 }
 
@@ -212,14 +234,18 @@ export function buildDependencyCard(
     };
   }
 
-  // Fallback topology for seeded tenant CIs without explicit edge rows in INITIAL_RELATIONSHIPS (e.g. CI-000492)
+  // Fallback topology for seeded tenant CIs without explicit edge rows
+  const activeTenantId = resolveTenantId(context.tenantName);
   const tenantServices = (businessServicesData as Array<{
     id: string;
     name: string;
     tier: string;
     revenuePerHour?: number;
     companyId?: string;
-  }>).slice(0, 3);
+    tenantId?: string;
+  }>)
+    .filter((svc) => resolveTenantId(svc.tenantId || svc.companyId || "CMP_1001_ZENDEV") === activeTenantId)
+    .slice(0, 3);
 
   const isTier1 = ci.businessCriticality.includes("Tier 1");
   const mappedServices = tenantServices.map((svc, idx) => ({

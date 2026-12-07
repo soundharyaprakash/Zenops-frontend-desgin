@@ -12,7 +12,8 @@ import React, {
 import { usePathname } from "next/navigation";
 import { CIItem, CILocation } from "@/types/cmdb";
 import { useCMDB } from "@/context/cmdb-context";
-import { resolveTenantId } from "@/lib/attestation/selectors";
+import { resolveTenantId } from "../attestation/selectors";
+import { safeGetJson, safeRemoveItem, safeSetJson } from "../storage";
 import {
   buildMasterLocationTree,
   getLocationFullPath,
@@ -36,7 +37,36 @@ export interface LocationContextValue {
 
 const LocationContext = createContext<LocationContextValue | undefined>(undefined);
 
-const LOCATION_STORAGE_PREFIX = "zenops:location:";
+const LOCATION_STORAGE_PREFIX = "zenops_location_";
+const LEGACY_LOCATION_STORAGE_PREFIX = "zenops:location:";
+
+function migrateLegacyLocationStorageForTenant(
+  tenantSlug: string,
+  tenantId: string
+): void {
+  if (typeof window === "undefined") return;
+  const newKey = `${LOCATION_STORAGE_PREFIX}${tenantSlug}`;
+  const legacyCandidates = [
+    `${LEGACY_LOCATION_STORAGE_PREFIX}${tenantId}`,
+    `${LEGACY_LOCATION_STORAGE_PREFIX}${tenantSlug}`,
+  ];
+
+  for (const legacyKey of legacyCandidates) {
+    const legacyVal = safeGetJson<string[] | null>(legacyKey, null, (p): p is string[] =>
+      Array.isArray(p)
+    );
+    if (legacyVal && legacyVal.length > 0) {
+      const existingNew = safeGetJson<string[] | null>(newKey, null);
+      if (!existingNew) {
+        safeSetJson(
+          newKey,
+          legacyVal.filter((x): x is string => typeof x === "string")
+        );
+      }
+    }
+    safeRemoveItem(legacyKey);
+  }
+}
 
 export function LocationProvider({ children }: { children: React.ReactNode }) {
   const { cis, locations, isLoaded, activeTenant } = useCMDB();
@@ -48,9 +78,13 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
   const lastPathnameRef = useRef<string | null>(pathname);
   const consumedInitialUrlRef = useRef(false);
 
-  const tenantStorageId = useMemo(
-    () => resolveTenantId(activeTenant) || activeTenant.replace(/\s+/g, "_"),
+  const tenantStorageSlug = useMemo(
+    () => activeTenant.replace(/\s+/g, "_"),
     [activeTenant]
+  );
+  const resolvedTenantId = useMemo(
+    () => resolveTenantId(activeTenant) || tenantStorageSlug,
+    [activeTenant, tenantStorageSlug]
   );
 
   // Immediately clear location selection whenever active tenant changes
@@ -59,6 +93,14 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     setHydratedTenant(null);
     setSelectedLocationIdsState([]);
   }, [activeTenant]);
+
+  // One-time cleanup/migration of any leftover legacy `zenops:location:*` keys on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    migrateLegacyLocationStorageForTenant("ZenDev_Software_Technologies", "CMP_1001_ZENDEV");
+    migrateLegacyLocationStorageForTenant("Choose_My_Career", "CMP_1009_CHOOSECY");
+    migrateLegacyLocationStorageForTenant("SpaceZen_LLC", "CMP_1015_SPACEZEN");
+  }, []);
 
   // Sync inbound ?location= param on initial hydration, route navigation (e.g. /settings/locations -> /cis?location=...), and browser popstate
   useEffect(() => {
@@ -80,23 +122,19 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
 
     if (hydratedTenant !== activeTenant) {
       hydratedTenantRef.current = null;
-      const storageKey = `${LOCATION_STORAGE_PREFIX}${tenantStorageId}`;
+      migrateLegacyLocationStorageForTenant(tenantStorageSlug, resolvedTenantId);
+      const storageKey = `${LOCATION_STORAGE_PREFIX}${tenantStorageSlug}`;
       let nextIds: string[] = [];
 
-      try {
-        const storedRaw = localStorage.getItem(storageKey);
-        if (storedRaw) {
-          const parsed = JSON.parse(storedRaw);
-          if (Array.isArray(parsed)) {
-            nextIds = validateLocationIdsForTenant(
-              parsed.filter((x): x is string => typeof x === "string"),
-              cis,
-              locations
-            );
-          }
-        }
-      } catch {
-        nextIds = [];
+      const parsed = safeGetJson<unknown[]>(storageKey, [], (p): p is unknown[] =>
+        Array.isArray(p)
+      );
+      if (parsed.length > 0) {
+        nextIds = validateLocationIdsForTenant(
+          parsed.filter((x): x is string => typeof x === "string"),
+          cis,
+          locations
+        );
       }
 
       if (!consumedInitialUrlRef.current) {
@@ -122,7 +160,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         setSelectedLocationIdsState(urlIds);
       }
     }
-  }, [activeTenant, hydratedTenant, tenantStorageId, isLoaded, cis, locations, pathname]);
+  }, [activeTenant, hydratedTenant, tenantStorageSlug, resolvedTenantId, isLoaded, cis, locations, pathname]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !isLoaded) return;
@@ -157,15 +195,11 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     }
 
     const validIds = validateLocationIdsForTenant(selectedLocationIds, cis, locations);
-    const storageKey = `${LOCATION_STORAGE_PREFIX}${tenantStorageId}`;
-    try {
-      if (validIds.length > 0) {
-        localStorage.setItem(storageKey, JSON.stringify(validIds));
-      } else {
-        localStorage.removeItem(storageKey);
-      }
-    } catch {
-      // ignore storage quota errors
+    const storageKey = `${LOCATION_STORAGE_PREFIX}${tenantStorageSlug}`;
+    if (validIds.length > 0) {
+      safeSetJson(storageKey, validIds);
+    } else {
+      safeRemoveItem(storageKey);
     }
 
     const url = new URL(window.location.href);
@@ -175,7 +209,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       url.searchParams.delete("location");
     }
     window.history.replaceState({}, "", url.toString());
-  }, [selectedLocationIds, activeTenant, hydratedTenant, isLoaded, tenantStorageId, cis, locations]);
+  }, [selectedLocationIds, activeTenant, hydratedTenant, isLoaded, tenantStorageSlug, cis, locations]);
 
   const setSelectedLocationIds = useCallback(
     (ids: string[]) => {

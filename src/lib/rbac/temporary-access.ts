@@ -4,6 +4,8 @@
  * Implements Just-In-Time (JIT) privileged access elevations with time-based auto-expiration.
  */
 
+import { safeGetJson, safeSetJson } from "../storage";
+
 export interface TemporaryAccessException {
   id: string;
   userId: string;
@@ -70,25 +72,23 @@ export class TemporaryAccessService {
       });
       return _inMemoryExceptions;
     }
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_EXCEPTIONS);
-      if (stored) {
-        const parsed = JSON.parse(stored) as TemporaryAccessException[];
-        // Auto-refresh expired status against current time
-        let changed = false;
-        parsed.forEach((exc) => {
-          if (exc.status === "active" && new Date(exc.endDate).getTime() <= now) {
-            exc.status = "expired";
-            changed = true;
-          }
-        });
-        if (changed) {
-          this.saveExceptions(parsed);
+    const stored = safeGetJson<TemporaryAccessException[] | null>(
+      STORAGE_KEY_EXCEPTIONS,
+      null,
+      (p): p is TemporaryAccessException[] => Array.isArray(p)
+    );
+    if (stored) {
+      let changed = false;
+      stored.forEach((exc) => {
+        if (exc.status === "active" && new Date(exc.endDate).getTime() <= now) {
+          exc.status = "expired";
+          changed = true;
         }
-        return parsed;
+      });
+      if (changed) {
+        this.saveExceptions(stored);
       }
-    } catch {
-      // fallback
+      return stored;
     }
     this.saveExceptions(INITIAL_EXCEPTIONS);
     return INITIAL_EXCEPTIONS;
@@ -97,11 +97,7 @@ export class TemporaryAccessService {
   public static saveExceptions(exceptions: TemporaryAccessException[]): void {
     _inMemoryExceptions = exceptions;
     if (typeof window === "undefined") return;
-    try {
-      localStorage.setItem(STORAGE_KEY_EXCEPTIONS, JSON.stringify(exceptions));
-    } catch {
-      // ignore
-    }
+    safeSetJson(STORAGE_KEY_EXCEPTIONS, exceptions);
   }
 
   public static addException(newExc: Omit<TemporaryAccessException, "id" | "status" | "createdAt">): TemporaryAccessException {

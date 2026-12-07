@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
+import { safeGetItem, safeSetItem } from "@/lib/storage";
 import {
   Radio,
   Plus,
@@ -95,21 +96,13 @@ export function DiscoverySourcesView() {
   const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("zenops_discovery_view_mode");
-      if (saved === "table" || saved === "cards") setViewMode(saved);
-    } catch {
-      // ignore
-    }
+    const saved = safeGetItem("zenops_discovery_view_mode");
+    if (saved === "table" || saved === "cards") setViewMode(saved);
   }, []);
 
   const handleSetViewMode = (mode: "cards" | "table") => {
     setViewMode(mode);
-    try {
-      localStorage.setItem("zenops_discovery_view_mode", mode);
-    } catch {
-      // ignore
-    }
+    safeSetItem("zenops_discovery_view_mode", mode);
   };
 
   // UI overrides for paused/disabled state & custom wizard-registered sources

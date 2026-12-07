@@ -14,6 +14,7 @@ export type CopilotPageKey =
   | "ire-console"
   | "data-quality"
   | "attestation-campaigns"
+  | "approvals"
   | "audit-history"
   | "getting-started"
   | "profile"
@@ -135,6 +136,9 @@ export function resolvePageContext(
   }
   if (pathname.startsWith("/attestation-campaigns")) {
     return { pageKey: "attestation-campaigns", pageLabel: "Attestation Campaigns" };
+  }
+  if (pathname.startsWith("/approvals")) {
+    return { pageKey: "approvals", pageLabel: "Pending Approvals" };
   }
   if (pathname.startsWith("/audit-history")) {
     return { pageKey: "audit-history", pageLabel: "Audit History" };

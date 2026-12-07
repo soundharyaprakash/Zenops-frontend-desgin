@@ -5,6 +5,8 @@
  * Scoped exclusively to staging.write.
  */
 
+import { safeGetJson, safeSetJson } from "../storage";
+
 export interface ServiceAccount {
   id: string;
   name: string;
@@ -84,22 +86,20 @@ export const INITIAL_SERVICE_ACCOUNTS: ServiceAccount[] = [
 export class ServiceAccountService {
   public static getAccounts(): ServiceAccount[] {
     if (typeof window === "undefined") return INITIAL_SERVICE_ACCOUNTS;
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_SERVICE_ACCOUNTS);
-      if (stored) {
-        const parsed = JSON.parse(stored) as ServiceAccount[];
-        // Refresh 90-day rotation status
-        const now = Date.now();
-        parsed.forEach((sa) => {
-          const daysSinceRotation = (now - new Date(sa.lastRotated).getTime()) / (1000 * 60 * 60 * 24);
-          if (daysSinceRotation > sa.rotationIntervalDays && sa.status !== "disabled") {
-            sa.status = "rotation_due";
-          }
-        });
-        return parsed;
-      }
-    } catch {
-      // fallback
+    const stored = safeGetJson<ServiceAccount[] | null>(
+      STORAGE_KEY_SERVICE_ACCOUNTS,
+      null,
+      (p): p is ServiceAccount[] => Array.isArray(p)
+    );
+    if (stored) {
+      const now = Date.now();
+      stored.forEach((sa) => {
+        const daysSinceRotation = (now - new Date(sa.lastRotated).getTime()) / (1000 * 60 * 60 * 24);
+        if (daysSinceRotation > sa.rotationIntervalDays && sa.status !== "disabled") {
+          sa.status = "rotation_due";
+        }
+      });
+      return stored;
     }
     this.saveAccounts(INITIAL_SERVICE_ACCOUNTS);
     return INITIAL_SERVICE_ACCOUNTS;
@@ -107,11 +107,7 @@ export class ServiceAccountService {
 
   public static saveAccounts(accounts: ServiceAccount[]): void {
     if (typeof window === "undefined") return;
-    try {
-      localStorage.setItem(STORAGE_KEY_SERVICE_ACCOUNTS, JSON.stringify(accounts));
-    } catch {
-      // ignore
-    }
+    safeSetJson(STORAGE_KEY_SERVICE_ACCOUNTS, accounts);
   }
 
   public static rotateSecret(id: string): ServiceAccount | null {

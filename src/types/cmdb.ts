@@ -660,3 +660,27 @@ export interface TenantInfo {
   shortName: string;
 }
 
+export type FourEyesActionType = "ci_retire" | "ci_merge" | "role_assign";
+
+export interface FourEyesApprovalRequest {
+  id: string;
+  actionType: FourEyesActionType;
+  actionLabel: string;
+  targetId: string;
+  targetName: string;
+  environment: string;
+  tenantId: string;
+  requesterId: string;
+  requesterName: string;
+  requesterRole: string;
+  requestedAt: string;
+  status: "Pending" | "Approved" | "Rejected";
+  reason?: string;
+  changeRecord?: string;
+  decidedBy?: string;
+  decidedByRole?: string;
+  decidedAt?: string;
+  decisionReason?: string;
+  payload?: Record<string, any>;
+}
+

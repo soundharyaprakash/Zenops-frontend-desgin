@@ -49,6 +49,7 @@ import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { checkCMDBIntegrity } from "@/lib/cmdb/integrity";
 import { resolveTenantId } from "@/lib/attestation/selectors";
+import { safeGetJson, safeSetJson } from "@/lib/storage";
 
 export interface EnrichedAuditEvent {
   id: string; // Sequence: AUD-901 to AUD-908 (rising with time)
@@ -327,14 +328,11 @@ export function AuditHistoryView() {
 
   // Saved Views State (Screen 2 Improve)
   const [activeSavedView, setActiveSavedView] = useState("default");
-  const [customViews, setCustomViews] = useState<{ id: string; name: string; filters: any }[]>(() => {
-    try {
-      const stored = localStorage.getItem("zenops_audit_saved_views");
-      return stored ? JSON.parse(stored) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [customViews, setCustomViews] = useState<{ id: string; name: string; filters: any }[]>(() =>
+    safeGetJson("zenops_audit_saved_views", [], (p): p is { id: string; name: string; filters: any }[] =>
+      Array.isArray(p)
+    )
+  );
 
   // Export Modal State with Digital Signature & RBAC (Screen 2 Improve)
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -634,11 +632,8 @@ export function AuditHistoryView() {
     };
     const updated = [...customViews, newView];
     setCustomViews(updated);
-    try {
-      localStorage.setItem("zenops_audit_saved_views", JSON.stringify(updated));
+    if (safeSetJson("zenops_audit_saved_views", updated)) {
       showToast("success", "Saved View Created", `View "${name.trim()}" persisted.`);
-    } catch {
-      // ignore
     }
   };
 

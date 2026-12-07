@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { safeGetJson, safeSetJson } from "@/lib/storage";
 
 /**
  * Custom hook to sync component state with browser localStorage.
@@ -8,21 +9,12 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
     if (typeof window === "undefined") {
       return initialValue;
     }
-    try {
-      const item = window.localStorage.getItem(key);
-      return item ? JSON.parse(item) : initialValue;
-    } catch {
-      return initialValue;
-    }
+    return safeGetJson<T>(key, initialValue);
   });
 
   useEffect(() => {
-    try {
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem(key, JSON.stringify(storedValue));
-      }
-    } catch (error) {
-      console.warn(`Error writing to localStorage key "${key}":`, error);
+    if (typeof window !== "undefined") {
+      safeSetJson(key, storedValue);
     }
   }, [key, storedValue]);
 

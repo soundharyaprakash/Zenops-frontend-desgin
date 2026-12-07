@@ -7,6 +7,7 @@
 
 import { PERMISSIONS, PermissionKey } from "./permissions";
 import { ScopeRule, SCOPE_POLICIES } from "./scope";
+import { safeGetJson, safeSetJson } from "../storage";
 
 export interface RoleDefinition {
   key: string;
@@ -416,29 +417,27 @@ let _inMemoryCustomRoles: Record<string, RoleDefinition> = {};
 
 export function getAllRoles(): Record<string, RoleDefinition> {
   if (typeof window === "undefined") return { ...SYSTEM_ROLES, ..._inMemoryCustomRoles };
-  try {
-    const stored = localStorage.getItem(STORAGE_CUSTOM_ROLES_KEY);
-    if (stored) {
-      const customRoles = JSON.parse(stored) as Record<string, RoleDefinition>;
-      return { ...SYSTEM_ROLES, ...customRoles };
-    }
-  } catch {
-    // fallback
+  const customRoles = safeGetJson<Record<string, RoleDefinition> | null>(
+    STORAGE_CUSTOM_ROLES_KEY,
+    null,
+    (p): p is Record<string, RoleDefinition> => Boolean(p && typeof p === "object" && !Array.isArray(p))
+  );
+  if (customRoles) {
+    return { ...SYSTEM_ROLES, ..._inMemoryCustomRoles, ...customRoles };
   }
-  return { ...SYSTEM_ROLES };
+  return { ...SYSTEM_ROLES, ..._inMemoryCustomRoles };
 }
 
 export function saveCustomRole(role: RoleDefinition): void {
   _inMemoryCustomRoles[role.key] = { ...role, isSystem: false };
   if (typeof window === "undefined") return;
-  try {
-    const stored = localStorage.getItem(STORAGE_CUSTOM_ROLES_KEY);
-    const customRoles = stored ? (JSON.parse(stored) as Record<string, RoleDefinition>) : {};
-    customRoles[role.key] = { ...role, isSystem: false };
-    localStorage.setItem(STORAGE_CUSTOM_ROLES_KEY, JSON.stringify(customRoles));
-  } catch (err) {
-    console.error("Failed to save custom role", err);
-  }
+  const existing = safeGetJson<Record<string, RoleDefinition>>(
+    STORAGE_CUSTOM_ROLES_KEY,
+    {},
+    (p): p is Record<string, RoleDefinition> => Boolean(p && typeof p === "object" && !Array.isArray(p))
+  );
+  existing[role.key] = { ...role, isSystem: false };
+  safeSetJson(STORAGE_CUSTOM_ROLES_KEY, existing);
 }
 
 /**

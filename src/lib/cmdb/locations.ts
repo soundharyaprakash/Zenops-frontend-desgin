@@ -1303,40 +1303,105 @@ const ZENDEV_DISTRIBUTION_POOL: CILocation[] = [
 ];
 
 /**
- * Deterministically assigns structured `CILocation` / `locationId` across ZenDev's 52 seeded CIs
- * so all Indian DCs/offices, cloud regions, and global sites are represented consistently.
+ * Deterministically assigns structured `CILocation` / `locationId` per tenant using that tenant's
+ * own master seed locations (never leaking ZenDev locations into other tenants).
  */
-export function backfillZenDevLocations(cis: CIItem[]): CIItem[] {
-  return cis.map((ci, idx) => {
-    if (ci.locationId) return ci;
-    if (ci.location && typeof ci.location !== "string") {
-      return {
-        ...ci,
-        locationId: ci.location.id || normalizeCILocation(ci.location)?.id || null,
-      };
-    }
-    const idNumMatch = ci.id.match(/(\d+)/);
-    const seedNum = idNumMatch ? parseInt(idNumMatch[1], 10) : idx;
-    if (!ci.location || (seedNum >= 1013 && seedNum <= 1039)) {
+export function backfillTenantLocations(
+  cis: CIItem[],
+  tenantNameOrId = "ZenDev Software Technologies"
+): CIItem[] {
+  const tenantId = normalizeTenantIdForLocations(tenantNameOrId);
+  if (tenantId === "CMP_1001_ZENDEV") {
+    return cis.map((ci, idx) => {
+      if (ci.locationId) return ci;
+      if (ci.location && typeof ci.location !== "string") {
+        return {
+          ...ci,
+          locationId: ci.location.id || normalizeCILocation(ci.location)?.id || null,
+        };
+      }
+      const idNumMatch = ci.id.match(/(\d+)/);
+      const seedNum = idNumMatch ? parseInt(idNumMatch[1], 10) : idx;
+      if (!ci.location || (seedNum >= 1013 && seedNum <= 1039)) {
+        const assigned = ZENDEV_DISTRIBUTION_POOL[seedNum % ZENDEV_DISTRIBUTION_POOL.length];
+        return { ...ci, locationId: assigned.id, location: assigned };
+      }
+      const normalized = normalizeCILocation(ci.location);
+      if (normalized) {
+        return {
+          ...ci,
+          locationId: normalized.id,
+          location: normalized,
+          exactPosition:
+            ci.exactPosition ||
+            (typeof ci.location === "string"
+              ? extractExactPositionFromLegacyString(ci.location)
+              : undefined),
+        };
+      }
       const assigned = ZENDEV_DISTRIBUTION_POOL[seedNum % ZENDEV_DISTRIBUTION_POOL.length];
       return { ...ci, locationId: assigned.id, location: assigned };
+    });
+  }
+
+  // Non-ZenDev tenants: strictly resolve against that tenant's own seed catalog
+  const tenantSeeds = getSeedLocationsForTenant(tenantId);
+  const assignableLeaves = tenantSeeds.filter(
+    (loc) => loc.type !== "Region" && loc.type !== "Country" && loc.type !== "Zone"
+  );
+  const pool = assignableLeaves.length > 0 ? assignableLeaves : tenantSeeds;
+  const byId = new Map(tenantSeeds.map((l) => [l.id, l]));
+  const byName = new Map(tenantSeeds.map((l) => [l.name.toLowerCase(), l]));
+
+  return cis.map((ci, idx) => {
+    if (ci.locationId && byId.has(ci.locationId)) {
+      return ci;
     }
-    const normalized = normalizeCILocation(ci.location);
-    if (normalized) {
+    if (ci.location && typeof ci.location !== "string") {
+      const matched =
+        (ci.location.id && byId.get(ci.location.id)) ||
+        (ci.location.name && byName.get(ci.location.name.toLowerCase()));
+      if (matched) {
+        return { ...ci, locationId: matched.id, location: matched };
+      }
       return {
         ...ci,
-        locationId: normalized.id,
-        location: normalized,
-        exactPosition:
-          ci.exactPosition ||
-          (typeof ci.location === "string"
-            ? extractExactPositionFromLegacyString(ci.location)
-            : undefined),
+        locationId: ci.location.id || null,
       };
     }
-    const assigned = ZENDEV_DISTRIBUTION_POOL[seedNum % ZENDEV_DISTRIBUTION_POOL.length];
+    if (typeof ci.location === "string" && ci.location.trim()) {
+      const needle = ci.location.trim().toLowerCase();
+      const matched =
+        byName.get(needle) ||
+        pool.find(
+          (l) =>
+            needle.includes(l.name.toLowerCase()) ||
+            (l.city && needle.includes(l.city.toLowerCase())) ||
+            (l.regionCode && needle.includes(l.regionCode.toLowerCase()))
+        );
+      if (matched) {
+        return {
+          ...ci,
+          locationId: matched.id,
+          location: matched,
+          exactPosition:
+            ci.exactPosition || extractExactPositionFromLegacyString(ci.location),
+        };
+      }
+    }
+    if (pool.length === 0) return ci;
+    const idNumMatch = ci.id.match(/(\d+)/);
+    const seedNum = idNumMatch ? parseInt(idNumMatch[1], 10) : idx;
+    const assigned = pool[seedNum % pool.length];
     return { ...ci, locationId: assigned.id, location: assigned };
   });
+}
+
+/**
+ * Legacy ZenDev wrapper preserved for existing callers & seed compatibility.
+ */
+export function backfillZenDevLocations(cis: CIItem[]): CIItem[] {
+  return backfillTenantLocations(cis, "ZenDev Software Technologies");
 }
 
 /**

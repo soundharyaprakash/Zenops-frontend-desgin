@@ -17,7 +17,7 @@ interface CIRetireModalProps {
 }
 
 export function CIRetireModal({ ci, isOpen, onClose }: CIRetireModalProps) {
-  const { retireCI, getImpactAnalysis } = useCMDB();
+  const { retireCI, getImpactAnalysis, session } = useCMDB();
   const [changeRecord, setChangeRecord] = useState("");
   const [retirementReason, setRetirementReason] = useState("");
   const [error, setError] = useState("");
@@ -39,7 +39,12 @@ export function CIRetireModal({ ci, isOpen, onClose }: CIRetireModalProps) {
     }
 
     setIsSubmitting(true);
-    const result = retireCI(ci.id, changeRecord, retirementReason, "Sarah Jenkins (Platform Eng)");
+    const result = retireCI(
+      ci.id,
+      changeRecord,
+      retirementReason,
+      session?.name || "Sarah Jenkins (Platform Eng)"
+    );
     setIsSubmitting(false);
 
     if (result.success) {

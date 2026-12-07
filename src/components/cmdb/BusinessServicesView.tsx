@@ -52,6 +52,7 @@ import { InfoHint } from "@/components/ui/InfoHint";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
+import { safeGetItem, safeSetItem } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { usePermission } from "@/components/rbac/usePermission";
 import { AccessDenied } from "@/components/rbac/AccessDenied";
@@ -147,22 +148,14 @@ export function BusinessServicesView() {
   const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("zenops_services_view_mode");
-      if (saved === "table" || saved === "cards") setViewMode(saved);
-      else if (allServices.length > 6) setViewMode("table");
-    } catch {
-      // ignore
-    }
+    const saved = safeGetItem("zenops_services_view_mode");
+    if (saved === "table" || saved === "cards") setViewMode(saved);
+    else if (allServices.length > 6) setViewMode("table");
   }, [allServices.length]);
 
   const handleSetViewMode = (mode: "cards" | "table") => {
     setViewMode(mode);
-    try {
-      localStorage.setItem("zenops_services_view_mode", mode);
-    } catch {
-      // ignore
-    }
+    safeSetItem("zenops_services_view_mode", mode);
   };
   const [searchQuery, setSearchQuery] = useState("");
   const [tierFilter, setTierFilter] = useState<string>("All");

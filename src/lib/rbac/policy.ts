@@ -20,6 +20,7 @@ import { SOD_RULES } from "./rules";
 import { TemporaryAccessService } from "./temporary-access";
 import { AccessAuditService } from "./audit";
 import { GroupMappingService } from "./group-mapping";
+import { safeGetItem, safeGetJson, safeRemoveItem, safeSetItem, safeSetJson } from "../storage";
 
 export type RbacMode = "audit-only" | "enforce";
 
@@ -45,19 +46,15 @@ export class RbacConfig {
 
     // Browser localStorage resolution
     if (typeof window !== "undefined") {
-      try {
-        const mode = localStorage.getItem(STORAGE_KEY_RBAC_MODE);
-        if (mode === "audit-only") {
-          const expiry = localStorage.getItem(STORAGE_KEY_RBAC_EXPIRY);
-          if (expiry && new Date(expiry).getTime() <= now) {
-            // Time-limit expired: automatically revert to enforce
-            localStorage.setItem(STORAGE_KEY_RBAC_MODE, "enforce");
-            return "enforce";
-          }
-          return "audit-only";
+      const mode = safeGetItem(STORAGE_KEY_RBAC_MODE);
+      if (mode === "audit-only") {
+        const expiry = safeGetItem(STORAGE_KEY_RBAC_EXPIRY);
+        if (expiry && new Date(expiry).getTime() <= now) {
+          // Time-limit expired: automatically revert to enforce
+          safeSetItem(STORAGE_KEY_RBAC_MODE, "enforce");
+          return "enforce";
         }
-      } catch {
-        // fallback to memory
+        return "audit-only";
       }
     } else {
       // Node / Test memory resolution
@@ -76,10 +73,12 @@ export class RbacConfig {
 
   public static getDetails(): RbacModeDetails {
     if (typeof window !== "undefined") {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY_RBAC_DETAILS);
-        if (raw) return JSON.parse(raw);
-      } catch {}
+      const parsed = safeGetJson<RbacModeDetails | null>(
+        STORAGE_KEY_RBAC_DETAILS,
+        null,
+        (p): p is RbacModeDetails => Boolean(p && typeof p === "object" && !Array.isArray(p))
+      );
+      if (parsed) return parsed;
     }
     return _inMemoryRbacDetails;
   }
@@ -127,17 +126,13 @@ export class RbacConfig {
 
     // Update browser localStorage
     if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem(STORAGE_KEY_RBAC_MODE, mode);
-        if (expiresAt) {
-          localStorage.setItem(STORAGE_KEY_RBAC_EXPIRY, expiresAt);
-        } else {
-          localStorage.removeItem(STORAGE_KEY_RBAC_EXPIRY);
-        }
-        localStorage.setItem(STORAGE_KEY_RBAC_DETAILS, JSON.stringify(_inMemoryRbacDetails));
-      } catch {
-        // ignore
+      safeSetItem(STORAGE_KEY_RBAC_MODE, mode);
+      if (expiresAt) {
+        safeSetItem(STORAGE_KEY_RBAC_EXPIRY, expiresAt);
+      } else {
+        safeRemoveItem(STORAGE_KEY_RBAC_EXPIRY);
       }
+      safeSetJson(STORAGE_KEY_RBAC_DETAILS, _inMemoryRbacDetails);
     }
 
     // Audit log the policy mode change

@@ -26,7 +26,7 @@ import spaceZenData from "@/data/tenants/CMP_1015_SPACEZEN.json";
 import businessServicesData from "@/data/business-services.json";
 import stagingRecordsData from "@/data/staging-records.json";
 import { backfillCISources } from "@/lib/discovery/sourceSelectors";
-import { backfillZenDevLocations, normalizeCILocation } from "@/lib/cmdb/locations";
+import { backfillTenantLocations, normalizeCILocation } from "@/lib/cmdb/locations";
 import { buildSeededCampaignsForTenant } from "@/lib/attestation/seed";
 import { resolveTenantId } from "@/lib/attestation/selectors";
 import {
@@ -71,24 +71,30 @@ export class CMDBService {
     const t = (tenantName || "").toLowerCase();
     const stagingList = stagingRecordsData as unknown as StagingDiscoveryRecord[];
     if (t.includes("choose") || t.includes("career")) {
-      return backfillCISources(
-        chooseCyData as unknown as CIItem[],
-        stagingList,
-        INITIAL_DISCOVERY_SOURCES
-      ).map((ci) => ({
-        ...ci,
-        location: normalizeCILocation(ci.location) ?? undefined,
-      }));
+      return backfillTenantLocations(
+        backfillCISources(
+          chooseCyData as unknown as CIItem[],
+          stagingList,
+          INITIAL_DISCOVERY_SOURCES
+        ).map((ci) => ({
+          ...ci,
+          location: normalizeCILocation(ci.location) ?? undefined,
+        })),
+        "CMP_1009_CHOOSECY"
+      );
     }
     if (t.includes("space")) {
-      return backfillCISources(
-        spaceZenData as unknown as CIItem[],
-        stagingList,
-        INITIAL_DISCOVERY_SOURCES
-      ).map((ci) => ({
-        ...ci,
-        location: normalizeCILocation(ci.location) ?? undefined,
-      }));
+      return backfillTenantLocations(
+        backfillCISources(
+          spaceZenData as unknown as CIItem[],
+          stagingList,
+          INITIAL_DISCOVERY_SOURCES
+        ).map((ci) => ({
+          ...ci,
+          location: normalizeCILocation(ci.location) ?? undefined,
+        })),
+        "CMP_1015_SPACEZEN"
+      );
     }
     // Default to ZenDev Software Technologies: combine seeded 58-column data with baseline demo CIs
     const combined = [...(zendevData as unknown as CIItem[])];
@@ -102,8 +108,9 @@ export class CMDBService {
         });
       }
     });
-    return backfillZenDevLocations(
-      backfillCISources(combined, stagingList, INITIAL_DISCOVERY_SOURCES)
+    return backfillTenantLocations(
+      backfillCISources(combined, stagingList, INITIAL_DISCOVERY_SOURCES),
+      "CMP_1001_ZENDEV"
     );
   }
 

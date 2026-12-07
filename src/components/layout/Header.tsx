@@ -153,6 +153,8 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
       crumbs.push({ label: "Data Quality Tasks", href: "/data-quality" });
     } else if (segments[0] === "attestation-campaigns") {
       crumbs.push({ label: "Attestation Campaigns", href: "/attestation-campaigns" });
+    } else if (segments[0] === "approvals") {
+      crumbs.push({ label: "Pending Approvals", href: "/approvals" });
     } else if (segments[0] === "audit-history") {
       crumbs.push({ label: "CI Audit History", href: "/audit-history" });
     } else if (segments[0] === "getting-started") {
@@ -163,7 +165,13 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
       else if (segments[1] === "general") crumbs.push({ label: "General" });
       else if (segments[1] === "locations") crumbs.push({ label: "Locations" });
       else if (segments[1] === "trust-score") crumbs.push({ label: "Trust Score Weights" });
-      else if (segments[1] === "roles") crumbs.push({ label: "RBAC Matrix" });
+      else if (segments[1] === "roles") crumbs.push({ label: "Roles & RBAC", href: "/settings/security/roles" });
+      else if (segments[1] === "security") {
+        crumbs.push({ label: "Security & Access", href: "/settings/security/roles" });
+        if (segments[2] === "roles") crumbs.push({ label: "Roles & RBAC" });
+        else if (segments[2] === "matrix") crumbs.push({ label: "RBAC Matrix" });
+        else if (segments[2]) crumbs.push({ label: segments[2] });
+      }
     }
 
     return crumbs;

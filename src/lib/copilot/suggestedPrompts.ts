@@ -229,6 +229,13 @@ export const PAGE_SUGGESTED_PROMPTS: Record<CopilotPageKey, PromptBuilder> = {
     ];
   },
 
+  approvals: () => [
+    "Who can approve changes?",
+    "Explain SoD rules",
+    "Compare Admin vs Data Steward",
+    "Show RBAC permission matrix",
+  ],
+
   "audit-history": () => [
     "Explain SoD rules",
     "Tell me about the Auditor role",

@@ -54,6 +54,7 @@ import {
   UserContext,
   AccessAuditService,
 } from "@/lib/rbac";
+import { resolveTenantId } from "@/lib/attestation/selectors";
 import { usePermission } from "@/components/rbac/usePermission";
 import { useCMDB } from "@/context/cmdb-context";
 import { AuthService } from "@/services/auth-service";
@@ -200,9 +201,11 @@ function getSodBlockReason(roleKey: string, permKey: PermissionKey): string | nu
 }
 
 export default function RolesManagementPage() {
-  const { session, userRole } = useCMDB();
+  const { session, userRole, activeTenant, createApprovalRequest, showToast } = useCMDB();
   const definePerm = usePermission(PERMISSIONS.ROLES_DEFINE);
+  const assignPerm = usePermission(PERMISSIONS.ROLES_ASSIGN);
   const canDefineRole = definePerm.allowed;
+  const canAssignRole = assignPerm.allowed;
 
   const [roles, setRoles] = useState<Record<string, RoleDefinition>>({});
   const [selectedRoleKey, setSelectedRoleKey] = useState<string>("cmdb_admin");
@@ -228,6 +231,12 @@ export default function RolesManagementPage() {
 
   // SoD Exceptions Report Modal
   const [sodReportOpen, setSodReportOpen] = useState(false);
+
+  // Assign Role (Four-Eyes for Privileged Roles) Modal
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [assignUserId, setAssignUserId] = useState("usr-steward-01");
+  const [assignReason, setAssignReason] = useState("");
+  const [assignFeedback, setAssignFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     setRoles(getAllRoles());
@@ -881,7 +890,7 @@ export default function RolesManagementPage() {
               {/* TAB 2: Section 4 - Role Holders List with Source & Inactivity Warnings */}
               {activeTab === "holders" && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div>
                       <h4 className="text-xs font-bold text-default uppercase tracking-wider">
                         Assigned Users & Principals ({roleHolders.length})
@@ -890,6 +899,20 @@ export default function RolesManagementPage() {
                         Derived dynamically from Active Directory SSO groups, data-ownership auto-grants, and manual dual-approvals.
                       </p>
                     </div>
+                    {canAssignRole && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        leftIcon={<Plus className="w-3.5 h-3.5" />}
+                        onClick={() => {
+                          setAssignFeedback(null);
+                          setAssignReason("");
+                          setAssignModalOpen(true);
+                        }}
+                      >
+                        Assign Role to User
+                      </Button>
+                    )}
                   </div>
 
                   <div className="space-y-2">
@@ -1360,6 +1383,128 @@ export default function RolesManagementPage() {
             </div>
           </div>
         </form>
+      </Modal>
+
+      {/* Assign Role to User Modal (Four-Eyes for Privileged Roles) */}
+      <Modal
+        isOpen={assignModalOpen}
+        onClose={() => setAssignModalOpen(false)}
+        title={`Assign Role: ${selectedRole?.name || ""}`}
+        size="md"
+        footer={
+          <ModalFooter>
+            <Button variant="secondary" size="sm" onClick={() => setAssignModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                if (!selectedRole) return;
+                const holder = RoleHoldersService.getAllHolders().find((h) => h.id === assignUserId);
+                if (!holder) return;
+                const tenantId = resolveTenantId(activeTenant || session?.tenantId || "CMP_1001_ZENDEV");
+                const assignerUser: UserContext = {
+                  id: session?.userId || "USR-DEMO",
+                  name: session?.name || "Sarah Jenkins",
+                  email: session?.email || "sarah.jenkins@gmail.com",
+                  role: userRole || session?.role || "CMDB Administrator",
+                  tenantId,
+                  groups: session?.groups || [],
+                };
+                const targetUser: UserContext = {
+                  id: holder.id,
+                  name: holder.name,
+                  email: holder.email,
+                  role: holder.roleKey,
+                  tenantId,
+                  groups: [holder.sourceDetail],
+                };
+                const res = validateRoleAssignment({
+                  assignerUser,
+                  targetUser,
+                  newRoleKey: selectedRole.key,
+                  reason: assignReason || "Manual role assignment via Roles & RBAC settings",
+                });
+                if (res.requiresSecondApprover) {
+                  createApprovalRequest({
+                    actionType: "role_assign",
+                    actionLabel: "Assign Privileged Role",
+                    targetId: selectedRole.key,
+                    targetName: `${holder.name} -> ${selectedRole.name}`,
+                    environment: "Production",
+                    reason:
+                      assignReason ||
+                      `Assign privileged role '${selectedRole.name}' to ${holder.name}`,
+                    payload: {
+                      targetUserId: holder.id,
+                      targetUserName: holder.name,
+                      targetUserEmail: holder.email,
+                      newRoleKey: selectedRole.key,
+                      newRoleName: selectedRole.name,
+                      reason: assignReason,
+                    },
+                  });
+                  setAssignModalOpen(false);
+                  return;
+                }
+                if (!res.allowed) {
+                  setAssignFeedback(res.reason || "Assignment blocked by RBAC / SoD policy.");
+                  return;
+                }
+                RoleHoldersService.addRoleChange({
+                  timestamp: new Date().toISOString(),
+                  roleKey: selectedRole.key,
+                  roleName: selectedRole.name,
+                  action: "assigned",
+                  assignedBy: assignerUser.name,
+                  reason: assignReason || `Assigned '${selectedRole.name}' to ${holder.name}`,
+                  auditLogId: "AUD-ROLE-ASSIGN",
+                  version: selectedRole.version || 1,
+                });
+                showToast("success", "Role Assigned", `${holder.name} assigned '${selectedRole.name}'.`);
+                setAssignModalOpen(false);
+              }}
+            >
+              Submit Assignment
+            </Button>
+          </ModalFooter>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="space-y-1">
+            <label className="font-semibold text-default block">Target Principal</label>
+            <select
+              value={assignUserId}
+              onChange={(e) => {
+                setAssignUserId(e.target.value);
+                setAssignFeedback(null);
+              }}
+              className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-default"
+            >
+              {RoleHoldersService.getAllHolders().map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name} ({h.email})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label className="font-semibold text-default block">Justification</label>
+            <input
+              type="text"
+              value={assignReason}
+              onChange={(e) => setAssignReason(e.target.value)}
+              placeholder="e.g. Q4 incident escalation coverage"
+              className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-default"
+            />
+          </div>
+          {assignFeedback && (
+            <div className="p-2.5 rounded-md bg-danger/10 border border-danger/30 text-danger">
+              {assignFeedback}
+            </div>
+          )}
+        </div>
       </Modal>
     </div>
   );

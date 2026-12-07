@@ -10,6 +10,7 @@ import {
   Radio,
   GitMerge,
   ShieldCheck,
+  ShieldAlert,
   CheckCircle2,
   History,
   ChevronLeft,
@@ -65,14 +66,17 @@ export function Sidebar({
 }: SidebarProps) {
   const rawPathname = usePathname();
   const pathname = rawPathname || "";
-  const { discoverySources, activeTenant, session } = useCMDB();
+  const { discoverySources, activeTenant, session, approvalRequests, userRole } = useCMDB();
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
 
   const { allowed: hasAttestView } = usePermission(PERMISSIONS.ATTESTATION_VIEW);
   const { allowed: hasAttestManage } = usePermission(PERMISSIONS.ATTESTATION_MANAGE);
   const { allowed: hasAttestApprove } = usePermission(PERMISSIONS.ATTESTATION_APPROVE);
+  const { allowed: hasCiView } = usePermission(PERMISSIONS.CI_VIEW);
   const canSeeAttestationNav = Boolean(session) && (hasAttestView || hasAttestManage || hasAttestApprove);
+  const canSeeApprovalsNav = Boolean(session) && hasCiView && userRole !== "Viewer";
 
+  const pendingApprovalsCount = approvalRequests.filter((r) => r.status === "Pending").length;
   const { openCount: openDQCount } = useDataQualityCounts();
   const activeSourcesCount = discoverySources.filter((s) => s.status === "Active").length;
 
@@ -162,6 +166,18 @@ export function Sidebar({
                 href: "/attestation-campaigns",
                 icon: CheckCircle2,
                 active: pathname.startsWith("/attestation-campaigns"),
+              },
+            ]
+          : []),
+        ...(canSeeApprovalsNav
+          ? [
+              {
+                name: "Pending Approvals",
+                href: "/approvals",
+                icon: ShieldAlert,
+                active: pathname.startsWith("/approvals"),
+                badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
+                badgeVariant: "warning" as const,
               },
             ]
           : []),

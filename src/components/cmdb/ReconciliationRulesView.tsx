@@ -51,6 +51,7 @@ import {
   getDiscoveryModelMetrics,
 } from "@/lib/cmdb-metrics";
 import { useCMDB } from "@/context/cmdb-context";
+import { safeGetItem, safeSetItem } from "@/lib/storage";
 import { CI_CLASSES } from "@/lib/constants";
 import { CIClass, ReconciliationRule } from "@/types/cmdb";
 import { cn } from "@/lib/utils";
@@ -327,6 +328,7 @@ export function ReconciliationRulesView() {
     cis,
     relationships,
     discoverySources,
+    createApprovalRequest,
   } = useCMDB();
   const [selectedGraphRuleId, setSelectedGraphRuleId] = useState<string>("REC-01");
   const [draftEdits, setDraftEdits] = useState<
@@ -492,21 +494,13 @@ export function ReconciliationRulesView() {
 
   // G9: Persist view mode preference in localStorage
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("zenops_ire_view_mode");
-      if (saved === "cards" || saved === "table") setViewMode(saved);
-    } catch {
-      // ignore
-    }
+    const saved = safeGetItem("zenops_ire_view_mode");
+    if (saved === "cards" || saved === "table") setViewMode(saved);
   }, []);
 
   const handleSetViewMode = (mode: "cards" | "table") => {
     setViewMode(mode);
-    try {
-      localStorage.setItem("zenops_ire_view_mode", mode);
-    } catch {
-      // ignore
-    }
+    safeSetItem("zenops_ire_view_mode", mode);
   };
 
   // Dynamic simulation computation from real estate CIs (Phase 0 & Screen 3)
@@ -779,6 +773,29 @@ export function ReconciliationRulesView() {
     if (!canApprove) return;
     const target = reviewQueue.find((c) => c.id === conflictId);
     if (!target) return;
+
+    if (action === "Merge") {
+      const targetCI = cis.find(
+        (c) => c.id === target.ciId || c.name.toLowerCase() === target.ciName.toLowerCase()
+      );
+      const isProdTarget = !targetCI || targetCI.environment === "Production";
+      if (isProdTarget) {
+        createApprovalRequest({
+          actionType: "ci_merge",
+          actionLabel: "Merge Production CI",
+          targetId: targetCI?.id || target.ciId,
+          targetName: target.ciName,
+          environment: targetCI?.environment || "Production",
+          reason: `IRE conflict merge (${target.id}) across ${target.sourceA.name} & ${target.sourceB.name}`,
+          payload: {
+            conflictId,
+            ciId: targetCI?.id || target.ciId,
+            ciName: target.ciName,
+          },
+        });
+        return;
+      }
+    }
 
     setReviewQueue((prev) =>
       prev.map((c) =>

@@ -8,6 +8,7 @@
 import { RoleDefinition, getAllRoles } from "./roles";
 import { UserContext } from "./scope";
 import { PermissionKey, PERMISSIONS } from "./permissions";
+import { safeGetJson, safeSetJson } from "../storage";
 
 export interface RoleHolder {
   id: string;
@@ -501,10 +502,11 @@ export class RoleHoldersService {
   public static getRoleChanges(roleKey?: string): RoleChangeRecord[] {
     let list = _inMemoryRoleChanges;
     if (typeof window !== "undefined") {
-      try {
-        const stored = localStorage.getItem(STORAGE_KEY_ROLE_CHANGES);
-        if (stored) list = JSON.parse(stored);
-      } catch {}
+      list = safeGetJson<RoleChangeRecord[]>(
+        STORAGE_KEY_ROLE_CHANGES,
+        _inMemoryRoleChanges,
+        (p): p is RoleChangeRecord[] => Array.isArray(p)
+      );
     }
     if (!roleKey) return list;
     return list.filter((c) => c.roleKey === roleKey);
@@ -519,9 +521,7 @@ export class RoleHoldersService {
     list.unshift(created);
     _inMemoryRoleChanges = list;
     if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem(STORAGE_KEY_ROLE_CHANGES, JSON.stringify(list));
-      } catch {}
+      safeSetJson(STORAGE_KEY_ROLE_CHANGES, list);
     }
     return created;
   }

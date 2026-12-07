@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
+import { safeGetJson, safeSetJson } from "@/lib/storage";
 import { can } from "@/lib/rbac/policy";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import {
@@ -163,26 +164,17 @@ export function OwnerTasksWorkspace({
   );
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(draftStorageKey);
-      if (raw) {
-        setDrafts(JSON.parse(raw));
-      } else {
-        setDrafts({});
-      }
-    } catch {
-      setDrafts({});
-    }
+    setDrafts(
+      safeGetJson<Record<string, LocalDraft>>(draftStorageKey, {}, (p): p is Record<string, LocalDraft> =>
+        Boolean(p && typeof p === "object" && !Array.isArray(p))
+      )
+    );
   }, [draftStorageKey]);
 
   const persistDraft = (itemId: string, draft: LocalDraft) => {
     setDrafts((prev) => {
       const next = { ...prev, [itemId]: draft };
-      try {
-        localStorage.setItem(draftStorageKey, JSON.stringify(next));
-      } catch {
-        // ignore quota errors
-      }
+      safeSetJson(draftStorageKey, next);
       return next;
     });
   };
@@ -192,11 +184,7 @@ export function OwnerTasksWorkspace({
       if (!prev[itemId]) return prev;
       const next = { ...prev };
       delete next[itemId];
-      try {
-        localStorage.setItem(draftStorageKey, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      safeSetJson(draftStorageKey, next);
       return next;
     });
   };

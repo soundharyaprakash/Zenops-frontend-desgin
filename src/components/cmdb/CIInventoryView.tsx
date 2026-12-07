@@ -22,6 +22,7 @@ import { CIRetireModal } from "@/components/cmdb/CIRetireModal";
 import { CIBulkUploadModal } from "@/components/cmdb/CIBulkUploadModal";
 import { useCMDB } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
+import { safeGetJson, safeSetJson } from "@/lib/storage";
 import { CIItem } from "@/types/cmdb";
 import { cn } from "@/lib/utils";
 import { usePermission } from "@/components/rbac/usePermission";
@@ -86,22 +87,17 @@ export function CIInventoryView() {
 
     let nextFilters: CIFilterState = { ...initialFilters };
 
-    try {
-      const storedRaw = localStorage.getItem(filterStorageKey);
-      if (storedRaw) {
-        const parsed = JSON.parse(storedRaw) as Partial<CIFilterState>;
-        nextFilters = {
-          search: typeof parsed.search === "string" ? parsed.search : "",
-          ciClass: typeof parsed.ciClass === "string" ? parsed.ciClass : "",
-          environment: typeof parsed.environment === "string" ? parsed.environment : "",
-          operationalStatus:
-            typeof parsed.operationalStatus === "string" ? parsed.operationalStatus : "",
-          criticality: typeof parsed.criticality === "string" ? parsed.criticality : "",
-          trustScoreMin: typeof parsed.trustScoreMin === "string" ? parsed.trustScoreMin : "",
-        };
-      }
-    } catch {
-      nextFilters = { ...initialFilters };
+    const parsed = safeGetJson<Partial<CIFilterState> | null>(filterStorageKey, null);
+    if (parsed && typeof parsed === "object") {
+      nextFilters = {
+        search: typeof parsed.search === "string" ? parsed.search : "",
+        ciClass: typeof parsed.ciClass === "string" ? parsed.ciClass : "",
+        environment: typeof parsed.environment === "string" ? parsed.environment : "",
+        operationalStatus:
+          typeof parsed.operationalStatus === "string" ? parsed.operationalStatus : "",
+        criticality: typeof parsed.criticality === "string" ? parsed.criticality : "",
+        trustScoreMin: typeof parsed.trustScoreMin === "string" ? parsed.trustScoreMin : "",
+      };
     }
 
     if (!initialUrlConsumedRef.current) {
@@ -122,11 +118,7 @@ export function CIInventoryView() {
 
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
     const filterStorageKey = `zenops_cmdb_ci_filters_${tenantSlug}`;
-    try {
-      localStorage.setItem(filterStorageKey, JSON.stringify(filters));
-    } catch {
-      // ignore storage quota errors
-    }
+    safeSetJson(filterStorageKey, filters);
   }, [filters, activeTenant]);
 
   // ---------------------------------------------------------------------------

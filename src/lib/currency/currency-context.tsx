@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { useCMDB } from "@/context/cmdb-context";
+import { safeGetItem, safeRemoveItem, safeSetItem } from "@/lib/storage";
 import {
   CurrencyCode,
   CURRENCY_METADATA,
@@ -50,17 +51,13 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(DISPLAY_CURRENCY_STORAGE_KEY);
-      if (saved && isSupportedCurrency(saved)) {
-        setUserOverrideCurrency(saved);
-      }
-      const savedCompact = localStorage.getItem(COMPACT_NUMBER_STORAGE_KEY);
-      if (savedCompact === "true") {
-        setCompactNumbersState(true);
-      }
-    } catch {
-      // ignore storage errors
+    const saved = safeGetItem(DISPLAY_CURRENCY_STORAGE_KEY);
+    if (saved && isSupportedCurrency(saved)) {
+      setUserOverrideCurrency(saved);
+    }
+    const savedCompact = safeGetItem(COMPACT_NUMBER_STORAGE_KEY);
+    if (savedCompact === "true") {
+      setCompactNumbersState(true);
     }
     setHydrated(true);
   }, []);
@@ -78,29 +75,17 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
   const setDisplayCurrency = (code: CurrencyCode) => {
     if (!isSupportedCurrency(code)) return;
     setUserOverrideCurrency(code);
-    try {
-      localStorage.setItem(DISPLAY_CURRENCY_STORAGE_KEY, code);
-    } catch {
-      // ignore storage errors
-    }
+    safeSetItem(DISPLAY_CURRENCY_STORAGE_KEY, code);
   };
 
   const resetToTenantDefault = () => {
     setUserOverrideCurrency(null);
-    try {
-      localStorage.removeItem(DISPLAY_CURRENCY_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
+    safeRemoveItem(DISPLAY_CURRENCY_STORAGE_KEY);
   };
 
   const setCompactNumbers = (compact: boolean) => {
     setCompactNumbersState(compact);
-    try {
-      localStorage.setItem(COMPACT_NUMBER_STORAGE_KEY, String(compact));
-    } catch {
-      // ignore
-    }
+    safeSetItem(COMPACT_NUMBER_STORAGE_KEY, String(compact));
   };
 
   const ratesTable = useMemo(() => getRates(), []);

@@ -17,6 +17,8 @@ import {
   DashboardMetrics,
   StagingDiscoveryRecord,
   CILocation,
+  FourEyesActionType,
+  FourEyesApprovalRequest,
 } from "@/types/cmdb";
 import stagingRecordsData from "@/data/staging-records.json";
 import {
@@ -33,7 +35,7 @@ import {
   type ReconcileInputRecord,
 } from "@/lib/cmdb/reconcileEngine";
 import {
-  backfillZenDevLocations,
+  backfillTenantLocations,
   deleteLocationWithReassignPure,
   getLocationDisplayName,
   getLocationFullPath,
@@ -91,6 +93,17 @@ import {
   authorizeDelegationAction,
 } from "@/lib/attestation/guards";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
+import { AccessAuditService } from "@/lib/rbac/audit";
+import { RoleHoldersService } from "@/lib/rbac/role-holders";
+import {
+  STORAGE_QUOTA_EVENT,
+  STORAGE_QUOTA_TOAST_MESSAGE,
+  safeGetItem,
+  safeGetJson,
+  safeRemoveItem,
+  safeSetItem,
+  safeSetJson,
+} from "@/lib/storage";
 import {
   DEFAULT_TRUST_SCORE_WEIGHTS,
   recalculateCITrustScore,
@@ -156,9 +169,36 @@ interface CMDBContextType {
   addCI: (ci: Omit<CIItem, "id" | "createdAt" | "updatedAt">, actor?: string) => { success: boolean; ci?: CIItem; error?: string };
   bulkAddCIs: (newCIs: Omit<CIItem, "id" | "createdAt" | "updatedAt">[], actor?: string) => { success: boolean; count: number; items: CIItem[] };
   updateCI: (id: string, updates: Partial<CIItem>, actor?: string, changeRecord?: string) => { success: boolean; ci?: CIItem; error?: string };
-  retireCI: (id: string, changeRecord?: string, reason?: string, actor?: string) => { success: boolean; error?: string };
+  retireCI: (
+    id: string,
+    changeRecord?: string,
+    reason?: string,
+    actor?: string,
+    options?: { approvedBy?: string }
+  ) => { success: boolean; pendingApproval?: boolean; approvalId?: string; error?: string };
   deleteCI: (id: string, actor?: string) => void;
   getCIById: (id: string) => CIItem | undefined;
+
+  // Four-Eyes Pending Approvals
+  approvalRequests: FourEyesApprovalRequest[];
+  createApprovalRequest: (params: {
+    actionType: FourEyesActionType;
+    actionLabel: string;
+    targetId: string;
+    targetName: string;
+    environment?: string;
+    reason?: string;
+    changeRecord?: string;
+    payload?: Record<string, any>;
+  }) => FourEyesApprovalRequest;
+  approveFourEyesRequest: (
+    requestId: string,
+    comment?: string
+  ) => { success: boolean; error?: string };
+  rejectFourEyesRequest: (
+    requestId: string,
+    reason?: string
+  ) => { success: boolean; error?: string };
 
   // Relationships
   addRelationship: (rel: Omit<CIRelationship, "id" | "createdAt">) => void;
@@ -431,8 +471,11 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     DEFAULT_TRUST_SCORE_WEIGHTS
   );
   const [loadedWeightsTenant, setLoadedWeightsTenant] = useState<string | null>(null);
+  const [approvalRequests, setApprovalRequests] = useState<FourEyesApprovalRequest[]>([]);
+  const [loadedApprovalsTenant, setLoadedApprovalsTenant] = useState<string | null>(null);
   const [hydratedTenant, setHydratedTenant] = useState<string | null>(null);
   const hydratedTenantRef = useRef<string | null>(null);
+  const quotaToastShownRef = useRef(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -495,17 +538,25 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
     const key = `zenops_tenant_currency_${tenantSlug}`;
-    try {
-      const saved = localStorage.getItem(key);
-      if (saved && isSupportedCurrency(saved)) {
-        setTenantDefaultCurrencyState(saved);
-        return;
-      }
-    } catch {
-      // ignore storage errors
+    const saved = safeGetItem(key);
+    if (saved && isSupportedCurrency(saved)) {
+      setTenantDefaultCurrencyState(saved);
+      return;
     }
     setTenantDefaultCurrencyState(getFallbackTenantCurrency(activeTenant));
   }, [activeTenant]);
+
+  // Show one non-blocking toast if localStorage hits browser quota limits
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onQuotaExceeded = () => {
+      if (quotaToastShownRef.current) return;
+      quotaToastShownRef.current = true;
+      showToast("warning", "Storage Full", STORAGE_QUOTA_TOAST_MESSAGE);
+    };
+    window.addEventListener(STORAGE_QUOTA_EVENT, onQuotaExceeded);
+    return () => window.removeEventListener(STORAGE_QUOTA_EVENT, onQuotaExceeded);
+  }, []);
 
   // Synchronize authenticated session on mount
   useEffect(() => {
@@ -583,32 +634,22 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const seedVersionKey = `${tenantKey}_seed_v`;
 
     let storedLocations: CILocation[] | null = null;
-    try {
-      const rawLocs = localStorage.getItem(locationsKey);
-      if (rawLocs) {
-        const parsedLocs = JSON.parse(rawLocs);
-        if (Array.isArray(parsedLocs) && parsedLocs.length > 0) {
-          storedLocations = parsedLocs;
-        }
-      }
-    } catch {
-      storedLocations = null;
+    const parsedLocs = safeGetJson<CILocation[] | null>(
+      locationsKey,
+      null,
+      (p): p is CILocation[] => Array.isArray(p) && p.length > 0
+    );
+    if (parsedLocs) {
+      storedLocations = parsedLocs;
     }
 
     const applyTenantMigration = (rawCIs: CIItem[]) => {
       if (!isCurrent) return;
-      let prepared = rawCIs;
-      if (activeTenant.includes("ZenDev")) {
-        prepared = backfillZenDevLocations(prepared);
-      }
+      const prepared = backfillTenantLocations(rawCIs, activeTenant);
       const migrated = migrateTenantLocationsAndCIs(activeTenant, storedLocations, prepared);
-      try {
-        localStorage.setItem(locationsKey, JSON.stringify(migrated.locations));
-        localStorage.setItem(tenantKey, JSON.stringify(migrated.cis));
-        localStorage.setItem(migrationKey, JSON.stringify(migrated.summary));
-      } catch {
-        // ignore storage quota errors
-      }
+      safeSetJson(locationsKey, migrated.locations);
+      safeSetJson(tenantKey, migrated.cis);
+      safeSetJson(migrationKey, migrated.summary);
       setLocations(migrated.locations);
       setLocationMigrationSummary(migrated.summary);
       setLoadedLocationsTenant(activeTenant);
@@ -617,9 +658,12 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     };
 
     try {
-      const stored = localStorage.getItem(tenantKey);
-      if (stored) {
-        const parsed: CIItem[] = JSON.parse(stored);
+      const parsed = safeGetJson<CIItem[] | null>(
+        tenantKey,
+        null,
+        (p): p is CIItem[] => Array.isArray(p)
+      );
+      if (parsed) {
         const initialMap = new Map<string, CIItem>(INITIAL_CIS.map((c) => [c.id, c]));
         let hydrated = parsed.map((ci) => {
           const init = initialMap.get(ci.id);
@@ -687,12 +731,10 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           stagingRecordsData as unknown as StagingDiscoveryRecord[],
           INITIAL_DISCOVERY_SOURCES
         );
-        if (activeTenant.includes("ZenDev")) {
-          backfillSeedList = backfillZenDevLocations(backfillSeedList);
-        }
+        backfillSeedList = backfillTenantLocations(backfillSeedList, activeTenant);
         hydrated = backfillSeedList;
 
-        const seedVersion = localStorage.getItem(seedVersionKey);
+        const seedVersion = safeGetItem(seedVersionKey);
         if (seedVersion !== "2") {
           CMDBService.fetchCIs(activeTenant).then((seededCIs) => {
             if (!isCurrent) return;
@@ -703,11 +745,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
               stagingRecordsData as unknown as StagingDiscoveryRecord[],
               INITIAL_DISCOVERY_SOURCES
             );
-            try {
-              localStorage.setItem(seedVersionKey, "2");
-            } catch {
-              // ignore storage quota errors
-            }
+            safeSetItem(seedVersionKey, "2");
             applyTenantMigration(nextList);
           });
           return () => {
@@ -724,11 +762,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     CMDBService.fetchCIs(activeTenant).then((tenantCIs) => {
       if (isCurrent && tenantCIs) {
-        try {
-          localStorage.setItem(seedVersionKey, "2");
-        } catch {
-          // ignore
-        }
+        safeSetItem(seedVersionKey, "2");
         applyTenantMigration(tenantCIs);
       }
     });
@@ -740,42 +774,32 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
   // One-time cleanup/migration of legacy global relationship, audit, and v1 attestation keys
   useEffect(() => {
-    try {
-      const legacyRelsKey = `${STORAGE_KEY_PREFIX}rels`;
-      const zenDevRelsKey = `${STORAGE_KEY_PREFIX}rels_ZenDev_Software_Technologies`;
-      const legacyRelsRaw = localStorage.getItem(legacyRelsKey);
-      if (legacyRelsRaw !== null) {
-        try {
-          const parsed = JSON.parse(legacyRelsRaw);
-          if (Array.isArray(parsed) && parsed.length > 0 && !localStorage.getItem(zenDevRelsKey)) {
-            localStorage.setItem(zenDevRelsKey, JSON.stringify(parsed));
-          }
-        } catch {
-          // Ignore malformed legacy payload and remove it safely
-        }
-        localStorage.removeItem(legacyRelsKey);
+    const legacyRelsKey = `${STORAGE_KEY_PREFIX}rels`;
+    const zenDevRelsKey = `${STORAGE_KEY_PREFIX}rels_ZenDev_Software_Technologies`;
+    if (safeGetItem(legacyRelsKey) !== null) {
+      const parsed = safeGetJson<unknown[] | null>(legacyRelsKey, null, (p): p is unknown[] =>
+        Array.isArray(p)
+      );
+      if (parsed && parsed.length > 0 && !safeGetItem(zenDevRelsKey)) {
+        safeSetJson(zenDevRelsKey, parsed);
       }
-
-      const legacyAudKey = `${STORAGE_KEY_PREFIX}aud`;
-      const zenDevAudKey = `${STORAGE_KEY_PREFIX}aud_ZenDev_Software_Technologies`;
-      const legacyAudRaw = localStorage.getItem(legacyAudKey);
-      if (legacyAudRaw !== null) {
-        try {
-          const parsed = JSON.parse(legacyAudRaw);
-          if (Array.isArray(parsed) && parsed.length > 0 && !localStorage.getItem(zenDevAudKey)) {
-            localStorage.setItem(zenDevAudKey, JSON.stringify(parsed));
-          }
-        } catch {
-          // Ignore malformed legacy payload and remove it safely
-        }
-        localStorage.removeItem(legacyAudKey);
-      }
-
-      // Discard legacy counter-only attestation storage (v1 -> v2 migration)
-      localStorage.removeItem(`${STORAGE_KEY_PREFIX}att`);
-    } catch {
-      // Fallback safely
+      safeRemoveItem(legacyRelsKey);
     }
+
+    const legacyAudKey = `${STORAGE_KEY_PREFIX}aud`;
+    const zenDevAudKey = `${STORAGE_KEY_PREFIX}aud_ZenDev_Software_Technologies`;
+    if (safeGetItem(legacyAudKey) !== null) {
+      const parsed = safeGetJson<unknown[] | null>(legacyAudKey, null, (p): p is unknown[] =>
+        Array.isArray(p)
+      );
+      if (parsed && parsed.length > 0 && !safeGetItem(zenDevAudKey)) {
+        safeSetJson(zenDevAudKey, parsed);
+      }
+      safeRemoveItem(legacyAudKey);
+    }
+
+    // Discard legacy counter-only attestation storage (v1 -> v2 migration)
+    safeRemoveItem(`${STORAGE_KEY_PREFIX}att`);
   }, []);
 
   // Load relationships & audit history strictly per activeTenant
@@ -788,38 +812,20 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const relsKey = `${STORAGE_KEY_PREFIX}rels_${tenantSlug}`;
     const audKey = `${STORAGE_KEY_PREFIX}aud_${tenantSlug}`;
 
-    try {
-      const storedRels = localStorage.getItem(relsKey);
-      if (storedRels) {
-        const parsed = JSON.parse(storedRels);
-        if (Array.isArray(parsed)) {
-          setRelationships(parsed);
-        } else {
-          setRelationships(getSeedRelationshipsForTenant(activeTenant));
-        }
-      } else {
-        setRelationships(getSeedRelationshipsForTenant(activeTenant));
-      }
-    } catch {
-      setRelationships(getSeedRelationshipsForTenant(activeTenant));
-    }
+    const storedRels = safeGetJson<CIRelationship[] | null>(
+      relsKey,
+      null,
+      (p): p is CIRelationship[] => Array.isArray(p)
+    );
+    setRelationships(storedRels || getSeedRelationshipsForTenant(activeTenant));
     setLoadedRelsTenant(activeTenant);
 
-    try {
-      const storedAud = localStorage.getItem(audKey);
-      if (storedAud) {
-        const parsed = JSON.parse(storedAud);
-        if (Array.isArray(parsed)) {
-          setAuditHistory(parsed);
-        } else {
-          setAuditHistory(getSeedAuditHistoryForTenant(activeTenant));
-        }
-      } else {
-        setAuditHistory(getSeedAuditHistoryForTenant(activeTenant));
-      }
-    } catch {
-      setAuditHistory(getSeedAuditHistoryForTenant(activeTenant));
-    }
+    const storedAud = safeGetJson<CIAuditHistory[] | null>(
+      audKey,
+      null,
+      (p): p is CIAuditHistory[] => Array.isArray(p)
+    );
+    setAuditHistory(storedAud || getSeedAuditHistoryForTenant(activeTenant));
     setLoadedAudTenant(activeTenant);
   }, [activeTenant]);
 
@@ -830,22 +836,23 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     setDataQualityTasks([]);
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
     const dqKey = `${STORAGE_KEY_PREFIX}dq_${tenantSlug}`;
-    try {
-      let rawDQ = localStorage.getItem(dqKey);
-      if (!rawDQ && activeTenant === "ZenDev Software Technologies") {
-        rawDQ = localStorage.getItem(`${STORAGE_KEY_PREFIX}dq`);
-      }
-      if (rawDQ) {
-        const parsed = JSON.parse(rawDQ);
-        if (Array.isArray(parsed)) {
-          dqTasksRef.current = parsed;
-          setDataQualityTasks(parsed);
-          setLoadedDQTenant(activeTenant);
-          return;
-        }
-      }
-    } catch {
-      // Fallback to tenant seed
+    let parsed = safeGetJson<DataQualityTask[] | null>(
+      dqKey,
+      null,
+      (p): p is DataQualityTask[] => Array.isArray(p)
+    );
+    if (!parsed && activeTenant === "ZenDev Software Technologies") {
+      parsed = safeGetJson<DataQualityTask[] | null>(
+        `${STORAGE_KEY_PREFIX}dq`,
+        null,
+        (p): p is DataQualityTask[] => Array.isArray(p)
+      );
+    }
+    if (parsed) {
+      dqTasksRef.current = parsed;
+      setDataQualityTasks(parsed);
+      setLoadedDQTenant(activeTenant);
+      return;
     }
     const seededDQ =
       activeTenant === "ZenDev Software Technologies" ? INITIAL_DATA_QUALITY_TASKS : [];
@@ -864,25 +871,23 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const attKey = `${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`;
     const delKey = `${STORAGE_KEY_PREFIX}att_delegations_v2_${tenantSlug}`;
 
-    try {
-      const storedDel = localStorage.getItem(delKey);
-      if (storedDel) {
-        setAttestationDelegations(JSON.parse(storedDel));
-      } else {
-        setAttestationDelegations([]);
-      }
+    const storedDel = safeGetJson<OwnerDelegation[]>(
+      delKey,
+      [],
+      (p): p is OwnerDelegation[] => Array.isArray(p)
+    );
+    setAttestationDelegations(storedDel);
 
-      const storedAtt = localStorage.getItem(attKey);
-      if (storedAtt) {
-        const parsed = JSON.parse(storedAtt) as AttestationCampaign[];
-        if (Array.isArray(parsed) && parsed.every((c) => Array.isArray(c.items))) {
-          setAttestationCampaigns(parsed);
-          setLoadedAttTenant(activeTenant);
-          return;
-        }
-      }
-    } catch {
-      // Fallback to seeded tenant campaigns
+    const storedAtt = safeGetJson<AttestationCampaign[] | null>(
+      attKey,
+      null,
+      (p): p is AttestationCampaign[] =>
+        Array.isArray(p) && p.every((c) => Boolean(c && Array.isArray(c.items)))
+    );
+    if (storedAtt) {
+      setAttestationCampaigns(storedAtt);
+      setLoadedAttTenant(activeTenant);
+      return;
     }
 
     CMDBService.fetchAttestationCampaigns(activeTenant).then((tenantCampaigns) => {
@@ -897,69 +902,62 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     };
   }, [activeTenant]);
 
-  // Load reconciliation rules, discovery sources, and discovery runs per tenant
+  // Load reconciliation rules, discovery sources, discovery runs, trust weights, and approvals per tenant
   useEffect(() => {
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
     setLoadedSourcesTenant(null);
     setLoadedRulesTenant(null);
-    try {
-      const rulesKey = `${STORAGE_KEY_PREFIX}rules_${tenantSlug}`;
-      const storedRules = localStorage.getItem(rulesKey);
-      if (storedRules) {
-        setReconciliationRules(JSON.parse(storedRules));
-      } else {
-        setReconciliationRules(INITIAL_RECONCILIATION_RULES);
-      }
-    } catch {
-      setReconciliationRules(INITIAL_RECONCILIATION_RULES);
-    }
+    setLoadedWeightsTenant(null);
+    setLoadedApprovalsTenant(null);
+
+    const storedRules = safeGetJson<ReconciliationRule[]>(
+      `${STORAGE_KEY_PREFIX}rules_${tenantSlug}`,
+      INITIAL_RECONCILIATION_RULES,
+      (p): p is ReconciliationRule[] => Array.isArray(p)
+    );
+    setReconciliationRules(storedRules);
     setLoadedRulesTenant(activeTenant);
 
-    try {
-      const sourcesKey = `${STORAGE_KEY_PREFIX}sources_${tenantSlug}`;
-      const runsKey = `${STORAGE_KEY_PREFIX}runs_${tenantSlug}`;
-      const storedSources = localStorage.getItem(sourcesKey);
-      const parsedSources: DiscoverySource[] = storedSources
-        ? JSON.parse(storedSources)
-        : INITIAL_DISCOVERY_SOURCES;
-      setDiscoverySources(parsedSources);
+    const parsedSources = safeGetJson<DiscoverySource[]>(
+      `${STORAGE_KEY_PREFIX}sources_${tenantSlug}`,
+      INITIAL_DISCOVERY_SOURCES,
+      (p): p is DiscoverySource[] => Array.isArray(p)
+    );
+    setDiscoverySources(parsedSources);
 
-      const storedRuns = localStorage.getItem(runsKey);
-      if (storedRuns) {
-        setDiscoveryRuns(JSON.parse(storedRuns));
-      } else {
-        setDiscoveryRuns(buildInitialDiscoveryRuns(parsedSources));
-      }
-    } catch {
-      setDiscoverySources(INITIAL_DISCOVERY_SOURCES);
-      setDiscoveryRuns(buildInitialDiscoveryRuns(INITIAL_DISCOVERY_SOURCES));
-    }
+    const storedRuns = safeGetJson<DiscoveryRunRecord[] | null>(
+      `${STORAGE_KEY_PREFIX}runs_${tenantSlug}`,
+      null,
+      (p): p is DiscoveryRunRecord[] => Array.isArray(p)
+    );
+    setDiscoveryRuns(storedRuns || buildInitialDiscoveryRuns(parsedSources));
     setLoadedSourcesTenant(activeTenant);
 
-    setLoadedWeightsTenant(null);
-    try {
-      const weightsKey = `${STORAGE_KEY_PREFIX}weights_${tenantSlug}`;
-      const storedWeights = localStorage.getItem(weightsKey);
-      if (storedWeights) {
-        const parsed = JSON.parse(storedWeights) as Partial<TrustScoreWeights>;
-        if (validateTrustScoreWeights(parsed).valid) {
-          setTrustScoreWeights({
-            freshness: Number(parsed.freshness),
-            completeness: Number(parsed.completeness),
-            consistency: Number(parsed.consistency),
-            relationships: Number(parsed.relationships),
-            ownership: Number(parsed.ownership),
-          });
-        } else {
-          setTrustScoreWeights(DEFAULT_TRUST_SCORE_WEIGHTS);
-        }
-      } else {
-        setTrustScoreWeights(DEFAULT_TRUST_SCORE_WEIGHTS);
-      }
-    } catch {
+    const storedWeights = safeGetJson<Partial<TrustScoreWeights> | null>(
+      `${STORAGE_KEY_PREFIX}weights_${tenantSlug}`,
+      null,
+      (p): p is Partial<TrustScoreWeights> => Boolean(p && typeof p === "object" && !Array.isArray(p))
+    );
+    if (storedWeights && validateTrustScoreWeights(storedWeights).valid) {
+      setTrustScoreWeights({
+        freshness: Number(storedWeights.freshness),
+        completeness: Number(storedWeights.completeness),
+        consistency: Number(storedWeights.consistency),
+        relationships: Number(storedWeights.relationships),
+        ownership: Number(storedWeights.ownership),
+      });
+    } else {
       setTrustScoreWeights(DEFAULT_TRUST_SCORE_WEIGHTS);
     }
     setLoadedWeightsTenant(activeTenant);
+
+    const storedApprovals = safeGetJson<FourEyesApprovalRequest[]>(
+      `${STORAGE_KEY_PREFIX}approvals_${tenantSlug}`,
+      [],
+      (p): p is FourEyesApprovalRequest[] => Array.isArray(p)
+    );
+    setApprovalRequests(storedApprovals);
+    setLoadedApprovalsTenant(activeTenant);
   }, [activeTenant]);
 
   // Mark activeTenant hydrated ONLY after every tenant slice has completed loading
@@ -973,7 +971,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       loadedSourcesTenant === activeTenant &&
       loadedRulesTenant === activeTenant &&
       loadedAttTenant === activeTenant &&
-      loadedWeightsTenant === activeTenant;
+      loadedWeightsTenant === activeTenant &&
+      loadedApprovalsTenant === activeTenant;
 
     if (!allSlicesHydrated) {
       hydratedTenantRef.current = null;
@@ -1001,6 +1000,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     loadedRulesTenant,
     loadedAttTenant,
     loadedWeightsTenant,
+    loadedApprovalsTenant,
   ]);
 
   // Save changes to localStorage per tenant (strictly gated on full hydration for activeTenant)
@@ -1012,115 +1012,64 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!canPersistForTenant(loadedCisTenant) || cis.length === 0) return;
-    try {
-      const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}cis_${tenantSlug}`, JSON.stringify(cis));
-    } catch {
-      // Handle storage quota or private mode
-    }
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetJson(`${STORAGE_KEY_PREFIX}cis_${tenantSlug}`, cis);
   }, [cis, activeTenant, isLoaded, hydratedTenant, loadedCisTenant]);
 
   useEffect(() => {
     if (!canPersistForTenant(loadedRulesTenant)) return;
-    try {
-      const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      localStorage.setItem(
-        `${STORAGE_KEY_PREFIX}rules_${tenantSlug}`,
-        JSON.stringify(reconciliationRules)
-      );
-    } catch {
-      // Handle storage quota or private mode
-    }
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetJson(`${STORAGE_KEY_PREFIX}rules_${tenantSlug}`, reconciliationRules);
   }, [reconciliationRules, activeTenant, isLoaded, hydratedTenant, loadedRulesTenant]);
 
   useEffect(() => {
     if (!canPersistForTenant(loadedSourcesTenant)) return;
-    try {
-      const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      localStorage.setItem(
-        `${STORAGE_KEY_PREFIX}sources_${tenantSlug}`,
-        JSON.stringify(discoverySources)
-      );
-      localStorage.setItem(
-        `${STORAGE_KEY_PREFIX}runs_${tenantSlug}`,
-        JSON.stringify(discoveryRuns)
-      );
-    } catch {
-      // Handle storage quota or private mode
-    }
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetJson(`${STORAGE_KEY_PREFIX}sources_${tenantSlug}`, discoverySources);
+    safeSetJson(`${STORAGE_KEY_PREFIX}runs_${tenantSlug}`, discoveryRuns);
   }, [discoverySources, discoveryRuns, activeTenant, isLoaded, hydratedTenant, loadedSourcesTenant]);
 
   useEffect(() => {
     if (!canPersistForTenant(loadedLocationsTenant)) return;
-    try {
-      const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}locations_${tenantSlug}`, JSON.stringify(locations));
-    } catch {
-      // Handle storage quota or private mode
-    }
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetJson(`${STORAGE_KEY_PREFIX}locations_${tenantSlug}`, locations);
   }, [locations, activeTenant, isLoaded, hydratedTenant, loadedLocationsTenant]);
 
   useEffect(() => {
     if (!canPersistForTenant(loadedRelsTenant)) return;
-    try {
-      const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}rels_${tenantSlug}`, JSON.stringify(relationships));
-    } catch {
-      // Handle storage quota or private mode
-    }
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetJson(`${STORAGE_KEY_PREFIX}rels_${tenantSlug}`, relationships);
   }, [relationships, activeTenant, isLoaded, hydratedTenant, loadedRelsTenant]);
 
   useEffect(() => {
     if (!canPersistForTenant(loadedDQTenant)) return;
-    try {
-      const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      localStorage.setItem(
-        `${STORAGE_KEY_PREFIX}dq_${tenantSlug}`,
-        JSON.stringify(dataQualityTasks)
-      );
-    } catch {
-      // Handle storage quota or private mode
-    }
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetJson(`${STORAGE_KEY_PREFIX}dq_${tenantSlug}`, dataQualityTasks);
   }, [dataQualityTasks, activeTenant, isLoaded, hydratedTenant, loadedDQTenant]);
 
   useEffect(() => {
     if (!canPersistForTenant(loadedAudTenant)) return;
-    try {
-      const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}aud_${tenantSlug}`, JSON.stringify(auditHistory));
-    } catch {
-      // Handle storage quota or private mode
-    }
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetJson(`${STORAGE_KEY_PREFIX}aud_${tenantSlug}`, auditHistory);
   }, [auditHistory, activeTenant, isLoaded, hydratedTenant, loadedAudTenant]);
 
   useEffect(() => {
     if (!canPersistForTenant(loadedWeightsTenant)) return;
-    try {
-      const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      localStorage.setItem(
-        `${STORAGE_KEY_PREFIX}weights_${tenantSlug}`,
-        JSON.stringify(trustScoreWeights)
-      );
-    } catch {
-      // Handle storage quota or private mode
-    }
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetJson(`${STORAGE_KEY_PREFIX}weights_${tenantSlug}`, trustScoreWeights);
   }, [trustScoreWeights, activeTenant, isLoaded, hydratedTenant, loadedWeightsTenant]);
 
   useEffect(() => {
+    if (!canPersistForTenant(loadedApprovalsTenant)) return;
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetJson(`${STORAGE_KEY_PREFIX}approvals_${tenantSlug}`, approvalRequests);
+  }, [approvalRequests, activeTenant, isLoaded, hydratedTenant, loadedApprovalsTenant]);
+
+  useEffect(() => {
     if (!canPersistForTenant(loadedAttTenant)) return;
-    try {
-      const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      localStorage.setItem(
-        `${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`,
-        JSON.stringify(attestationCampaigns)
-      );
-      localStorage.setItem(
-        `${STORAGE_KEY_PREFIX}att_delegations_v2_${tenantSlug}`,
-        JSON.stringify(attestationDelegations)
-      );
-    } catch {
-      // Handle storage quota or private mode
-    }
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetJson(`${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`, attestationCampaigns);
+    safeSetJson(`${STORAGE_KEY_PREFIX}att_delegations_v2_${tenantSlug}`, attestationDelegations);
   }, [
     attestationCampaigns,
     attestationDelegations,
@@ -1762,12 +1711,64 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     return { success: true, ci: updatedItem };
   };
 
+  // Create a Four-Eyes pending approval request
+  const createApprovalRequest = (params: {
+    actionType: FourEyesActionType;
+    actionLabel: string;
+    targetId: string;
+    targetName: string;
+    environment?: string;
+    reason?: string;
+    changeRecord?: string;
+    payload?: Record<string, any>;
+  }): FourEyesApprovalRequest => {
+    const req: FourEyesApprovalRequest = {
+      id: `APR-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`,
+      actionType: params.actionType,
+      actionLabel: params.actionLabel,
+      targetId: params.targetId,
+      targetName: params.targetName,
+      environment: params.environment || "Production",
+      tenantId: resolveTenantId(activeTenant),
+      requesterId: session?.userId || "USR-DEMO",
+      requesterName: session?.name || "Demo User",
+      requesterRole: String(userRole || session?.role || "CMDB Administrator"),
+      requestedAt: new Date().toISOString(),
+      status: "Pending",
+      reason: params.reason,
+      changeRecord: params.changeRecord,
+      payload: params.payload,
+    };
+
+    setApprovalRequests((prev) => [req, ...prev]);
+
+    logAudit(
+      params.targetId,
+      params.targetName,
+      "fourEyesRequest",
+      "Requested",
+      `Pending Second Approver (${req.id})`,
+      `${req.requesterName} (${req.requesterRole})`,
+      "Policy",
+      params.changeRecord || params.reason
+    );
+
+    showToast(
+      "info",
+      "Pending Four-Eyes Approval",
+      `${params.actionLabel} for ${params.targetName} requires a second approver under Governance -> Pending Approvals.`
+    );
+
+    return req;
+  };
+
   // Retire CI
   const retireCI = (
     id: string,
     changeRecord?: string,
     reason?: string,
-    actor = "Enterprise Admin"
+    actor = "Enterprise Admin",
+    options?: { approvedBy?: string }
   ) => {
     const existing = cis.find((c) => c.id === id);
     if (!existing) {
@@ -1783,6 +1784,26 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         "Retirement of Production CIs requires an approved Change Record (e.g. CHG-XXXX)."
       );
       return { success: false, error: "Production retirement requires a Change Record" };
+    }
+
+    // Four-Eyes rule for Production retires unless already dual-approved
+    if (existing.environment === "Production" && !options?.approvedBy) {
+      const pending = createApprovalRequest({
+        actionType: "ci_retire",
+        actionLabel: "Retire Production CI",
+        targetId: existing.id,
+        targetName: existing.name,
+        environment: existing.environment,
+        reason: reason || "Production CI retirement",
+        changeRecord,
+        payload: {
+          ciId: existing.id,
+          changeRecord,
+          reason,
+          actor,
+        },
+      });
+      return { success: true, pendingApproval: true, approvalId: pending.id };
     }
 
     const now = new Date().toISOString();
@@ -1809,13 +1830,17 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       )
     );
 
+    const auditActor = options?.approvedBy
+      ? `${actor} (Second Approver: ${options.approvedBy})`
+      : actor;
+
     logAudit(
       id,
       existing.name,
       "lifecycleStatus",
       existing.lifecycleStatus,
       "Retired",
-      actor,
+      auditActor,
       "Retire",
       changeRecord
     );
@@ -1826,7 +1851,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       "operationalStatus",
       existing.operationalStatus,
       "Non-operational",
-      actor,
+      auditActor,
       "Retire",
       changeRecord
     );
@@ -1835,6 +1860,227 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       "success",
       "CI Retired Successfully",
       `${existing.name} (${id}) is now set to Retired under Change Record ${changeRecord || "N/A"}.`
+    );
+    return { success: true };
+  };
+
+  const approveFourEyesRequest = (
+    requestId: string,
+    comment?: string
+  ): { success: boolean; error?: string } => {
+    const req = approvalRequests.find((r) => r.id === requestId);
+    if (!req) {
+      return { success: false, error: "Approval request not found." };
+    }
+    if (req.status !== "Pending") {
+      return { success: false, error: "Request has already been decided." };
+    }
+
+    const approverId = session?.userId || "USR-DEMO";
+    const approverName = session?.name || "Demo User";
+    const approverRole = String(userRole || session?.role || "CMDB Administrator");
+
+    // Enforce Four-Eyes: same user with same role cannot approve their own request
+    const sameIdentity =
+      approverId === req.requesterId &&
+      approverName.toLowerCase() === req.requesterName.toLowerCase() &&
+      approverRole.toLowerCase() === req.requesterRole.toLowerCase();
+    if (sameIdentity) {
+      const msg =
+        "Four-eyes violation: the requester cannot approve their own request. Switch user or role first.";
+      showToast("error", "Dual Custody Blocked", msg);
+      return { success: false, error: msg };
+    }
+
+    const nowIso = new Date().toISOString();
+    const approverLabel = `${approverName} (${approverRole})`;
+
+    // Execute underlying action
+    if (req.actionType === "ci_retire") {
+      const exec = retireCI(
+        req.payload?.ciId || req.targetId,
+        req.payload?.changeRecord || req.changeRecord || "CHG-FOUR-EYES",
+        req.payload?.reason || req.reason,
+        req.requesterName,
+        { approvedBy: approverLabel }
+      );
+      if (!exec.success) {
+        return { success: false, error: exec.error || "Failed to execute CI retire." };
+      }
+    } else if (req.actionType === "ci_merge") {
+      const targetId = req.payload?.ciId || req.targetId;
+      const targetCI = cis.find(
+        (c) => c.id === targetId || c.name.toLowerCase() === req.targetName.toLowerCase()
+      );
+      if (targetCI) {
+        setCis((prev) =>
+          prev.map((c) =>
+            c.id === targetCI.id
+              ? {
+                  ...c,
+                  qualityFlags: (c.qualityFlags || []).filter(
+                    (f) => f !== "Duplicate Suspect"
+                  ),
+                  updatedAt: nowIso,
+                }
+              : c
+          )
+        );
+      }
+      logAudit(
+        req.targetId,
+        req.targetName,
+        "ireMerge",
+        "Pending Four-Eyes Merge",
+        `Merged (Approved by ${approverLabel})`,
+        approverLabel,
+        "Reconcile",
+        comment || req.reason
+      );
+    } else if (req.actionType === "role_assign") {
+      const roleKey = String(req.payload?.newRoleKey || req.targetId);
+      const roleName = String(req.payload?.newRoleName || req.targetName);
+      const targetUserName = String(req.payload?.targetUserName || req.targetName);
+      const targetUserEmail = String(req.payload?.targetUserEmail || "");
+
+      const secEntry = AccessAuditService.append({
+        actorId: approverId,
+        actorEmail: session?.email || "approver@zenops.local",
+        actorName: approverName,
+        actorRole: approverRole,
+        permission: PERMISSIONS.ROLES_ASSIGN,
+        tenantId: resolveTenantId(activeTenant),
+        allowed: true,
+        reason: `Dual-custody approved privileged role assignment '${roleName}' (${roleKey}) for ${targetUserName}${targetUserEmail ? ` (${targetUserEmail})` : ""}. Requested by ${req.requesterName}.`,
+        auditFlag: "ROLE_ASSIGNMENT_APPROVED",
+        metadata: {
+          requestId: req.id,
+          roleKey,
+          targetUserName,
+          targetUserEmail,
+          requester: req.requesterName,
+          secondApprover: approverLabel,
+        },
+      });
+
+      RoleHoldersService.addRoleChange({
+        timestamp: nowIso,
+        roleKey,
+        roleName,
+        action: "assigned",
+        assignedBy: req.requesterName,
+        secondApprover: approverLabel,
+        reason: `Assigned '${roleName}' to ${targetUserName} (Four-Eyes Approved)`,
+        auditLogId: secEntry.id,
+        version: 1,
+      });
+
+      logAudit(
+        req.targetId,
+        req.targetName,
+        "roleAssignment",
+        "Pending Dual Custody",
+        `Role '${roleName}' assigned to ${targetUserName} (Approved by ${approverLabel})`,
+        approverLabel,
+        "Policy",
+        comment || req.reason
+      );
+    }
+
+    setApprovalRequests((prev) =>
+      prev.map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: "Approved",
+              decidedBy: approverName,
+              decidedByRole: approverRole,
+              decidedAt: nowIso,
+              decisionReason: comment || "Approved under Four-Eyes dual custody.",
+            }
+          : r
+      )
+    );
+
+    logAudit(
+      req.id,
+      req.targetName,
+      "fourEyesDecision",
+      "Pending",
+      `Approved by ${approverLabel}`,
+      approverLabel,
+      "Policy",
+      comment || req.changeRecord
+    );
+
+    showToast(
+      "success",
+      "Four-Eyes Request Approved",
+      `${req.actionLabel} for ${req.targetName} approved by ${approverName} (${approverRole}).`
+    );
+    return { success: true };
+  };
+
+  const rejectFourEyesRequest = (
+    requestId: string,
+    reason?: string
+  ): { success: boolean; error?: string } => {
+    const req = approvalRequests.find((r) => r.id === requestId);
+    if (!req) {
+      return { success: false, error: "Approval request not found." };
+    }
+    if (req.status !== "Pending") {
+      return { success: false, error: "Request has already been decided." };
+    }
+
+    const reviewerName = session?.name || "Demo User";
+    const reviewerRole = String(userRole || session?.role || "CMDB Administrator");
+    const reviewerId = session?.userId || "USR-DEMO";
+
+    const sameIdentity =
+      reviewerId === req.requesterId &&
+      reviewerName.toLowerCase() === req.requesterName.toLowerCase() &&
+      reviewerRole.toLowerCase() === req.requesterRole.toLowerCase();
+    if (sameIdentity) {
+      const msg =
+        "Four-eyes violation: the requester cannot reject/decide their own request. Switch user or role first.";
+      showToast("error", "Dual Custody Blocked", msg);
+      return { success: false, error: msg };
+    }
+
+    const nowIso = new Date().toISOString();
+    const reviewerLabel = `${reviewerName} (${reviewerRole})`;
+
+    setApprovalRequests((prev) =>
+      prev.map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: "Rejected",
+              decidedBy: reviewerName,
+              decidedByRole: reviewerRole,
+              decidedAt: nowIso,
+              decisionReason: reason || "Rejected during four-eyes review.",
+            }
+          : r
+      )
+    );
+
+    logAudit(
+      req.id,
+      req.targetName,
+      "fourEyesDecision",
+      "Pending",
+      `Rejected by ${reviewerLabel}`,
+      reviewerLabel,
+      "Policy",
+      reason || "Rejected by second reviewer"
+    );
+
+    showToast(
+      "warning",
+      "Four-Eyes Request Rejected",
+      `${req.actionLabel} for ${req.targetName} was rejected.`
     );
     return { success: true };
   };
@@ -1941,22 +2187,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     if (!isLoaded || hydratedTenantRef.current !== activeTenant || loadedDQTenant !== activeTenant) {
       return true;
     }
-    try {
-      const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}dq_${tenantSlug}`, JSON.stringify(next));
-      return true;
-    } catch (err) {
-      dqTasksRef.current = snapshot;
-      setDataQualityTasks(snapshot);
-      showToast(
-        "error",
-        `${actionLabel} Failed`,
-        err instanceof Error
-          ? err.message
-          : "Could not persist task status update. Changes were rolled back."
-      );
-      return false;
-    }
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetJson(`${STORAGE_KEY_PREFIX}dq_${tenantSlug}`, next);
+    return true;
   };
 
   // Data Quality Tasks Actions
@@ -4291,12 +4524,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     }
     const before = tenantDefaultCurrency;
     setTenantDefaultCurrencyState(code);
-    try {
-      const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      localStorage.setItem(`zenops_tenant_currency_${tenantSlug}`, code);
-    } catch {
-      // ignore storage errors
-    }
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    safeSetItem(`zenops_tenant_currency_${tenantSlug}`, code);
     if (before !== code) {
       logAudit(
         "TENANT-CURRENCY",
@@ -4399,6 +4628,10 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         retireCI,
         deleteCI,
         getCIById,
+        approvalRequests,
+        createApprovalRequest,
+        approveFourEyesRequest,
+        rejectFourEyesRequest,
         addRelationship,
         deleteRelationship,
         approveRelationship,

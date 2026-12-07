@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useCMDB } from "@/context/cmdb-context";
+import { safeGetItem, safeSetItem } from "@/lib/storage";
 import { campaignStats } from "@/lib/attestation/selectors";
 
 interface ChecklistStep {
@@ -32,23 +33,15 @@ export function GettingStartedBanner() {
 
   // Check localStorage if dismissed
   useEffect(() => {
-    try {
-      const isDismissed = localStorage.getItem("zenops_dismiss_getting_started");
-      if (isDismissed === "true") {
-        setDismissed(true);
-      }
-    } catch {
-      // ignore
+    const isDismissed = safeGetItem("zenops_dismiss_getting_started");
+    if (isDismissed === "true") {
+      setDismissed(true);
     }
   }, []);
 
   const handleDismiss = () => {
     setDismissed(true);
-    try {
-      localStorage.setItem("zenops_dismiss_getting_started", "true");
-    } catch {
-      // ignore
-    }
+    safeSetItem("zenops_dismiss_getting_started", "true");
   };
 
   // Derive dynamic completion state

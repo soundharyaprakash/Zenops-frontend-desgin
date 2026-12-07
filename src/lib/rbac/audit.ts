@@ -5,6 +5,7 @@
  */
 
 import { PERMISSIONS } from "./permissions";
+import { safeGetJson, safeSetJson } from "../storage";
 
 export interface AccessAuditEntry {
   id: string;
@@ -84,13 +85,9 @@ let _inMemoryAlerts: AccessAlert[] = [...INITIAL_ALERTS];
 export class AccessAuditService {
   public static getLog(): AccessAuditEntry[] {
     if (typeof window === "undefined") return _inMemoryAuditLog;
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_AUDIT_LOG);
-      if (stored) return JSON.parse(stored) as AccessAuditEntry[];
-    } catch {
-      // fallback
-    }
-    return _inMemoryAuditLog;
+    return safeGetJson<AccessAuditEntry[]>(STORAGE_KEY_AUDIT_LOG, _inMemoryAuditLog, (p): p is AccessAuditEntry[] =>
+      Array.isArray(p)
+    );
   }
 
   public static append(entry: Omit<AccessAuditEntry, "id" | "timestamp">): AccessAuditEntry {
@@ -107,11 +104,7 @@ export class AccessAuditService {
     _inMemoryAuditLog = list;
 
     if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem(STORAGE_KEY_AUDIT_LOG, JSON.stringify(list));
-      } catch {
-        // ignore
-      }
+      safeSetJson(STORAGE_KEY_AUDIT_LOG, list);
     }
 
     // Check if an alert needs to be triggered
@@ -122,12 +115,12 @@ export class AccessAuditService {
 
   public static getAlerts(): AccessAlert[] {
     if (typeof window === "undefined") return _inMemoryAlerts;
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_ALERTS);
-      if (stored) return JSON.parse(stored) as AccessAlert[];
-    } catch {
-      // fallback
-    }
+    const stored = safeGetJson<AccessAlert[] | null>(
+      STORAGE_KEY_ALERTS,
+      null,
+      (p): p is AccessAlert[] => Array.isArray(p)
+    );
+    if (stored) return stored;
     this.saveAlerts(_inMemoryAlerts);
     return _inMemoryAlerts;
   }
@@ -135,11 +128,7 @@ export class AccessAuditService {
   public static saveAlerts(alerts: AccessAlert[]): void {
     _inMemoryAlerts = alerts;
     if (typeof window === "undefined") return;
-    try {
-      localStorage.setItem(STORAGE_KEY_ALERTS, JSON.stringify(alerts));
-    } catch {
-      // ignore
-    }
+    safeSetJson(STORAGE_KEY_ALERTS, alerts);
   }
 
   public static addAlert(alert: Omit<AccessAlert, "id" | "timestamp" | "status">): AccessAlert {

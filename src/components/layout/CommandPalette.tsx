@@ -80,6 +80,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     { name: "IRE Simulator Console", href: "/ire-console", icon: Terminal, category: "Navigation" },
     { name: "Data Quality Tasks & Governance", href: "/data-quality", icon: ShieldCheck, category: "Navigation" },
     { name: "Attestation Campaigns", href: "/attestation-campaigns", icon: CheckCircle2, category: "Navigation" },
+    { name: "Pending Four-Eyes Approvals", href: "/approvals", icon: Shield, category: "Navigation" },
     { name: "Immutable CI Audit History Log", href: "/audit-history", icon: History, category: "Navigation" },
     { name: "Settings: Class Hierarchy", href: "/settings/classes", icon: Settings, category: "Settings" },
     { name: "Settings: Trust Score Weights", href: "/settings/trust-score", icon: Sliders, category: "Settings" },

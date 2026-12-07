@@ -5,6 +5,8 @@
  * into internal CMDB system roles.
  */
 
+import { safeGetJson, safeSetJson } from "../storage";
+
 export interface GroupRoleMapping {
   id: string;
   groupName: string;
@@ -124,23 +126,19 @@ const STORAGE_KEY_GROUP_MAPPINGS = "zenops_rbac_group_mappings";
 export class GroupMappingService {
   public static getMappings(): GroupRoleMapping[] {
     if (typeof window === "undefined") return DEFAULT_GROUP_MAPPINGS;
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_GROUP_MAPPINGS);
-      if (stored) return JSON.parse(stored) as GroupRoleMapping[];
-    } catch {
-      // fallback
-    }
+    const stored = safeGetJson<GroupRoleMapping[] | null>(
+      STORAGE_KEY_GROUP_MAPPINGS,
+      null,
+      (p): p is GroupRoleMapping[] => Array.isArray(p)
+    );
+    if (stored) return stored;
     this.saveMappings(DEFAULT_GROUP_MAPPINGS);
     return DEFAULT_GROUP_MAPPINGS;
   }
 
   public static saveMappings(mappings: GroupRoleMapping[]): void {
     if (typeof window === "undefined") return;
-    try {
-      localStorage.setItem(STORAGE_KEY_GROUP_MAPPINGS, JSON.stringify(mappings));
-    } catch {
-      // ignore
-    }
+    safeSetJson(STORAGE_KEY_GROUP_MAPPINGS, mappings);
   }
 
   /**

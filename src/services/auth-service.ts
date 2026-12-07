@@ -15,8 +15,9 @@ import {
   AcceptInviteData,
   AuthResponse,
 } from "@/types/auth";
-import { AVAILABLE_TENANTS } from "@/lib/constants";
-import { TenantInfo, UserRole } from "@/types/cmdb";
+import { AVAILABLE_TENANTS } from "../lib/constants";
+import { TenantInfo, UserRole } from "../types/cmdb";
+import { safeGetItem, safeGetJson, safeRemoveItem, safeSetItem, safeSetJson } from "../lib/storage";
 
 const STORAGE_USERS_KEY = "zenops_auth_users";
 const STORAGE_SESSION_KEY = "zenops_auth_session";
@@ -327,20 +328,18 @@ export class AuthService {
   // ---------------------------------------------------------------------------
   private static getUsers(): User[] {
     if (typeof window === "undefined") return SEEDED_USERS;
-    try {
-      const stored = localStorage.getItem(STORAGE_USERS_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored) as User[];
-        // Merge missing seeded users
-        SEEDED_USERS.forEach((su) => {
-          if (!parsed.some((u) => u.email.toLowerCase() === su.email.toLowerCase())) {
-            parsed.push(su);
-          }
-        });
-        return parsed;
-      }
-    } catch {
-      // ignore
+    const parsed = safeGetJson<User[] | null>(
+      STORAGE_USERS_KEY,
+      null,
+      (p): p is User[] => Array.isArray(p)
+    );
+    if (parsed) {
+      SEEDED_USERS.forEach((su) => {
+        if (!parsed.some((u) => u.email.toLowerCase() === su.email.toLowerCase())) {
+          parsed.push(su);
+        }
+      });
+      return parsed;
     }
     this.saveUsers(SEEDED_USERS);
     return SEEDED_USERS;
@@ -348,32 +347,20 @@ export class AuthService {
 
   private static saveUsers(users: User[]): void {
     if (typeof window === "undefined") return;
-    try {
-      localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(users));
-    } catch {
-      // ignore
-    }
+    safeSetJson(STORAGE_USERS_KEY, users);
   }
 
   private static getStoredPassword(email: string): string | null {
     if (typeof window === "undefined") return PASSWORDS[email.toLowerCase()] || null;
-    try {
-      const stored = localStorage.getItem(`zenops_pass_${email.toLowerCase()}`);
-      if (stored) return stored;
-    } catch {
-      // ignore
-    }
+    const stored = safeGetItem(`zenops_pass_${email.toLowerCase()}`);
+    if (stored) return stored;
     return PASSWORDS[email.toLowerCase()] || null;
   }
 
   private static saveStoredPassword(email: string, password: string): void {
     PASSWORDS[email.toLowerCase()] = password;
     if (typeof window === "undefined") return;
-    try {
-      localStorage.setItem(`zenops_pass_${email.toLowerCase()}`, password);
-    } catch {
-      // ignore
-    }
+    safeSetItem(`zenops_pass_${email.toLowerCase()}`, password);
   }
 
   // ---------------------------------------------------------------------------
@@ -383,19 +370,18 @@ export class AuthService {
     if (typeof window === "undefined") return null;
 
     // First check localStorage
-    try {
-      const stored = localStorage.getItem(STORAGE_SESSION_KEY);
-      if (stored) {
-        const session = JSON.parse(stored) as AuthSession;
-        if (session.expiresAt > Date.now()) {
-          return session;
-        } else {
-          this.logout();
-          return null;
-        }
+    const storedSession = safeGetJson<AuthSession | null>(
+      STORAGE_SESSION_KEY,
+      null,
+      (p): p is AuthSession => Boolean(p && typeof p === "object" && !Array.isArray(p))
+    );
+    if (storedSession) {
+      if (storedSession.expiresAt > Date.now()) {
+        return storedSession;
+      } else {
+        this.logout();
+        return null;
       }
-    } catch {
-      // ignore
     }
 
     // Check cookie fallback
@@ -405,9 +391,7 @@ export class AuthService {
         cookieVal = decodeURIComponent(cookieVal).replace(/^"(.*)"$/, "$1");
         const decoded = JSON.parse(decodeURIComponent(escape(atob(cookieVal)))) as AuthSession;
         if (decoded && decoded.expiresAt > Date.now()) {
-          try {
-            localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(decoded));
-          } catch {}
+          safeSetJson(STORAGE_SESSION_KEY, decoded);
           return decoded;
         }
       }
@@ -435,9 +419,8 @@ export class AuthService {
 
   public static setSession(session: AuthSession, rememberMe = true): void {
     if (typeof window === "undefined") return;
+    safeSetJson(STORAGE_SESSION_KEY, session);
     try {
-      localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(session));
-
       // Encode session into base64 for cookie accessible by middleware
       const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(session))));
       const maxAge = rememberMe ? 60 * 60 * 24 * 30 : 60 * 60 * 24; // 30 days or 1 day
@@ -449,8 +432,8 @@ export class AuthService {
 
   public static clearSession(): void {
     if (typeof window === "undefined") return;
+    safeRemoveItem(STORAGE_SESSION_KEY);
     try {
-      localStorage.removeItem(STORAGE_SESSION_KEY);
       document.cookie = `${SESSION_COOKIE_NAME}=; path=/; max-age=0; SameSite=Lax`;
     } catch {
       // ignore

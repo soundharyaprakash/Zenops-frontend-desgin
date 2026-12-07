@@ -24,6 +24,36 @@ const REDIRECT_IF_AUTHENTICATED_PATHS = [
   "/forgot-password",
 ];
 
+const SAFE_HOST_PATTERN = /^[a-zA-Z0-9.-]+(:\d+)?$/;
+
+function buildRedirectUrl(request: NextRequest, targetPath: string): URL {
+  const url = request.nextUrl.clone();
+  const rawHost = (
+    request.headers.get("x-forwarded-host") ||
+    request.headers.get("host") ||
+    ""
+  )
+    .split(",")[0]
+    .trim();
+  if (rawHost && SAFE_HOST_PATTERN.test(rawHost)) {
+    url.host = rawHost;
+  }
+
+  const rawProto = (request.headers.get("x-forwarded-proto") || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  if (rawProto === "http" || rawProto === "https") {
+    url.protocol = `${rawProto}:`;
+  }
+
+  const parsedTarget = new URL(targetPath, "http://zenops.internal");
+  url.pathname = parsedTarget.pathname;
+  url.search = parsedTarget.search;
+  url.hash = parsedTarget.hash;
+  return url;
+}
+
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
@@ -53,7 +83,7 @@ export function middleware(request: NextRequest) {
   // 3. Root "/" redirects cleanly based on authentication state
   if (pathname === "/") {
     return NextResponse.redirect(
-      new URL(isAuthenticated ? "/dashboard" : "/login", request.url)
+      buildRedirectUrl(request, isAuthenticated ? "/dashboard" : "/login")
     );
   }
 
@@ -65,7 +95,7 @@ export function middleware(request: NextRequest) {
     }
 
     // Redirect protected routes to /login with encoded next target
-    const loginUrl = new URL("/login", request.url);
+    const loginUrl = buildRedirectUrl(request, "/login");
     const targetPath = pathname + (search || "");
     if (targetPath && targetPath !== "/" && targetPath !== "/login") {
       loginUrl.searchParams.set("next", targetPath);
@@ -79,7 +109,7 @@ export function middleware(request: NextRequest) {
       request.nextUrl.searchParams.get("next"),
       "/dashboard"
     );
-    return NextResponse.redirect(new URL(safeTarget, request.url));
+    return NextResponse.redirect(buildRedirectUrl(request, safeTarget));
   }
 
   // 6. All other routes (including /logout, /accept-invite, /verify-otp, /reset-password) pass through

@@ -19,13 +19,14 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { AuthService } from "@/services/auth-service";
+import { sanitizeNextPath } from "@/lib/auth/redirects";
 import { cn } from "@/lib/utils";
 
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const nextUrl = searchParams.get("next") || "/dashboard";
+  const nextUrl = sanitizeNextPath(searchParams.get("next"), "/dashboard");
   const bannerParam = searchParams.get("banner");
 
   const [email, setEmail] = useState("");

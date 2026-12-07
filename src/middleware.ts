@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-
-const SESSION_COOKIE_NAME = "zenops_session";
+import {
+  SESSION_COOKIE_NAME,
+  isValidSessionCookieValue,
+  sanitizeNextPath,
+} from "@/lib/auth/redirects";
 
 // Public authentication paths
 const PUBLIC_AUTH_PATHS = [
@@ -12,6 +15,13 @@ const PUBLIC_AUTH_PATHS = [
   "/reset-password",
   "/accept-invite",
   "/logout",
+];
+
+// Auth entry paths from which an already logged-in user is redirected to /dashboard (or safe ?next=)
+const REDIRECT_IF_AUTHENTICATED_PATHS = [
+  "/login",
+  "/register",
+  "/forgot-password",
 ];
 
 export function middleware(request: NextRequest) {
@@ -29,37 +39,32 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 2. Read session cookie
-  let sessionCookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  let isAuthenticated = false;
+  // 2. Read & validate session cookie
+  const sessionCookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+  const isAuthenticated = isValidSessionCookieValue(sessionCookie);
 
-  if (sessionCookie) {
-    try {
-      sessionCookie = decodeURIComponent(sessionCookie).replace(/^"(.*)"$/, "$1");
-      const decoded = JSON.parse(decodeURIComponent(escape(atob(sessionCookie))));
-      if (decoded && decoded.expiresAt && decoded.expiresAt > Date.now()) {
-        isAuthenticated = true;
-      }
-    } catch {
-      isAuthenticated = false;
-    }
-  }
+  const isPublicAuthPath = PUBLIC_AUTH_PATHS.some(
+    (path) => pathname === path || pathname.startsWith(path + "/")
+  );
+  const isAuthEntryPath = REDIRECT_IF_AUTHENTICATED_PATHS.some(
+    (path) => pathname === path || pathname.startsWith(path + "/")
+  );
 
-  const isPublicAuthPath = PUBLIC_AUTH_PATHS.some((path) => pathname === path || pathname.startsWith(path + "/"));
-
-  // 3. Root "/" always redirects to "/login"
+  // 3. Root "/" redirects cleanly based on authentication state
   if (pathname === "/") {
-    return NextResponse.redirect(new URL("/login", request.url));
+    return NextResponse.redirect(
+      new URL(isAuthenticated ? "/dashboard" : "/login", request.url)
+    );
   }
 
   // 4. User is NOT authenticated:
   if (!isAuthenticated) {
-    // If requesting a public auth page (e.g. /login, /register), allow direct access
+    // Allow public auth routes (e.g. /login, /register, /forgot-password, /verify-otp, /reset-password, /accept-invite, /logout)
     if (isPublicAuthPath) {
       return NextResponse.next();
     }
 
-    // Redirect to /login with next target
+    // Redirect protected routes to /login with encoded next target
     const loginUrl = new URL("/login", request.url);
     const targetPath = pathname + (search || "");
     if (targetPath && targetPath !== "/" && targetPath !== "/login") {
@@ -68,7 +73,16 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // 5. Authenticated user
+  // 5. Logged-in user visiting /login, /register, or /forgot-password redirects to safe ?next= or /dashboard
+  if (isAuthEntryPath) {
+    const safeTarget = sanitizeNextPath(
+      request.nextUrl.searchParams.get("next"),
+      "/dashboard"
+    );
+    return NextResponse.redirect(new URL(safeTarget, request.url));
+  }
+
+  // 6. All other routes (including /logout, /accept-invite, /verify-otp, /reset-password) pass through
   return NextResponse.next();
 }
 

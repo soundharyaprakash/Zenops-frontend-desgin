@@ -913,6 +913,68 @@ export class AuthService {
   }
 
   /**
+   * Update the active session's tenant (tenantId, tenantName, tenantDomain)
+   * when switching workspace tenants in demo mode so RBAC checks match activeTenant.
+   */
+  public static updateSessionTenant(
+    tenantNameOrId: string,
+    knownTenants?: TenantInfo[]
+  ): AuthSession | null {
+    const session = this.getSession();
+    if (!session) return null;
+
+    const pool =
+      knownTenants && knownTenants.length > 0
+        ? knownTenants
+        : session.availableTenants && session.availableTenants.length > 0
+        ? session.availableTenants
+        : AVAILABLE_TENANTS;
+
+    const q = (tenantNameOrId || "").trim().toLowerCase();
+    const matched =
+      pool.find(
+        (t) =>
+          t.id.toLowerCase() === q ||
+          t.name.toLowerCase() === q ||
+          t.shortName.toLowerCase() === q
+      ) ||
+      pool.find((t) => {
+        if (q.includes("choose") || q.includes("career")) return t.id === "CMP_1009_CHOOSECY";
+        if (q.includes("space")) return t.id === "CMP_1015_SPACEZEN";
+        if (q.includes("zendev")) return t.id === "CMP_1001_ZENDEV";
+        return false;
+      });
+
+    if (!matched) return session;
+
+    const updatedSession: AuthSession = {
+      ...session,
+      tenantId: matched.id,
+      tenantName: matched.name,
+      tenantDomain: matched.domain,
+    };
+
+    this.setSession(updatedSession);
+    return updatedSession;
+  }
+
+  /**
+   * Update the active session's demo role (Role Switcher) and persist to storage/cookie.
+   */
+  public static updateSessionRole(role: UserRole): AuthSession | null {
+    const session = this.getSession();
+    if (!session) return null;
+
+    const updatedSession: AuthSession = {
+      ...session,
+      role,
+    };
+
+    this.setSession(updatedSession);
+    return updatedSession;
+  }
+
+  /**
    * Switch the active session to one of the seeded demo accounts by email
    */
   public static switchToDemoUser(email: string): AuthSession | null {

@@ -426,15 +426,51 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(null);
 
   // Enterprise Workspace & Role State
-  const [userRole, setUserRole] = useState<UserRole>("Admin");
+  const [userRole, setUserRoleState] = useState<UserRole>("Admin");
   const [activeTenant, setActiveTenantState] = useState<string>("ZenDev Software Technologies");
   const setActiveTenant = (tenant: string) => {
-    if (tenant !== activeTenant) {
+    const targetTenantId = resolveTenantId(tenant);
+    const matchedTenant =
+      (session?.availableTenants && session.availableTenants.length > 0
+        ? session.availableTenants
+        : AVAILABLE_TENANTS
+      ).find(
+        (t) =>
+          t.id === targetTenantId ||
+          t.name.toLowerCase() === (tenant || "").trim().toLowerCase()
+      );
+    const resolvedTenantName = matchedTenant?.name || tenant;
+
+    if (resolvedTenantName !== activeTenant) {
       hydratedTenantRef.current = null;
       setHydratedTenant(null);
       setIsLoaded(false);
     }
-    setActiveTenantState(tenant);
+    setActiveTenantState(resolvedTenantName);
+
+    const updatedSession = AuthService.updateSessionTenant(
+      resolvedTenantName,
+      session?.availableTenants
+    );
+    if (updatedSession) {
+      setSession(updatedSession);
+    } else if (session) {
+      setSession({
+        ...session,
+        tenantId: matchedTenant?.id || targetTenantId,
+        tenantName: resolvedTenantName,
+        tenantDomain: matchedTenant?.domain || session.tenantDomain,
+      });
+    }
+  };
+  const setUserRole = (role: UserRole) => {
+    setUserRoleState(role);
+    const updatedSession = AuthService.updateSessionRole(role);
+    if (updatedSession) {
+      setSession(updatedSession);
+    } else {
+      setSession((prev) => (prev ? { ...prev, role } : prev));
+    }
   };
   const [selectedEnvironment, setSelectedEnvironment] = useState<string>("All");
   const [tenantDefaultCurrency, setTenantDefaultCurrencyState] = useState<CurrencyCode>("USD");
@@ -461,9 +497,17 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const active = AuthService.getSession();
     if (active) {
-      setSession(active);
-      setUserRole(active.role);
-      setActiveTenant(active.tenantName);
+      const normalizedTenantId = resolveTenantId(active.tenantName || active.tenantId);
+      const syncedSession =
+        active.tenantId !== normalizedTenantId
+          ? AuthService.updateSessionTenant(active.tenantName || normalizedTenantId) || {
+              ...active,
+              tenantId: normalizedTenantId,
+            }
+          : active;
+      setSession(syncedSession);
+      setUserRoleState(syncedSession.role);
+      setActiveTenantState(syncedSession.tenantName);
     }
   }, []);
 
@@ -484,8 +528,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const switchUser = (newSession: AuthSession) => {
     AuthService.setSession(newSession);
     setSession(newSession);
-    setUserRole(newSession.role);
-    setActiveTenant(newSession.tenantName);
+    setUserRoleState(newSession.role);
+    setActiveTenantState(newSession.tenantName);
     showToast("success", "Persona Switched", `Active session is now ${newSession.name} (${newSession.role})`);
   };
 
@@ -496,8 +540,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       const refreshed = AuthService.getSession();
       if (refreshed) {
         setSession(refreshed);
-        setUserRole(refreshed.role);
-        setActiveTenant(refreshed.tenantName);
+        setUserRoleState(refreshed.role);
+        setActiveTenantState(refreshed.tenantName);
       }
       showToast("success", "Profile Saved", "Your profile details have been successfully updated.");
     }
@@ -2299,7 +2343,10 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     // RBAC check when authenticated session is active (or legacy admin/merge guard)
     if (session) {
-      const userCtx = buildSessionUserContext(session, activeTenant);
+      const userCtx = buildSessionUserContext(
+        { ...session, role: userRole || session.role },
+        activeTenant
+      );
       const decision = userCtx
         ? can(userCtx, PERMISSIONS.DISCOVERY_CONFIGURE)
         : { allowed: false, reason: "Missing active user session" };

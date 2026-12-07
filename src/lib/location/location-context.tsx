@@ -43,6 +43,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [selectedLocationIds, setSelectedLocationIdsState] = useState<string[]>([]);
 
+  const [hydratedTenant, setHydratedTenant] = useState<string | null>(null);
   const hydratedTenantRef = useRef<string | null>(null);
   const lastPathnameRef = useRef<string | null>(pathname);
   const consumedInitialUrlRef = useRef(false);
@@ -55,12 +56,16 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
   // Immediately clear location selection whenever active tenant changes
   useEffect(() => {
     hydratedTenantRef.current = null;
+    setHydratedTenant(null);
     setSelectedLocationIdsState([]);
   }, [activeTenant]);
 
   // Sync inbound ?location= param on initial hydration, route navigation (e.g. /settings/locations -> /cis?location=...), and browser popstate
   useEffect(() => {
-    if (!isLoaded || typeof window === "undefined") return;
+    if (!isLoaded || typeof window === "undefined") {
+      hydratedTenantRef.current = null;
+      return;
+    }
 
     const readUrlLocations = () => {
       const params = new URLSearchParams(window.location.search);
@@ -73,7 +78,8 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       return validateLocationIdsForTenant(requested, cis, locations);
     };
 
-    if (hydratedTenantRef.current !== activeTenant) {
+    if (hydratedTenant !== activeTenant) {
+      hydratedTenantRef.current = null;
       const storageKey = `${LOCATION_STORAGE_PREFIX}${tenantStorageId}`;
       let nextIds: string[] = [];
 
@@ -101,11 +107,13 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      hydratedTenantRef.current = activeTenant;
       lastPathnameRef.current = pathname;
       setSelectedLocationIdsState(nextIds);
+      setHydratedTenant(activeTenant);
       return;
     }
+
+    hydratedTenantRef.current = activeTenant;
 
     if (lastPathnameRef.current !== pathname) {
       lastPathnameRef.current = pathname;
@@ -114,7 +122,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         setSelectedLocationIdsState(urlIds);
       }
     }
-  }, [activeTenant, tenantStorageId, isLoaded, cis, locations, pathname]);
+  }, [activeTenant, hydratedTenant, tenantStorageId, isLoaded, cis, locations, pathname]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !isLoaded) return;
@@ -139,7 +147,12 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
 
   // Persist per-tenant selection and sync ?location= URL query param cleanly
   useEffect(() => {
-    if (hydratedTenantRef.current !== activeTenant || typeof window === "undefined") {
+    if (
+      !isLoaded ||
+      hydratedTenant !== activeTenant ||
+      hydratedTenantRef.current !== activeTenant ||
+      typeof window === "undefined"
+    ) {
       return;
     }
 
@@ -162,7 +175,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       url.searchParams.delete("location");
     }
     window.history.replaceState({}, "", url.toString());
-  }, [selectedLocationIds, activeTenant, tenantStorageId, cis, locations]);
+  }, [selectedLocationIds, activeTenant, hydratedTenant, isLoaded, tenantStorageId, cis, locations]);
 
   const setSelectedLocationIds = useCallback(
     (ids: string[]) => {

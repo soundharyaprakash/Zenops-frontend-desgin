@@ -415,6 +415,10 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const [loadedAttTenant, setLoadedAttTenant] = useState<string | null>(null);
   const [auditHistory, setAuditHistory] = useState<CIAuditHistory[]>(INITIAL_AUDIT_HISTORY);
   const [loadedAudTenant, setLoadedAudTenant] = useState<string | null>(null);
+  const [loadedCisTenant, setLoadedCisTenant] = useState<string | null>(null);
+  const [loadedRulesTenant, setLoadedRulesTenant] = useState<string | null>(null);
+  const [hydratedTenant, setHydratedTenant] = useState<string | null>(null);
+  const hydratedTenantRef = useRef<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -423,7 +427,15 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
   // Enterprise Workspace & Role State
   const [userRole, setUserRole] = useState<UserRole>("Admin");
-  const [activeTenant, setActiveTenant] = useState<string>("ZenDev Software Technologies");
+  const [activeTenant, setActiveTenantState] = useState<string>("ZenDev Software Technologies");
+  const setActiveTenant = (tenant: string) => {
+    if (tenant !== activeTenant) {
+      hydratedTenantRef.current = null;
+      setHydratedTenant(null);
+      setIsLoaded(false);
+    }
+    setActiveTenantState(tenant);
+  };
   const [selectedEnvironment, setSelectedEnvironment] = useState<string>("All");
   const [tenantDefaultCurrency, setTenantDefaultCurrencyState] = useState<CurrencyCode>("USD");
 
@@ -499,8 +511,13 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   // Load CIs & Master Locations per tenant and run idempotent reference migration
   useEffect(() => {
     let isCurrent = true;
+    hydratedTenantRef.current = null;
+    setHydratedTenant(null);
     setIsLoaded(false);
+    setLoadedCisTenant(null);
     setLoadedLocationsTenant(null);
+    setCis([]);
+    setLocations([]);
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
     const tenantKey = `${STORAGE_KEY_PREFIX}cis_${tenantSlug}`;
     const locationsKey = `${STORAGE_KEY_PREFIX}locations_${tenantSlug}`;
@@ -521,6 +538,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     }
 
     const applyTenantMigration = (rawCIs: CIItem[]) => {
+      if (!isCurrent) return;
       let prepared = rawCIs;
       if (activeTenant.includes("ZenDev")) {
         prepared = backfillZenDevLocations(prepared);
@@ -537,7 +555,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       setLocationMigrationSummary(migrated.summary);
       setLoadedLocationsTenant(activeTenant);
       setCis(migrated.cis);
-      setIsLoaded(true);
+      setLoadedCisTenant(activeTenant);
     };
 
     try {
@@ -706,6 +724,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setLoadedRelsTenant(null);
     setLoadedAudTenant(null);
+    setRelationships([]);
+    setAuditHistory([]);
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
     const relsKey = `${STORAGE_KEY_PREFIX}rels_${tenantSlug}`;
     const audKey = `${STORAGE_KEY_PREFIX}aud_${tenantSlug}`;
@@ -748,6 +768,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   // Load Data Quality tasks strictly per activeTenant (migrating legacy ZenDev key once)
   useEffect(() => {
     setLoadedDQTenant(null);
+    dqTasksRef.current = [];
+    setDataQualityTasks([]);
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
     const dqKey = `${STORAGE_KEY_PREFIX}dq_${tenantSlug}`;
     try {
@@ -778,6 +800,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let isCurrent = true;
     setLoadedAttTenant(null);
+    setAttestationCampaigns([]);
+    setAttestationDelegations([]);
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
     const attKey = `${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`;
     const delKey = `${STORAGE_KEY_PREFIX}att_delegations_v2_${tenantSlug}`;
@@ -819,6 +843,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
     setLoadedSourcesTenant(null);
+    setLoadedRulesTenant(null);
     try {
       const rulesKey = `${STORAGE_KEY_PREFIX}rules_${tenantSlug}`;
       const storedRules = localStorage.getItem(rulesKey);
@@ -830,6 +855,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     } catch {
       setReconciliationRules(INITIAL_RECONCILIATION_RULES);
     }
+    setLoadedRulesTenant(activeTenant);
 
     try {
       const sourcesKey = `${STORAGE_KEY_PREFIX}sources_${tenantSlug}`;
@@ -853,70 +879,172 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     setLoadedSourcesTenant(activeTenant);
   }, [activeTenant]);
 
-  // Save changes to localStorage per tenant
+  // Mark activeTenant hydrated ONLY after every tenant slice has completed loading
   useEffect(() => {
-    if (!isLoaded || cis.length === 0) return;
+    const allSlicesHydrated =
+      loadedCisTenant === activeTenant &&
+      loadedLocationsTenant === activeTenant &&
+      loadedRelsTenant === activeTenant &&
+      loadedAudTenant === activeTenant &&
+      loadedDQTenant === activeTenant &&
+      loadedSourcesTenant === activeTenant &&
+      loadedRulesTenant === activeTenant &&
+      loadedAttTenant === activeTenant;
+
+    if (!allSlicesHydrated) {
+      hydratedTenantRef.current = null;
+      setHydratedTenant(null);
+      setIsLoaded(false);
+      return;
+    }
+
+    if (hydratedTenant !== activeTenant) {
+      setHydratedTenant(activeTenant);
+      setIsLoaded(true);
+      return;
+    }
+
+    hydratedTenantRef.current = activeTenant;
+  }, [
+    activeTenant,
+    hydratedTenant,
+    loadedCisTenant,
+    loadedLocationsTenant,
+    loadedRelsTenant,
+    loadedAudTenant,
+    loadedDQTenant,
+    loadedSourcesTenant,
+    loadedRulesTenant,
+    loadedAttTenant,
+  ]);
+
+  // Save changes to localStorage per tenant (strictly gated on full hydration for activeTenant)
+  const canPersistForTenant = (sliceTenant: string | null) =>
+    isLoaded &&
+    hydratedTenant === activeTenant &&
+    hydratedTenantRef.current === activeTenant &&
+    sliceTenant === activeTenant;
+
+  useEffect(() => {
+    if (!canPersistForTenant(loadedCisTenant) || cis.length === 0) return;
     try {
       const tenantSlug = activeTenant.replace(/\s+/g, "_");
-      const tenantKey = `${STORAGE_KEY_PREFIX}cis_${tenantSlug}`;
-      localStorage.setItem(tenantKey, JSON.stringify(cis));
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}rules_${tenantSlug}`, JSON.stringify(reconciliationRules));
-      if (loadedSourcesTenant === activeTenant) {
-        localStorage.setItem(`${STORAGE_KEY_PREFIX}sources_${tenantSlug}`, JSON.stringify(discoverySources));
-        localStorage.setItem(`${STORAGE_KEY_PREFIX}runs_${tenantSlug}`, JSON.stringify(discoveryRuns));
-      }
-      if (loadedLocationsTenant === activeTenant) {
-        localStorage.setItem(`${STORAGE_KEY_PREFIX}locations_${tenantSlug}`, JSON.stringify(locations));
-      }
-      if (loadedRelsTenant === activeTenant) {
-        localStorage.setItem(`${STORAGE_KEY_PREFIX}rels_${tenantSlug}`, JSON.stringify(relationships));
-      }
-      if (loadedDQTenant === activeTenant) {
-        localStorage.setItem(`${STORAGE_KEY_PREFIX}dq_${tenantSlug}`, JSON.stringify(dataQualityTasks));
-      }
-      if (loadedAudTenant === activeTenant) {
-        localStorage.setItem(`${STORAGE_KEY_PREFIX}aud_${tenantSlug}`, JSON.stringify(auditHistory));
-      }
-      if (loadedAttTenant === activeTenant) {
-        localStorage.setItem(
-          `${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`,
-          JSON.stringify(attestationCampaigns)
-        );
-        localStorage.setItem(
-          `${STORAGE_KEY_PREFIX}att_delegations_v2_${tenantSlug}`,
-          JSON.stringify(attestationDelegations)
-        );
-      }
+      localStorage.setItem(`${STORAGE_KEY_PREFIX}cis_${tenantSlug}`, JSON.stringify(cis));
+    } catch {
+      // Handle storage quota or private mode
+    }
+  }, [cis, activeTenant, isLoaded, hydratedTenant, loadedCisTenant]);
+
+  useEffect(() => {
+    if (!canPersistForTenant(loadedRulesTenant)) return;
+    try {
+      const tenantSlug = activeTenant.replace(/\s+/g, "_");
+      localStorage.setItem(
+        `${STORAGE_KEY_PREFIX}rules_${tenantSlug}`,
+        JSON.stringify(reconciliationRules)
+      );
+    } catch {
+      // Handle storage quota or private mode
+    }
+  }, [reconciliationRules, activeTenant, isLoaded, hydratedTenant, loadedRulesTenant]);
+
+  useEffect(() => {
+    if (!canPersistForTenant(loadedSourcesTenant)) return;
+    try {
+      const tenantSlug = activeTenant.replace(/\s+/g, "_");
+      localStorage.setItem(
+        `${STORAGE_KEY_PREFIX}sources_${tenantSlug}`,
+        JSON.stringify(discoverySources)
+      );
+      localStorage.setItem(
+        `${STORAGE_KEY_PREFIX}runs_${tenantSlug}`,
+        JSON.stringify(discoveryRuns)
+      );
+    } catch {
+      // Handle storage quota or private mode
+    }
+  }, [discoverySources, discoveryRuns, activeTenant, isLoaded, hydratedTenant, loadedSourcesTenant]);
+
+  useEffect(() => {
+    if (!canPersistForTenant(loadedLocationsTenant)) return;
+    try {
+      const tenantSlug = activeTenant.replace(/\s+/g, "_");
+      localStorage.setItem(`${STORAGE_KEY_PREFIX}locations_${tenantSlug}`, JSON.stringify(locations));
+    } catch {
+      // Handle storage quota or private mode
+    }
+  }, [locations, activeTenant, isLoaded, hydratedTenant, loadedLocationsTenant]);
+
+  useEffect(() => {
+    if (!canPersistForTenant(loadedRelsTenant)) return;
+    try {
+      const tenantSlug = activeTenant.replace(/\s+/g, "_");
+      localStorage.setItem(`${STORAGE_KEY_PREFIX}rels_${tenantSlug}`, JSON.stringify(relationships));
+    } catch {
+      // Handle storage quota or private mode
+    }
+  }, [relationships, activeTenant, isLoaded, hydratedTenant, loadedRelsTenant]);
+
+  useEffect(() => {
+    if (!canPersistForTenant(loadedDQTenant)) return;
+    try {
+      const tenantSlug = activeTenant.replace(/\s+/g, "_");
+      localStorage.setItem(
+        `${STORAGE_KEY_PREFIX}dq_${tenantSlug}`,
+        JSON.stringify(dataQualityTasks)
+      );
+    } catch {
+      // Handle storage quota or private mode
+    }
+  }, [dataQualityTasks, activeTenant, isLoaded, hydratedTenant, loadedDQTenant]);
+
+  useEffect(() => {
+    if (!canPersistForTenant(loadedAudTenant)) return;
+    try {
+      const tenantSlug = activeTenant.replace(/\s+/g, "_");
+      localStorage.setItem(`${STORAGE_KEY_PREFIX}aud_${tenantSlug}`, JSON.stringify(auditHistory));
+    } catch {
+      // Handle storage quota or private mode
+    }
+  }, [auditHistory, activeTenant, isLoaded, hydratedTenant, loadedAudTenant]);
+
+  useEffect(() => {
+    if (!canPersistForTenant(loadedAttTenant)) return;
+    try {
+      const tenantSlug = activeTenant.replace(/\s+/g, "_");
+      localStorage.setItem(
+        `${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`,
+        JSON.stringify(attestationCampaigns)
+      );
+      localStorage.setItem(
+        `${STORAGE_KEY_PREFIX}att_delegations_v2_${tenantSlug}`,
+        JSON.stringify(attestationDelegations)
+      );
     } catch {
       // Handle storage quota or private mode
     }
   }, [
-    cis,
-    activeTenant,
-    reconciliationRules,
-    discoverySources,
-    discoveryRuns,
-    loadedSourcesTenant,
-    locations,
-    loadedLocationsTenant,
-    relationships,
-    loadedRelsTenant,
-    dataQualityTasks,
-    loadedDQTenant,
-    auditHistory,
-    loadedAudTenant,
     attestationCampaigns,
     attestationDelegations,
-    loadedAttTenant,
+    activeTenant,
     isLoaded,
+    hydratedTenant,
+    loadedAttTenant,
   ]);
 
   // Reconcile Data Quality tasks whenever CIs change for the loaded tenant
   useEffect(() => {
-    if (cis.length > 0 && loadedDQTenant === activeTenant && loadedLocationsTenant === activeTenant) {
+    if (
+      isLoaded &&
+      hydratedTenant === activeTenant &&
+      hydratedTenantRef.current === activeTenant &&
+      cis.length > 0 &&
+      loadedDQTenant === activeTenant &&
+      loadedLocationsTenant === activeTenant
+    ) {
       setDataQualityTasks((prev) => enrichAndReconcileTasks(prev, cis));
     }
-  }, [cis, activeTenant, loadedDQTenant, loadedLocationsTenant]);
+  }, [cis, activeTenant, isLoaded, hydratedTenant, loadedDQTenant, loadedLocationsTenant]);
 
   const showToast = (type: ToastMessage["type"], title: string, message?: string) => {
     const id = Math.random().toString(36).substring(2, 9);
@@ -1712,6 +1840,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const next = updater(snapshot);
     dqTasksRef.current = next;
     setDataQualityTasks(next);
+    if (!isLoaded || hydratedTenantRef.current !== activeTenant || loadedDQTenant !== activeTenant) {
+      return true;
+    }
     try {
       const tenantSlug = activeTenant.replace(/\s+/g, "_");
       localStorage.setItem(`${STORAGE_KEY_PREFIX}dq_${tenantSlug}`, JSON.stringify(next));

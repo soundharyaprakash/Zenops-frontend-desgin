@@ -3,7 +3,7 @@
  * Defines colors, edge styles, markers, and animations for ZenOps CMDB graph.
  */
 
-import { CIClass, CriticalityWeight, RelationshipType } from "@/types/cmdb";
+import { CIClass, CriticalityWeight, RelationshipType } from "../../../types/cmdb";
 
 export interface EdgeStyleConfig {
   stroke: string;

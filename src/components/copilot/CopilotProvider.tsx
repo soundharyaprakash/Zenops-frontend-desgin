@@ -11,9 +11,14 @@ import React, {
 } from "react";
 import { usePathname } from "next/navigation";
 import { useCMDB } from "@/context/cmdb-context";
-import { respond } from "@/lib/copilot/mockEngine";
+import { previewReasoningSteps, respond } from "@/lib/copilot/mockEngine";
+import { computePageInsights, type CopilotInsight } from "@/lib/copilot/insights";
 import { resolvePageContext } from "@/lib/copilot/pageContext";
-import type { CopilotContext, CopilotMessage } from "@/lib/copilot/types";
+import type {
+  ActionProposalCardData,
+  CopilotContext,
+  CopilotMessage,
+} from "@/lib/copilot/types";
 
 interface CopilotContextValue {
   isOpen: boolean;
@@ -24,11 +29,14 @@ interface CopilotContextValue {
   isThinking: boolean;
   isStreaming: boolean;
   hasUnread: boolean;
+  insights: CopilotInsight[];
   contextChipDismissed: boolean;
   dismissContextChip: () => void;
   sendMessage: (text: string) => Promise<void>;
   regenerateMessage: (assistantMessageId: string) => Promise<void>;
   retryMessage: (assistantMessageId: string) => Promise<void>;
+  applyActionProposal: (messageId: string, card: ActionProposalCardData) => void;
+  dismissActionProposal: (messageId: string, proposalId: string) => void;
   setFeedback: (messageId: string, feedback: "up" | "down") => void;
   clearChat: () => void;
   currentContext: CopilotContext;
@@ -47,10 +55,17 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
     cis,
     relationships,
     dataQualityTasks,
+    attestationCampaigns,
     activeTenant,
     userRole,
     session,
     getCIById,
+    updateCI,
+    createCopilotDQTask,
+    removeCopilotDQTask,
+    sendAttestationReminder,
+    revertAttestationReminder,
+    showToast,
   } = useCMDB();
 
   const [isOpen, setIsOpen] = useState(false);
@@ -110,6 +125,7 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
       cis,
       relationships,
       dataQualityTasks,
+      attestationCampaigns,
     }),
     [
       activeTenant,
@@ -124,8 +140,11 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
       cis,
       relationships,
       dataQualityTasks,
+      attestationCampaigns,
     ]
   );
+
+  const insights = useMemo(() => computePageInsights(currentContext), [currentContext]);
 
   const open = useCallback(() => {
     setIsOpen(true);
@@ -166,6 +185,35 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
         getCIById,
       });
 
+      const assistantId = replaceAssistantId || makeId("ai");
+      const previewSteps = previewReasoningSteps(promptText, {
+        tenantName: requestContext.tenantName,
+        pageKey: pageSnapshot.pageKey,
+      });
+
+      const initialMsg: CopilotMessage = {
+        id: assistantId,
+        role: "assistant",
+        content: "",
+        isStreaming: false,
+        reasoningSteps: previewSteps,
+        reasoningDone: false,
+        cards: [],
+        sources: [],
+        followUps: [],
+        timestamp: new Date().toISOString(),
+        feedback: null,
+        error: false,
+        promptText,
+      };
+
+      setMessages((prev) => {
+        if (replaceAssistantId) {
+          return prev.map((m) => (m.id === replaceAssistantId ? initialMsg : m));
+        }
+        return [...prev, initialMsg];
+      });
+
       try {
         const res = await respond(promptText, requestContext, pageSnapshot);
         if (streamRunRef.current !== runId) return;
@@ -173,26 +221,18 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
         setIsThinking(false);
         setIsStreaming(true);
 
-        const assistantId = replaceAssistantId || makeId("ai");
-        const initialMsg: CopilotMessage = {
-          id: assistantId,
-          role: "assistant",
-          content: "",
-          isStreaming: true,
-          cards: [],
-          followUps: [],
-          timestamp: new Date().toISOString(),
-          feedback: null,
-          error: false,
-          promptText,
-        };
-
-        setMessages((prev) => {
-          if (replaceAssistantId) {
-            return prev.map((m) => (m.id === replaceAssistantId ? initialMsg : m));
-          }
-          return [...prev, initialMsg];
-        });
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  isStreaming: true,
+                  reasoningSteps: res.reasoningSteps || previewSteps,
+                  reasoningDone: true,
+                }
+              : m
+          )
+        );
 
         // Stream word-by-word (~25 ms per word) while preserving line breaks
         const tokens = res.text.split(/(\s+)/);
@@ -217,7 +257,7 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
 
         if (streamRunRef.current !== runId) return;
 
-        // Reveal final text, cards, and follow-up chips
+        // Reveal final text, cards, source chips, and follow-up chips
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId
@@ -225,7 +265,9 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
                   ...m,
                   content: res.text,
                   isStreaming: false,
+                  reasoningDone: true,
                   cards: res.cards,
+                  sources: res.sources || [],
                   followUps: res.followUps,
                 }
               : m
@@ -237,13 +279,15 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
         setIsThinking(false);
         setIsStreaming(false);
 
-        const errId = replaceAssistantId || makeId("ai-err");
         const errorMsg: CopilotMessage = {
-          id: errId,
+          id: assistantId,
           role: "assistant",
           content: "Something went wrong while generating a response.",
           isStreaming: false,
+          reasoningSteps: previewSteps,
+          reasoningDone: true,
           cards: [],
+          sources: [],
           followUps: [],
           timestamp: new Date().toISOString(),
           feedback: null,
@@ -251,15 +295,165 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
           promptText,
         };
 
-        setMessages((prev) => {
-          if (replaceAssistantId) {
-            return prev.map((m) => (m.id === replaceAssistantId ? errorMsg : m));
-          }
-          return [...prev, errorMsg];
-        });
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? errorMsg : m))
+        );
       }
     },
-    [currentContext]
+    [currentContext, getCIById]
+  );
+
+  const setProposalCardStatus = useCallback(
+    (
+      messageId: string,
+      proposalId: string,
+      nextStatus: "pending" | "applied" | "dismissed"
+    ) => {
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== messageId || !m.cards) return m;
+          return {
+            ...m,
+            cards: m.cards.map((c) =>
+              c.type === "action_proposal" && c.proposalId === proposalId
+                ? { ...c, status: nextStatus }
+                : c
+            ),
+          };
+        })
+      );
+    },
+    []
+  );
+
+  const applyActionProposal = useCallback(
+    (messageId: string, card: ActionProposalCardData) => {
+      const actor = session?.name
+        ? `${session.name} (via Copilot)`
+        : "ZenOps Copilot";
+
+      if (card.actionKind === "assign_owner") {
+        const nextOwner = card.payload.owner || "Priya Sharma";
+        const prevOwner = card.payload.previousOwner || "Unassigned";
+        const res = updateCI(
+          card.targetId,
+          { owner: nextOwner },
+          actor,
+          "COPILOT-ACTION",
+          { silentToast: true }
+        );
+        if (!res.success) return;
+        setProposalCardStatus(messageId, card.proposalId, "applied");
+        showToast(
+          "success",
+          `Assigned owner to ${card.targetId}`,
+          `${card.targetName} owner updated to ${nextOwner}.`,
+          {
+            durationMs: 10000,
+            action: {
+              label: "Undo",
+              onClick: () => {
+                updateCI(
+                  card.targetId,
+                  { owner: prevOwner },
+                  actor,
+                  "COPILOT-UNDO",
+                  { silentToast: true }
+                );
+                setProposalCardStatus(messageId, card.proposalId, "pending");
+                showToast("neutral", "Action Undone", `Restored owner on ${card.targetId} to ${prevOwner}.`);
+              },
+            },
+          }
+        );
+        return;
+      }
+
+      if (card.actionKind === "create_dq_task") {
+        const res = createCopilotDQTask(
+          {
+            ciId: card.payload.ciId || card.targetId,
+            ciName: card.payload.ciName || card.targetName,
+            ciClass: card.payload.ciClass || "Server/VM",
+            issueType: card.payload.issueType || "Stale Discovery",
+            severity: card.payload.severity || "High",
+            proposedFix:
+              card.payload.proposedFix ||
+              `Remediate data quality gap on ${card.targetName}.`,
+          },
+          actor
+        );
+        if (!res.success || !res.task) return;
+        const createdTaskId = res.task.id;
+        setProposalCardStatus(messageId, card.proposalId, "applied");
+        showToast(
+          "success",
+          `Created DQ Task ${createdTaskId}`,
+          `Added ${res.task.issueType} task for ${card.targetId}.`,
+          {
+            durationMs: 10000,
+            action: {
+              label: "Undo",
+              onClick: () => {
+                removeCopilotDQTask(createdTaskId, actor);
+                setProposalCardStatus(messageId, card.proposalId, "pending");
+                showToast("neutral", "Action Undone", `Removed DQ task ${createdTaskId}.`);
+              },
+            },
+          }
+        );
+        return;
+      }
+
+      if (card.actionKind === "draft_attestation_reminder") {
+        const campaignId = card.payload.campaignId || card.targetId;
+        const ownerName = card.payload.ownerName || "Owner";
+        const pendingCount = card.payload.pendingCount || 1;
+        const res = sendAttestationReminder(campaignId, ownerName, pendingCount, {
+          silentToast: true,
+        });
+        if (!res.success) return;
+        setProposalCardStatus(messageId, card.proposalId, "applied");
+        showToast(
+          "success",
+          `Reminder sent to ${ownerName}`,
+          `Dispatched attestation reminder for ${pendingCount} CI(s) in ${campaignId}.`,
+          {
+            durationMs: 10000,
+            action: {
+              label: "Undo",
+              onClick: () => {
+                revertAttestationReminder(
+                  campaignId,
+                  ownerName,
+                  card.payload.previousRemindedAt,
+                  actor
+                );
+                setProposalCardStatus(messageId, card.proposalId, "pending");
+                showToast("neutral", "Action Undone", `Reverted reminder status for ${ownerName}.`);
+              },
+            },
+          }
+        );
+      }
+    },
+    [
+      session?.name,
+      updateCI,
+      createCopilotDQTask,
+      removeCopilotDQTask,
+      sendAttestationReminder,
+      revertAttestationReminder,
+      setProposalCardStatus,
+      showToast,
+    ]
+  );
+
+  const dismissActionProposal = useCallback(
+    (messageId: string, proposalId: string) => {
+      setProposalCardStatus(messageId, proposalId, "dismissed");
+    },
+    [setProposalCardStatus]
   );
 
   const sendMessage = useCallback(
@@ -334,11 +528,14 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
     isThinking,
     isStreaming,
     hasUnread,
+    insights,
     contextChipDismissed,
     dismissContextChip,
     sendMessage,
     regenerateMessage,
     retryMessage,
+    applyActionProposal,
+    dismissActionProposal,
     setFeedback,
     clearChat,
     currentContext,

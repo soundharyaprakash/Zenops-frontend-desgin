@@ -51,6 +51,7 @@ import {
   type LocationMigrationSummary,
 } from "@/lib/cmdb/locations";
 import { can } from "@/lib/rbac/policy";
+import { mergeTest2Relationships } from "@/lib/cmdb/seed-test2-relationships";
 import {
   INITIAL_CIS,
   INITIAL_RELATIONSHIPS,
@@ -74,15 +75,19 @@ import {
   buildSessionUserContext,
   campaignStats,
   canUserAttestItem,
+  computeEscalationCandidates,
   dashboardAttestationMetrics,
   detectDiscoveredMismatches,
   formatAttestationCsv,
   formatScopeSummary,
   generateCampaignItems,
+  getActionableEscalationCandidates,
+  isCriticalOrProdCI,
   isReminderRateLimited,
   matchScopeCIs,
   normalizePersonName,
   personNamesEqual,
+  resolveEscalationTarget,
   resolveTenantId,
   validateChangedSubmission,
   validateRetireSubmission,
@@ -117,6 +122,10 @@ export interface ToastMessage {
   type: "success" | "error" | "info" | "warning" | "neutral";
   title: string;
   message?: string;
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
 }
 
 export {
@@ -168,7 +177,32 @@ interface CMDBContextType {
   // Actions
   addCI: (ci: Omit<CIItem, "id" | "createdAt" | "updatedAt">, actor?: string) => { success: boolean; ci?: CIItem; error?: string };
   bulkAddCIs: (newCIs: Omit<CIItem, "id" | "createdAt" | "updatedAt">[], actor?: string) => { success: boolean; count: number; items: CIItem[] };
-  updateCI: (id: string, updates: Partial<CIItem>, actor?: string, changeRecord?: string) => { success: boolean; ci?: CIItem; error?: string };
+  updateCI: (
+    id: string,
+    updates: Partial<CIItem>,
+    actor?: string,
+    changeRecord?: string,
+    options?: { silentToast?: boolean }
+  ) => { success: boolean; ci?: CIItem; error?: string };
+  createCopilotDQTask: (
+    input: {
+      ciId: string;
+      ciName: string;
+      ciClass: DataQualityTask["ciClass"];
+      issueType: DataQualityTask["issueType"];
+      proposedFix: string;
+      severity: DataQualityTask["severity"];
+      confidence?: number;
+    },
+    actor?: string
+  ) => { success: boolean; task?: DataQualityTask };
+  removeCopilotDQTask: (taskId: string, actor?: string) => void;
+  revertAttestationReminder: (
+    campaignId: string,
+    ownerName: string,
+    previousTimestamp?: string,
+    actor?: string
+  ) => void;
   retireCI: (
     id: string,
     changeRecord?: string,
@@ -282,7 +316,7 @@ interface CMDBContextType {
     campaignId: string,
     ownerName: string,
     pendingCount: number,
-    actor?: string
+    options?: string | { silentToast?: boolean }
   ) => { success: boolean; rateLimited?: boolean; error?: string };
   submitAttestationItem: (params: {
     campaignId: string;
@@ -327,7 +361,11 @@ interface CMDBContextType {
     newOwner: string,
     actor: string,
     note?: string
-  ) => { success: boolean; error?: string };
+  ) => { success: boolean; escalatedToAdmin?: boolean; error?: string };
+  escalateOverdueAttestationItems: (
+    campaignId: string,
+    actor?: string
+  ) => { success: boolean; count: number; rateLimited?: boolean; error?: string };
   delegateAttestationItems: (
     fromOwner: string,
     toOwner: string,
@@ -381,7 +419,12 @@ interface CMDBContextType {
   ) => { success: boolean; importedCount: number; error?: string };
 
   // Toasts
-  showToast: (type: ToastMessage["type"], title: string, message?: string) => void;
+  showToast: (
+    type: ToastMessage["type"],
+    title: string,
+    message?: string,
+    options?: { action?: ToastMessage["action"]; durationMs?: number }
+  ) => void;
   removeToast: (id: string) => void;
 
   // Workspace & Role Awareness
@@ -405,7 +448,7 @@ interface CMDBContextType {
   session: AuthSession | null;
   currentUser: AuthSession | null;
   logout: () => void;
-  switchUser: (newSession: AuthSession) => void;
+  switchUser: (newSession: AuthSession, options?: { silent?: boolean }) => void;
   updateUserProfile: (updates: Partial<User>) => void;
   canEdit: boolean;
   canMerge: boolean;
@@ -592,12 +635,14 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     window.location.href = "/login?banner=signed-out";
   };
 
-  const switchUser = (newSession: AuthSession) => {
+  const switchUser = (newSession: AuthSession, options?: { silent?: boolean }) => {
     AuthService.setSession(newSession);
     setSession(newSession);
     setUserRoleState(newSession.role);
     setActiveTenantState(newSession.tenantName);
-    showToast("success", "Persona Switched", `Active session is now ${newSession.name} (${newSession.role})`);
+    if (!options?.silent) {
+      showToast("success", "Persona Switched", `Active session is now ${newSession.name} (${newSession.role})`);
+    }
   };
 
   const updateUserProfile = (updates: Partial<User>) => {
@@ -737,17 +782,20 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         hydrated = backfillSeedList;
 
         const seedVersion = safeGetItem(seedVersionKey);
-        if (seedVersion !== "2") {
+        if (seedVersion !== "3") {
           CMDBService.fetchCIs(activeTenant).then((seededCIs) => {
             if (!isCurrent) return;
             const existingIds = new Set(hydrated.map((c) => c.id));
-            const missingSeeded = (seededCIs || []).filter((c) => !existingIds.has(c.id));
+            const existingNames = new Set(hydrated.map((c) => c.name.trim().toLowerCase()));
+            const missingSeeded = (seededCIs || []).filter(
+              (c) => !existingIds.has(c.id) && !existingNames.has(c.name.trim().toLowerCase())
+            );
             const nextList = backfillCISources(
               missingSeeded.length > 0 ? [...hydrated, ...missingSeeded] : hydrated,
               stagingRecordsData as unknown as StagingDiscoveryRecord[],
               INITIAL_DISCOVERY_SOURCES
             );
-            safeSetItem(seedVersionKey, "2");
+            safeSetItem(seedVersionKey, "3");
             applyTenantMigration(nextList);
           });
           return () => {
@@ -764,7 +812,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     CMDBService.fetchCIs(activeTenant).then((tenantCIs) => {
       if (isCurrent && tenantCIs) {
-        safeSetItem(seedVersionKey, "2");
+        safeSetItem(seedVersionKey, "3");
         applyTenantMigration(tenantCIs);
       }
     });
@@ -804,23 +852,12 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     safeRemoveItem(`${STORAGE_KEY_PREFIX}att`);
   }, []);
 
-  // Load relationships & audit history strictly per activeTenant
+  // Load audit history strictly per activeTenant
   useEffect(() => {
-    setLoadedRelsTenant(null);
     setLoadedAudTenant(null);
-    setRelationships([]);
     setAuditHistory([]);
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
-    const relsKey = `${STORAGE_KEY_PREFIX}rels_${tenantSlug}`;
     const audKey = `${STORAGE_KEY_PREFIX}aud_${tenantSlug}`;
-
-    const storedRels = safeGetJson<CIRelationship[] | null>(
-      relsKey,
-      null,
-      (p): p is CIRelationship[] => Array.isArray(p)
-    );
-    setRelationships(storedRels || getSeedRelationshipsForTenant(activeTenant));
-    setLoadedRelsTenant(activeTenant);
 
     const storedAud = safeGetJson<CIAuditHistory[] | null>(
       audKey,
@@ -830,6 +867,59 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     setAuditHistory(storedAud || getSeedAuditHistoryForTenant(activeTenant));
     setLoadedAudTenant(activeTenant);
   }, [activeTenant]);
+
+  const latestCisRef = useRef<CIItem[]>(cis);
+  latestCisRef.current = cis;
+
+  // Load relationships strictly per activeTenant after CIs are hydrated (supports dynamic TEST2 ID resolution & idempotent merge)
+  useEffect(() => {
+    if (loadedCisTenant !== activeTenant) {
+      setLoadedRelsTenant(null);
+      setRelationships([]);
+      return;
+    }
+
+    const currentCis = latestCisRef.current;
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    const relsKey = `${STORAGE_KEY_PREFIX}rels_${tenantSlug}`;
+    const test2MergedKey = `${STORAGE_KEY_PREFIX}test2_rels_merged_${tenantSlug}`;
+
+    const storedRels = safeGetJson<CIRelationship[] | null>(
+      relsKey,
+      null,
+      (p): p is CIRelationship[] => Array.isArray(p)
+    );
+
+    if (!storedRels) {
+      const seeded = getSeedRelationshipsForTenant(activeTenant, currentCis);
+      if (
+        activeTenant === "ZenDev Software Technologies" &&
+        currentCis.some((c) => c.name.startsWith("TEST2-") && !c.name.startsWith("TEST2-BS-"))
+      ) {
+        safeSetItem(test2MergedKey, "1");
+      }
+      setRelationships(seeded);
+      setLoadedRelsTenant(activeTenant);
+      return;
+    }
+
+    let resolvedRels = storedRels;
+    if (
+      activeTenant === "ZenDev Software Technologies" &&
+      safeGetItem(test2MergedKey) !== "1"
+    ) {
+      const hasTest2Infra = currentCis.some(
+        (c) => c.name.startsWith("TEST2-") && !c.name.startsWith("TEST2-BS-")
+      );
+      resolvedRels = mergeTest2Relationships(storedRels, currentCis);
+      if (hasTest2Infra || resolvedRels.length > storedRels.length) {
+        safeSetItem(test2MergedKey, "1");
+      }
+    }
+
+    setRelationships(resolvedRels);
+    setLoadedRelsTenant(activeTenant);
+  }, [activeTenant, loadedCisTenant]);
 
   // Load Data Quality tasks strictly per activeTenant (migrating legacy ZenDev key once)
   useEffect(() => {
@@ -870,7 +960,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     setAttestationCampaigns([]);
     setAttestationDelegations([]);
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
-    const attKey = `${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`;
+    const attKey = `${STORAGE_KEY_PREFIX}att_v4_${tenantSlug}`;
     const delKey = `${STORAGE_KEY_PREFIX}att_delegations_v2_${tenantSlug}`;
 
     const storedDel = safeGetJson<OwnerDelegation[]>(
@@ -1070,7 +1160,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!canPersistForTenant(loadedAttTenant)) return;
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
-    safeSetJson(`${STORAGE_KEY_PREFIX}att_v2_${tenantSlug}`, attestationCampaigns);
+    safeSetJson(`${STORAGE_KEY_PREFIX}att_v4_${tenantSlug}`, attestationCampaigns);
     safeSetJson(`${STORAGE_KEY_PREFIX}att_delegations_v2_${tenantSlug}`, attestationDelegations);
   }, [
     attestationCampaigns,
@@ -1165,12 +1255,20 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     };
   }, [activeTenant, isLoaded, hydratedTenant, loadedDQTenant, loadedLocationsTenant]);
 
-  const showToast = (type: ToastMessage["type"], title: string, message?: string) => {
+  const showToast = (
+    type: ToastMessage["type"],
+    title: string,
+    message?: string,
+    options?: { action?: ToastMessage["action"]; durationMs?: number }
+  ) => {
     const id = Math.random().toString(36).substring(2, 9);
-    setToasts((prev) => [...prev, { id, type, title, message }]);
+    setToasts((prev) => [
+      ...prev,
+      { id, type, title, message, action: options?.action },
+    ]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
+    }, options?.durationMs ?? 4500);
   };
 
   const removeToast = (id: string) => {
@@ -1625,7 +1723,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     id: string,
     updates: Partial<CIItem>,
     actor = "Enterprise Admin",
-    changeRecord?: string
+    changeRecord?: string,
+    options?: { silentToast?: boolean }
   ) => {
     const existing = cis.find((c) => c.id === id);
     if (!existing) {
@@ -1779,8 +1878,96 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       });
     }
 
-    showToast("success", "CI Updated", `${updatedItem.name} has been updated successfully.`);
+    if (!options?.silentToast) {
+      showToast("success", "CI Updated", `${updatedItem.name} has been updated successfully.`);
+    }
     return { success: true, ci: updatedItem };
+  };
+
+  const createCopilotDQTask: CMDBContextType["createCopilotDQTask"] = (
+    input,
+    actor = "ZenOps Copilot"
+  ) => {
+    const now = new Date().toISOString();
+    const task: DataQualityTask = {
+      id: `DQ-AI-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      ciId: input.ciId,
+      ciName: input.ciName,
+      ciClass: input.ciClass,
+      issueType: input.issueType,
+      proposedFix: input.proposedFix,
+      confidence: input.confidence ?? 90,
+      approver: "Elena Rostova",
+      approverRole: "Data Steward · Platform Governance",
+      status: "Pending",
+      severity: input.severity,
+      createdAt: now,
+    };
+    setDataQualityTasks((prev) => [task, ...prev]);
+    logAudit(
+      input.ciId,
+      input.ciName,
+      "dataQualityTask",
+      "None",
+      `${task.id}: ${input.issueType}`,
+      actor,
+      "Create",
+      "COPILOT-ACTION"
+    );
+    return { success: true, task };
+  };
+
+  const removeCopilotDQTask: CMDBContextType["removeCopilotDQTask"] = (
+    taskId,
+    actor = "ZenOps Copilot"
+  ) => {
+    const target = dataQualityTasks.find((t) => t.id === taskId);
+    setDataQualityTasks((prev) => prev.filter((t) => t.id !== taskId));
+    if (target) {
+      logAudit(
+        target.ciId,
+        target.ciName,
+        "dataQualityTask",
+        `${target.id}: ${target.issueType}`,
+        "Reverted (Undo)",
+        actor,
+        "Update",
+        "COPILOT-UNDO"
+      );
+    }
+  };
+
+  const revertAttestationReminder: CMDBContextType["revertAttestationReminder"] = (
+    campaignId,
+    ownerName,
+    previousTimestamp,
+    actor = "ZenOps Copilot"
+  ) => {
+    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    setAttestationCampaigns((prev) =>
+      prev.map((c) => {
+        if (c.id !== campaignId) return c;
+        const nextMap = { ...(c.lastRemindedAt || {}) };
+        if (previousTimestamp) {
+          nextMap[ownerName] = previousTimestamp;
+        } else {
+          delete nextMap[ownerName];
+        }
+        return { ...c, lastRemindedAt: nextMap };
+      })
+    );
+    if (campaign) {
+      logAudit(
+        campaignId,
+        campaign.name,
+        "attestationReminder",
+        `Reminder sent to ${ownerName}`,
+        "Reverted (Undo)",
+        actor,
+        "Attestation",
+        "COPILOT-UNDO"
+      );
+    }
   };
 
   // Create a Four-Eyes pending approval request
@@ -3296,8 +3483,10 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   const sendAttestationReminder: CMDBContextType["sendAttestationReminder"] = (
     campaignId,
     ownerName,
-    pendingCount
+    pendingCount,
+    options
   ) => {
+    const silentToast = typeof options === "object" && Boolean(options?.silentToast);
     const campaign = attestationCampaigns.find((c) => c.id === campaignId);
     const auth = guardOrDenyAttestation(
       authorizeAttestationAction({
@@ -3351,11 +3540,13 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       `ATT-REMIND-${campaignId}`
     );
 
-    showToast(
-      "success",
-      `Reminder sent to ${ownerName}`,
-      `Notified ${ownerName} regarding ${pendingCount} pending CI(s) in ${campaignId}.`
-    );
+    if (!silentToast) {
+      showToast(
+        "success",
+        `Reminder sent to ${ownerName}`,
+        `Notified ${ownerName} regarding ${pendingCount} pending CI(s) in ${campaignId}.`
+      );
+    }
     return { success: true };
   };
 
@@ -3449,10 +3640,13 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     const nowIso = new Date().toISOString();
     const isConfirmed = outcome === "Confirmed";
+    const requiresStewardReview =
+      isConfirmed && isCriticalOrProdCI(ci, item.environment);
+    const autoApproveConfirmed = isConfirmed && !requiresStewardReview;
 
     const updatedItem: AttestationItem = {
       ...item,
-      status: isConfirmed ? "Approved" : "Submitted",
+      status: autoApproveConfirmed ? "Approved" : "Submitted",
       outcome,
       comments: comments?.trim() || undefined,
       proposedChanges: outcome === "Changed" ? proposedChanges : undefined,
@@ -3466,8 +3660,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           : undefined,
       submittedBy: actor,
       submittedAt: nowIso,
-      decidedBy: isConfirmed ? "Auto-Approved (Confirmed)" : undefined,
-      decidedAt: isConfirmed ? nowIso : undefined,
+      decidedBy: autoApproveConfirmed ? "Auto-Approved (Confirmed)" : undefined,
+      decidedAt: autoApproveConfirmed ? nowIso : undefined,
       onBehalfOf: isOverride ? item.assignedOwner : undefined,
       overrideReason: isOverride ? overrideReason?.trim() : undefined,
       history: [
@@ -3475,9 +3669,15 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         {
           at: nowIso,
           actor,
-          action: isOverride ? `override_${outcome}` : `submitted_${outcome}`,
+          action: isOverride
+            ? `override_${outcome}`
+            : requiresStewardReview
+            ? "submitted_Confirmed_critical_review"
+            : `submitted_${outcome}`,
           note: isOverride
             ? `On behalf of ${item.assignedOwner}: ${overrideReason?.trim()}`
+            : requiresStewardReview
+            ? comments?.trim() || "Queued for steward sign-off (Production/Critical CI)"
             : comments?.trim(),
         },
       ],
@@ -3491,7 +3691,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       )
     );
 
-    if (isConfirmed) {
+    if (autoApproveConfirmed) {
       applyConfirmedToCI(item.ciId, campaignId, actor, "Confirmed");
     }
 
@@ -3511,8 +3711,10 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     showToast(
       "success",
       isOverride ? "Admin Override Recorded" : `Response Submitted (${outcome})`,
-      isConfirmed
+      autoApproveConfirmed
         ? `${item.ciName} confirmed live and CI verification date updated.`
+        : requiresStewardReview
+        ? `${item.ciName} confirmed by owner — routed to Steward review (Production/Critical CI).`
         : `${item.ciName} submitted for Data Steward review.`
     );
     return { success: true };
@@ -3599,6 +3801,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     const nowIso = new Date().toISOString();
     const idSet = new Set(itemIds);
+    const ciMap = new Map(cis.map((c) => [c.id, c]));
+    const autoApprovedCiIds = new Set<string>();
+    let stewardQueuedCount = 0;
 
     setAttestationCampaigns((prev) =>
       prev.map((c) => {
@@ -3607,21 +3812,30 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           ...c,
           items: c.items.map((item) => {
             if (!idSet.has(item.id)) return item;
+            const targetCi = ciMap.get(item.ciId);
+            const requiresStewardReview = isCriticalOrProdCI(targetCi, item.environment);
+            if (!requiresStewardReview) {
+              autoApprovedCiIds.add(item.ciId);
+            } else {
+              stewardQueuedCount++;
+            }
             return {
               ...item,
-              status: "Approved",
+              status: requiresStewardReview ? "Submitted" : "Approved",
               outcome: "Confirmed",
               comments: comment.trim(),
               submittedBy: actor,
               submittedAt: nowIso,
-              decidedBy: "Auto-Approved (Bulk Confirmed)",
-              decidedAt: nowIso,
+              decidedBy: requiresStewardReview ? undefined : "Auto-Approved (Bulk Confirmed)",
+              decidedAt: requiresStewardReview ? undefined : nowIso,
               history: [
                 ...item.history,
                 {
                   at: nowIso,
                   actor,
-                  action: "bulk_confirmed",
+                  action: requiresStewardReview
+                    ? "bulk_confirmed_critical_review"
+                    : "bulk_confirmed",
                   note: comment.trim(),
                 },
               ],
@@ -3631,10 +3845,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       })
     );
 
-    const confirmedCiIds = new Set(targetItems.map((t) => t.ciId));
     setCis((prev) =>
       prev.map((c) => {
-        if (!confirmedCiIds.has(c.id)) return c;
+        if (!autoApprovedCiIds.has(c.id)) return c;
         const nextCi: CIItem = {
           ...c,
           lastVerified: nowIso,
@@ -3664,7 +3877,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     showToast(
       "success",
       `Confirmed ${targetItems.length} CI(s)`,
-      `Individually audited ${targetItems.length} confirmed CIs in ${campaignId}.`
+      stewardQueuedCount > 0
+        ? `${autoApprovedCiIds.size} non-critical auto-approved; ${stewardQueuedCount} Production/Critical CI(s) routed to Steward review.`
+        : `Individually audited ${targetItems.length} confirmed CIs in ${campaignId}.`
     );
     return { success: true, count: targetItems.length };
   };
@@ -3733,10 +3948,13 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const nowIso = new Date().toISOString();
     const prevSummary = `${item.outcome || "None"} (${item.status})`;
     const isConfirmed = outcome === "Confirmed";
+    const requiresStewardReview =
+      isConfirmed && isCriticalOrProdCI(ci, item.environment);
+    const autoApproveConfirmed = isConfirmed && !requiresStewardReview;
 
     const updatedItem: AttestationItem = {
       ...item,
-      status: isConfirmed ? "Approved" : "Submitted",
+      status: autoApproveConfirmed ? "Approved" : "Submitted",
       outcome,
       comments: comments.trim(),
       proposedChanges: outcome === "Changed" ? proposedChanges : item.proposedChanges,
@@ -3745,8 +3963,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         outcome === "Retire"
           ? { dependents: dependents || [], changeRecordId: retireChangeRecordId?.trim() }
           : item.retireRequest,
-      decidedBy: isConfirmed ? "Auto-Approved (Amended)" : undefined,
-      decidedAt: isConfirmed ? nowIso : undefined,
+      decidedBy: autoApproveConfirmed ? "Auto-Approved (Amended)" : undefined,
+      decidedAt: autoApproveConfirmed ? nowIso : undefined,
       history: [
         ...item.history,
         {
@@ -3766,7 +3984,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       )
     );
 
-    if (isConfirmed) {
+    if (autoApproveConfirmed) {
       applyConfirmedToCI(item.ciId, campaignId, actor, "Confirmed");
     }
 
@@ -3942,6 +4160,23 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         "Attestation",
         cr || campaignId
       );
+    } else if (item.outcome === "Confirmed") {
+      applyConfirmedToCI(
+        item.ciId,
+        campaignId,
+        item.submittedBy || approver,
+        "Confirmed"
+      );
+      logAudit(
+        item.ciId,
+        item.ciName,
+        "attestationStatus",
+        "Submitted (Confirmed)",
+        "Confirmed",
+        approver,
+        "Attestation",
+        campaignId
+      );
     }
 
     setAttestationCampaigns((prev) =>
@@ -4016,6 +4251,13 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     const nowIso = new Date().toISOString();
     const prevOwner = item.assignedOwner;
+    const prevCount = item.reassignCount ?? 0;
+    const nextCount = prevCount + 1;
+    const hitLimit = prevCount >= 2;
+    const finalOwner = hitLimit ? "CMDB Administrator" : cleanNew;
+    const finalOwnerSource: AttestationItem["ownerSource"] = hitLimit
+      ? "cmdb_admin"
+      : item.ownerSource;
 
     setAttestationCampaigns((prev) =>
       prev.map((c) =>
@@ -4026,7 +4268,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
                 i.id === itemId
                   ? {
                       ...i,
-                      assignedOwner: cleanNew,
+                      assignedOwner: finalOwner,
+                      ownerSource: finalOwnerSource,
+                      reassignCount: nextCount,
                       status: "Pending",
                       outcome: null,
                       reassignTo: undefined,
@@ -4039,8 +4283,12 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
                         {
                           at: nowIso,
                           actor,
-                          action: "reassigned",
-                          note: `${prevOwner} -> ${cleanNew}${note ? ` (${note})` : ""}`,
+                          action: hitLimit ? "escalated_reassign_limit" : "reassigned",
+                          note: hitLimit
+                            ? `Reassign limit reached (previous reassignCount=${prevCount}): escalated from ${prevOwner} to CMDB Administrator${
+                                note ? ` (${note})` : ""
+                              }`
+                            : `${prevOwner} -> ${cleanNew}${note ? ` (${note})` : ""}`,
                         },
                       ],
                     }
@@ -4050,6 +4298,25 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           : c
       )
     );
+
+    if (hitLimit) {
+      logAudit(
+        campaignId,
+        `${item.ciName} (${item.ciId})`,
+        "escalated_reassign_limit",
+        `${prevOwner} (reassignCount=${prevCount})`,
+        `CMDB Administrator (reassignCount=${nextCount})`,
+        actor,
+        "Attestation",
+        campaignId
+      );
+      showToast(
+        "warning",
+        "Auto-Escalated to CMDB Administrator",
+        `${item.ciName} hit the 2x NotMine/reassign limit and was escalated to CMDB Administrator.`
+      );
+      return { success: true, escalatedToAdmin: true };
+    }
 
     logAudit(
       campaignId,
@@ -4062,7 +4329,99 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       campaignId
     );
     showToast("success", "Item Reassigned", `${item.ciName} returned to Pending for ${cleanNew}.`);
-    return { success: true };
+    return { success: true, escalatedToAdmin: false };
+  };
+
+  const escalateOverdueAttestationItems: CMDBContextType["escalateOverdueAttestationItems"] = (
+    campaignId
+  ) => {
+    const campaign = attestationCampaigns.find((c) => c.id === campaignId);
+    const auth = guardOrDenyAttestation(
+      authorizeAttestationAction({
+        session,
+        activeTenant,
+        permission: PERMISSIONS.ATTESTATION_MANAGE,
+        resource: campaign ? { tenantId: campaign.scope.tenantId } : undefined,
+        targetId: campaignId,
+        targetName: campaign ? `${campaign.name} (Overdue Escalation)` : campaignId,
+      })
+    );
+    if (!auth.actor) return { success: false, count: 0, error: auth.error };
+
+    if (!campaign) return { success: false, count: 0, error: "Campaign not found." };
+
+    const now = new Date();
+    const allCandidates = computeEscalationCandidates(campaign, now);
+    if (allCandidates.length === 0) {
+      return {
+        success: false,
+        count: 0,
+        error: "No pending items are overdue by more than 3 days.",
+      };
+    }
+
+    const actionable = getActionableEscalationCandidates(campaign, now);
+    if (actionable.length === 0) {
+      showToast(
+        "warning",
+        "Escalation already sent today",
+        `All ${allCandidates.length} overdue item(s) in ${campaignId} were already escalated within the last 24 hours.`
+      );
+      return { success: false, count: 0, rateLimited: true };
+    }
+
+    const nowIso = now.toISOString();
+    const sender = auth.actor;
+    const ciMap = new Map(cis.map((c) => [c.id, c]));
+    const targetIds = new Set(actionable.map((i) => i.id));
+    const escalationTargets: string[] = [];
+
+    setAttestationCampaigns((prev) =>
+      prev.map((c) => {
+        if (c.id !== campaignId) return c;
+        return {
+          ...c,
+          items: c.items.map((item) => {
+            if (!targetIds.has(item.id)) return item;
+            const target = resolveEscalationTarget(item, ciMap.get(item.ciId));
+            escalationTargets.push(target);
+            return {
+              ...item,
+              escalatedAt: nowIso,
+              escalatedTo: target,
+              history: [
+                ...item.history,
+                {
+                  at: nowIso,
+                  actor: sender,
+                  action: "escalated_overdue",
+                  note: `Escalated >3d overdue CI to ${target}`,
+                },
+              ],
+            };
+          }),
+        };
+      })
+    );
+
+    const uniqueTargets = Array.from(new Set(escalationTargets));
+    logAudit(
+      campaignId,
+      campaign.name,
+      "attestationEscalated",
+      `${actionable.length} overdue (>3d) pending CI(s)`,
+      `Escalated to ${uniqueTargets.join(", ") || "Support Ops"}`,
+      sender,
+      "Attestation",
+      `ATT-ESC-${campaignId}`
+    );
+
+    showToast(
+      "success",
+      "Escalation sent (mock)",
+      `Escalated ${actionable.length} overdue CI(s) in ${campaignId} to manager/support lead.`
+    );
+    return { success: true, count: actionable.length };
   };
 
   const delegateAttestationItems: CMDBContextType["delegateAttestationItems"] = (
@@ -4697,6 +5056,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         addCI,
         bulkAddCIs,
         updateCI,
+        createCopilotDQTask,
+        removeCopilotDQTask,
+        revertAttestationReminder,
         retireCI,
         deleteCI,
         getCIById,
@@ -4731,6 +5093,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         amendAttestationItem,
         decideAttestationItem,
         reassignAttestationItem,
+        escalateOverdueAttestationItems,
         delegateAttestationItems,
         exportAttestationCsv,
         createLocation,

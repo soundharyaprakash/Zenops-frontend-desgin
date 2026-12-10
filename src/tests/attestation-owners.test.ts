@@ -44,8 +44,8 @@ console.log("===================================================================
 // 1. Sum invariants across all seeded campaigns from real items
 {
   assert(
-    INITIAL_ATTESTATION_CAMPAIGNS.length === 3,
-    "1.0: Tenant initializes with 3 campaigns (Active, Closed, Draft)"
+    INITIAL_ATTESTATION_CAMPAIGNS.length === 6,
+    "1.0: Tenant initializes with 6 realistic campaigns (2 Active, 1 Closing overdue, 1 Closed, 1 Draft, 1 Cancelled)"
   );
 
   for (const campaign of INITIAL_ATTESTATION_CAMPAIGNS) {
@@ -110,8 +110,8 @@ console.log("===================================================================
   const cmcOwners = deriveCampaignOwnerProgress(cmcActive);
 
   assert(
-    cmcCampaigns.length === 3 && cmcOwners.some((o) => o.name.includes("Kavitha")),
-    "3.1 (Choose My Career): Generates 3 tenant-isolated campaigns from Kavitha's CIs",
+    cmcCampaigns.length === 6 && cmcOwners.some((o) => o.name.includes("Kavitha")),
+    "3.1 (Choose My Career): Generates 6 tenant-isolated campaigns from Kavitha's CIs",
     cmcOwners.map((o) => ({ name: o.name, assigned: o.assigned, certified: o.certified }))
   );
 
@@ -123,8 +123,8 @@ console.log("===================================================================
   const spzOwners = deriveCampaignOwnerProgress(spzActive);
 
   assert(
-    spzCampaigns.length === 3 && spzOwners.some((o) => o.name.includes("Vikram Seth")),
-    "3.2 (SpaceZen LLC): Generates 3 tenant-isolated campaigns from Dr. Vikram Seth's CIs",
+    spzCampaigns.length === 6 && spzOwners.some((o) => o.name.includes("Vikram Seth")),
+    "3.2 (SpaceZen LLC): Generates 6 tenant-isolated campaigns from Dr. Vikram Seth's CIs",
     spzOwners.map((o) => ({ name: o.name, assigned: o.assigned, certified: o.certified }))
   );
 }

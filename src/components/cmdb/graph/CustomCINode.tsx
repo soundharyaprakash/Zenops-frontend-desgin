@@ -13,6 +13,7 @@ import {
   Cpu,
   Shield,
   Activity,
+  AlertTriangle,
 } from "lucide-react";
 import { CIItem, CIClass } from "@/types/cmdb";
 import { cn } from "@/lib/utils";
@@ -27,6 +28,11 @@ export interface CustomCINodeData {
     label: string;
   };
   hasSevereRisk?: boolean;
+  isSpof?: boolean;
+  isChaosTarget?: boolean;
+  isChaosImpacted?: boolean;
+  isChaosRipple?: boolean;
+  isChaosDownService?: boolean;
   graphMode: "all" | "upstream" | "downstream";
   onNodeClick: (id: string) => void;
   onNodeMouseEnter: (id: string) => void;
@@ -75,7 +81,19 @@ function getStatusIndicatorColor(status: string) {
 
 export const CustomCINode = memo(function CustomCINode({ data }: NodeProps) {
   const nodeData = data as unknown as CustomCINodeData;
-  const { ci, isSelected, isFaded, isHovered, hopBadge, hasSevereRisk, graphMode } = nodeData;
+  const {
+    ci,
+    isSelected,
+    isFaded,
+    isHovered,
+    hopBadge,
+    hasSevereRisk,
+    isSpof,
+    isChaosTarget,
+    isChaosImpacted,
+    isChaosRipple,
+    isChaosDownService,
+  } = nodeData;
 
   const isInactive =
     ci.operationalStatus === "Offline" ||
@@ -130,8 +148,12 @@ export const CustomCINode = memo(function CustomCINode({ data }: NodeProps) {
         className={cn(
           "w-16 h-16 rounded-2xl flex items-center justify-center relative transition-all duration-300",
           "bg-[#111726] dark:bg-[#111726] border-2",
-          // Base Border & Background
-          isSelected
+          // Base Border & Background (Chaos overrides take top priority)
+          isChaosTarget
+            ? "border-red-500 bg-red-500/25 ring-4 ring-red-500/50 shadow-[0_0_28px_rgba(239,68,68,0.75)] scale-110 animate-pulse"
+            : isChaosImpacted
+            ? "border-red-500 bg-red-500/20 ring-2 ring-red-500/45 shadow-[0_0_22px_rgba(239,68,68,0.55)]"
+            : isSelected
             ? "border-primary bg-primary/10 ring-4 ring-primary/40 shadow-[0_0_24px_rgba(31,107,255,0.45)] scale-105"
             : isUpstream
             ? "border-red-500 bg-red-500/10 ring-2 ring-red-500/40 shadow-[0_0_18px_rgba(239,68,68,0.35)]"
@@ -139,9 +161,18 @@ export const CustomCINode = memo(function CustomCINode({ data }: NodeProps) {
             ? "border-blue-500 bg-blue-500/10 ring-2 ring-blue-500/40 shadow-[0_0_18px_rgba(59,130,246,0.35)]"
             : "border-border-strong hover:border-primary/80 hover:bg-[#161F33] hover:shadow-glass-hover",
           // Pulse on severe blast radius or active source
-          hasSevereRisk && isSelected && "animate-pulse"
+          hasSevereRisk && isSelected && !isChaosTarget && "animate-pulse",
+          isChaosRipple && "animate-pulse-ripple"
         )}
       >
+        {/* Expanding Ripple Overlay on Chaos Cascade */}
+        {isChaosRipple && (
+          <span
+            aria-hidden="true"
+            className="absolute -inset-1.5 rounded-2xl border-2 border-red-500 animate-ping opacity-75 pointer-events-none"
+          />
+        )}
+
         {/* Subtle Inner Glass Sheen */}
         <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-white/10 to-transparent pointer-events-none" />
 
@@ -154,17 +185,31 @@ export const CustomCINode = memo(function CustomCINode({ data }: NodeProps) {
         <div
           className={cn(
             "absolute top-1.5 left-1.5 w-2 h-2 rounded-full",
-            getStatusIndicatorColor(ci.operationalStatus)
+            isChaosTarget || isChaosImpacted
+              ? "bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.9)]"
+              : getStatusIndicatorColor(ci.operationalStatus)
           )}
-          title={`Status: ${ci.operationalStatus}`}
+          title={`Status: ${isChaosTarget || isChaosImpacted ? "SIMULATED FAILURE" : ci.operationalStatus}`}
         />
+
+        {/* Blinking DOWN Badge for Tier 0 Business Services during Chaos */}
+        {isChaosDownService && (
+          <div
+            className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-mono font-extrabold tracking-wider shadow-md animate-pulse whitespace-nowrap z-10"
+            title="Business Service interrupted during failure simulation"
+          >
+            DOWN
+          </div>
+        )}
 
         {/* Hop Badge (Top Right) */}
         {hopBadge && (
           <div
             className={cn(
               "absolute -top-2 -right-2 px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold shadow-md",
-              hopBadge.type === "upstream"
+              isChaosTarget || isChaosImpacted
+                ? "bg-red-600 text-white"
+                : hopBadge.type === "upstream"
                 ? "bg-red-500 text-white"
                 : hopBadge.type === "downstream"
                 ? "bg-blue-600 text-white"
@@ -172,6 +217,17 @@ export const CustomCINode = memo(function CustomCINode({ data }: NodeProps) {
             )}
           >
             {hopBadge.label}
+          </div>
+        )}
+
+        {/* SPOF Warning Badge (Bottom Edge) */}
+        {isSpof && (
+          <div
+            className="absolute -bottom-2 left-1/2 -translate-x-1/2 inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full bg-amber-500 text-slate-950 text-[8.5px] font-bold tracking-tight shadow-md whitespace-nowrap"
+            title="Single Point of Failure (SPOF)"
+          >
+            <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+            <span>SPOF</span>
           </div>
         )}
       </div>

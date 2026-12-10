@@ -22,7 +22,10 @@ import { PERMISSIONS } from "@/lib/rbac/permissions";
 import {
   campaignStats,
   computeEffectiveCampaignStatus,
+  computeEscalationCandidates,
   formatShortDate,
+  getActionableEscalationCandidates,
+  getGracePeriodInfo,
   isItemOverdue,
   normalizePersonName,
 } from "@/lib/attestation/selectors";
@@ -43,7 +46,10 @@ interface AdminWorkspaceModalProps {
     itemId: string,
     newOwner: string,
     note?: string
-  ) => { success: boolean; error?: string };
+  ) => { success: boolean; escalatedToAdmin?: boolean; error?: string };
+  onEscalateOverdue?: (
+    campaignId: string
+  ) => { success: boolean; count: number; rateLimited?: boolean; error?: string };
   onOverrideItem: (params: {
     campaignId: string;
     itemId: string;
@@ -63,6 +69,7 @@ export function AdminWorkspaceModal({
   currentActor,
   onExportCsv,
   onReassignItem,
+  onEscalateOverdue,
   onOverrideItem,
   onOpenCloseDialog,
   onOpenCancelDialog,
@@ -139,6 +146,15 @@ export function AdminWorkspaceModal({
 
   const effStatus = computeEffectiveCampaignStatus(campaign);
   const isEditableCampaign = effStatus === "Active" || effStatus === "Closing";
+  const graceInfo = getGracePeriodInfo(campaign);
+  const escalationCandidates = computeEscalationCandidates(campaign);
+  const actionableEscalations = getActionableEscalationCandidates(campaign);
+  const allEscalatedRecently =
+    escalationCandidates.length > 0 && actionableEscalations.length === 0;
+  const escalationCountDisplay =
+    actionableEscalations.length > 0
+      ? actionableEscalations.length
+      : escalationCandidates.length;
 
   const handleExportCsv = () => {
     onExportCsv(campaign);
@@ -208,6 +224,26 @@ export function AdminWorkspaceModal({
                   Export CSV
                 </Button>
               </Can>
+              {isEditableCampaign && escalationCandidates.length > 0 && onEscalateOverdue && (
+                <Can permission={PERMISSIONS.ATTESTATION_MANAGE}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    leftIcon={<ShieldAlert className="w-3.5 h-3.5 text-rose-500" />}
+                    title={
+                      allEscalatedRecently
+                        ? "Overdue items already escalated within 24 hours"
+                        : `Escalate ${escalationCountDisplay} pending item(s) overdue > 3 days`
+                    }
+                    className={
+                      allEscalatedRecently ? "opacity-60 text-text-muted" : undefined
+                    }
+                    onClick={() => onEscalateOverdue(campaign.id)}
+                  >
+                    Escalate overdue ({escalationCountDisplay})
+                  </Button>
+                </Can>
+              )}
               {isEditableCampaign && (
                 <Can permission={PERMISSIONS.ATTESTATION_MANAGE}>
                   <Button
@@ -240,6 +276,17 @@ export function AdminWorkspaceModal({
       }
     >
       <div className="space-y-4 text-xs">
+        {/* Round 2 Task 3: Grace Period Banner */}
+        {graceInfo.inGrace && (
+          <div
+            role="status"
+            className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/35 text-xs text-amber-800 dark:text-amber-300"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span className="font-medium">{graceInfo.bannerText}</span>
+          </div>
+        )}
+
         {/* Summary Metrics Row */}
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 p-3 rounded-lg bg-sunken border border-border">
           <div>
@@ -376,6 +423,11 @@ export function AdminWorkspaceModal({
                 Close
               </button>
             </div>
+            {(reassignTarget.reassignCount ?? 0) >= 2 && (
+              <p className="p-2 rounded bg-amber-500/15 border border-amber-500/30 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                Reassign limit reached ({reassignTarget.reassignCount}x): confirming another reassign will auto-escalate this item to <strong>CMDB Administrator</strong>.
+              </p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <select
                 value={newOwner}
@@ -536,13 +588,37 @@ export function AdminWorkspaceModal({
                           </span>
                         </td>
                         <td className="py-2 px-2.5 whitespace-nowrap">
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1 flex-wrap">
                             <Lozenge appearance="subtle" variant={statusVariant(item)} size="xs">
                               {item.status}
                             </Lozenge>
                             {overdue && (
                               <Lozenge appearance="bold" variant="danger" size="xs">
                                 Overdue
+                              </Lozenge>
+                            )}
+                            {item.escalatedAt && (
+                              <Lozenge
+                                appearance="subtle"
+                                variant="danger"
+                                size="xs"
+                                title={`Escalated to ${item.escalatedTo || "Support Lead"} on ${formatShortDate(item.escalatedAt)}`}
+                              >
+                                Escalated
+                              </Lozenge>
+                            )}
+                            {(item.reassignCount ?? 0) >= 2 && (
+                              <Lozenge
+                                appearance="subtle"
+                                variant="warning"
+                                size="xs"
+                                title={
+                                  item.reassignCount! > 2
+                                    ? `Reassigned ${item.reassignCount}x — auto-escalated to CMDB Administrator`
+                                    : "Reassigned 2x — next reassign auto-escalates to CMDB Administrator"
+                                }
+                              >
+                                Reassigned 2x
                               </Lozenge>
                             )}
                           </div>

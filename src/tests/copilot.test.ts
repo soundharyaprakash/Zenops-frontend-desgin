@@ -14,6 +14,7 @@ import React from "react";
 import ReactDOMServer from "react-dom/server";
 import { respond } from "../lib/copilot/mockEngine";
 import { INITIAL_SUGGESTIONS, getAvailableCIs } from "../lib/copilot/mockData";
+import { computePageInsights } from "../lib/copilot/insights";
 import { resolvePageContext } from "../lib/copilot/pageContext";
 import {
   getSuggestedPromptsForContext,
@@ -280,6 +281,88 @@ async function runTests() {
       !merged.some((m) => m.toLowerCase() === `who owns ${ci1002.name.toLowerCase()}?`),
     "6.4: Ambiguous ci-360 prompt resolves context.entity CI-1002 and mergeFollowUpSuggestions skips already-asked prompts",
     { cardIds: ambiguousRes.cards.map((c) => (c.type === "ci" ? c.id : c.type)), merged }
+  );
+
+  // 14. Reasoning steps, Source chips, Visual cards, and Action Proposal cards
+  const blastWithGraph = await respond("What is the blast radius if PROD-DB-MUMBAI-01 goes down?", baseContext);
+  const healthVisuals = await respond("Summarize today's CMDB health", {
+    ...baseContext,
+    currentRoute: "/dashboard",
+    pageKey: "dashboard",
+  });
+  const missingOwnerAction = await respond("Which CIs have no owner?", {
+    ...baseContext,
+    currentRoute: "/cis",
+    pageKey: "ci-list",
+    cis: [
+      {
+        ...sampleCis[0],
+        id: "CI-UNOWNED-TEST",
+        name: "unowned-node-01",
+        owner: "Unassigned",
+      },
+    ],
+  });
+
+  assert(
+    Boolean(blastWithGraph.reasoningSteps && blastWithGraph.reasoningSteps.length >= 3) &&
+      Boolean(blastWithGraph.sources && blastWithGraph.sources.some((s) => s.kind === "ci" && s.id === "CI-000492")) &&
+      blastWithGraph.cards.some((c) => c.type === "blast_radius_graph") &&
+      healthVisuals.cards.some((c) => c.type === "trust_gauge") &&
+      healthVisuals.cards.some((c) => c.type === "dq_bar_chart") &&
+      missingOwnerAction.cards.some(
+        (c) => c.type === "action_proposal" && c.actionKind === "assign_owner" && c.targetId === "CI-UNOWNED-TEST"
+      ),
+    "7.1: Responses include >=3 reasoning steps, clickable source chips, inline SVG visual cards, and assign_owner action proposal",
+    {
+      steps: blastWithGraph.reasoningSteps?.length,
+      sources: blastWithGraph.sources?.map((s) => s.id),
+      healthCards: healthVisuals.cards.map((c) => c.type),
+    }
+  );
+
+  // 15. Attestation intents (overdue attestors, campaign health summary, draft reminder) & CoverageRing
+  const attCtx: CopilotContext = {
+    ...baseContext,
+    currentRoute: "/attestation-campaigns",
+    pageKey: "attestation-campaigns",
+    pageLabel: "Attestation Campaigns",
+    ciId: undefined,
+    ciName: undefined,
+  };
+  const attOverdue = await respond("Which attestors are overdue?", attCtx);
+  const attHealth = await respond("Show campaign health summary", attCtx);
+  const attReminder = await respond("Draft reminder for overdue attestors", attCtx);
+
+  assert(
+    attOverdue.cards.some((c) => c.type === "coverage_ring") &&
+      attHealth.cards.some((c) => c.type === "coverage_ring") &&
+      attReminder.cards.some(
+        (c) => c.type === "action_proposal" && c.actionKind === "draft_attestation_reminder"
+      ) &&
+      Boolean(attHealth.sources?.some((s) => s.kind === "campaign")),
+    "7.2: Attestation intents return CoverageRing, reminder ActionProposalCard, and campaign source chips",
+    {
+      overdueCards: attOverdue.cards.map((c) => c.type),
+      reminderCards: attReminder.cards.map((c) => c.type),
+    }
+  );
+
+  // 16. Proactive page insights (page-aware & tenant-isolated)
+  const attInsights = computePageInsights(attCtx);
+  const chooseInsights = computePageInsights({
+    tenantName: "Choose My Career",
+    userRole: "Admin",
+    currentRoute: "/attestation-campaigns",
+    pageTitle: "Attestation Campaigns",
+    pageKey: "attestation-campaigns",
+  });
+  assert(
+    attInsights.length > 0 &&
+      attInsights.some((i) => i.prompt.toLowerCase().includes("attest")) &&
+      chooseInsights.length > 0,
+    "7.3: computePageInsights generates page-aware tenant-scoped insights",
+    { attInsights: attInsights.map((i) => i.label), chooseCount: chooseInsights.length }
   );
 
   console.log("\n================================================================================");

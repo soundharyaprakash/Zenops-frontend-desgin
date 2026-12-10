@@ -27,6 +27,7 @@ import businessServicesData from "../data/business-services.json";
 import stagingRecordsData from "../data/staging-records.json";
 import { backfillCISources } from "../lib/discovery/sourceSelectors";
 import { backfillTenantLocations, normalizeCILocation } from "../lib/cmdb/locations";
+import { TEST2_BUSINESS_SERVICE_CIS } from "../lib/cmdb/seed-test2-relationships";
 import { buildSeededCampaignsForTenant } from "../lib/attestation/seed";
 import { resolveTenantId } from "../lib/attestation/selectors";
 import {
@@ -106,6 +107,16 @@ export class CMDBService {
           company_id: "CMP_1001_ZENDEV",
           sys_domain: "zendev.zenops.io",
         });
+      }
+    });
+    TEST2_BUSINESS_SERVICE_CIS.forEach((bs) => {
+      const bsNameLower = bs.name.trim().toLowerCase();
+      if (
+        !combined.some(
+          (item) => item.id === bs.id || item.name.trim().toLowerCase() === bsNameLower
+        )
+      ) {
+        combined.push(bs);
       }
     });
     return backfillTenantLocations(
@@ -339,8 +350,12 @@ export class CMDBService {
   // ---------------------------------------------------------------------------
   // GOVERNANCE, AUDIT & METRICS
   // ---------------------------------------------------------------------------
-  static async fetchRelationships(tenant = "ZenDev Software Technologies"): Promise<CIRelationship[]> {
-    return getSeedRelationshipsForTenant(tenant);
+  static async fetchRelationships(
+    tenant = "ZenDev Software Technologies",
+    cisOverride?: CIItem[]
+  ): Promise<CIRelationship[]> {
+    const resolvedCIs = cisOverride || this.getTenantDataset(tenant);
+    return getSeedRelationshipsForTenant(tenant, resolvedCIs);
   }
 
   static async fetchDiscoverySources(): Promise<DiscoverySource[]> {

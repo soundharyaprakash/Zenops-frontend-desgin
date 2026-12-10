@@ -21,6 +21,8 @@ import {
 } from "@/lib/copilot/suggestedPrompts";
 import { MarkdownText } from "./MarkdownText";
 import { CopilotCardRenderer } from "./CopilotCards";
+import { ReasoningSteps } from "./ReasoningSteps";
+import { SourceChips } from "./SourceChips";
 import { cn } from "@/lib/utils";
 
 function formatMsgTime(iso: string): string {
@@ -41,6 +43,7 @@ export function CopilotPanel() {
     messages,
     isThinking,
     isStreaming,
+    insights,
     contextChipDismissed,
     dismissContextChip,
     sendMessage,
@@ -282,6 +285,44 @@ export function CopilotPanel() {
               </div>
             </div>
 
+            {insights.length > 0 && (
+              <div className="space-y-1.5 pl-9" data-testid="copilot-page-insights">
+                <p className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">
+                  Insights for this page
+                </p>
+                <div className="space-y-1.5">
+                  {insights.map((ins) => (
+                    <button
+                      key={ins.id}
+                      type="button"
+                      onClick={() => sendMessage(ins.prompt)}
+                      className="w-full text-left px-3 py-2 rounded-xl bg-surface dark:bg-raised hover:bg-selected dark:hover:bg-overlay border border-border dark:ring-1 dark:ring-white/10 transition-colors flex items-start gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <span
+                        className={cn(
+                          "w-2 h-2 rounded-full shrink-0 mt-1",
+                          ins.severity === "critical"
+                            ? "bg-rose-500"
+                            : ins.severity === "warning"
+                            ? "bg-amber-500"
+                            : "bg-primary"
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0">
+                        <span className="text-xs font-semibold text-default block truncate">
+                          {ins.label}
+                        </span>
+                        <span className="text-[11px] text-muted block truncate">
+                          {ins.detail}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="space-y-1.5 pl-9">
               <p className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">
                 Suggested for this page
@@ -333,6 +374,14 @@ export function CopilotPanel() {
               </div>
 
               <div className="flex-1 min-w-0 space-y-2">
+                {/* Animated Collapsible Reasoning Steps */}
+                {msg.reasoningSteps && msg.reasoningSteps.length > 0 && (
+                  <ReasoningSteps
+                    steps={msg.reasoningSteps}
+                    done={Boolean(msg.reasoningDone)}
+                  />
+                )}
+
                 {/* Assistant Bubble / Error State */}
                 {msg.error ? (
                   <div className="rounded-2xl rounded-tl-sm bg-danger-bg border border-danger/30 px-3.5 py-2.5 text-xs text-danger flex items-center justify-between gap-2">
@@ -350,22 +399,33 @@ export function CopilotPanel() {
                     </button>
                   </div>
                 ) : (
-                  <div className="rounded-2xl rounded-tl-sm bg-sunken dark:bg-raised px-3.5 py-2.5 break-words">
-                    <MarkdownText content={msg.content} />
-                  </div>
+                  (msg.reasoningDone || !msg.reasoningSteps) && (
+                    <div className="rounded-2xl rounded-tl-sm bg-sunken dark:bg-raised px-3.5 py-2.5 break-words">
+                      <MarkdownText content={msg.content} />
+                    </div>
+                  )
                 )}
 
                 {/* Rich Response Cards */}
-                {!msg.isStreaming && msg.cards && msg.cards.length > 0 && (
+                {!msg.isStreaming && msg.reasoningDone && msg.cards && msg.cards.length > 0 && (
                   <div className="space-y-2">
                     {msg.cards.map((card, i) => (
-                      <CopilotCardRenderer key={`${msg.id}-card-${i}`} card={card} />
+                      <CopilotCardRenderer
+                        key={`${msg.id}-card-${i}`}
+                        messageId={msg.id}
+                        card={card}
+                      />
                     ))}
                   </div>
                 )}
 
+                {/* Clickable Source Chips */}
+                {!msg.isStreaming && msg.reasoningDone && !msg.error && (
+                  <SourceChips sources={msg.sources} />
+                )}
+
                 {/* Action Bar + Hover Timestamp + Follow-ups */}
-                {!msg.isStreaming && !msg.error && (
+                {!msg.isStreaming && msg.reasoningDone && !msg.error && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-0.5">
@@ -458,8 +518,9 @@ export function CopilotPanel() {
           );
         })}
 
-        {/* Typing Indicator */}
-        {isThinking && (
+        {/* Typing Indicator fallback when thinking without placeholder steps */}
+        {isThinking &&
+          messages[messages.length - 1]?.role !== "assistant" && (
           <div className="flex items-start gap-2.5">
             <div
               className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 mt-0.5 shadow-xs"

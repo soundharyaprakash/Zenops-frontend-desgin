@@ -12,8 +12,9 @@ const LazyCopilotPanel = dynamic(
 );
 
 export function CopilotLauncher() {
-  const { isOpen, toggle, hasUnread, launcherButtonRef } = useCopilot();
+  const { isOpen, toggle, hasUnread, insights, launcherButtonRef } = useCopilot();
   const [hasLoadedPanel, setHasLoadedPanel] = useState(false);
+  const insightCount = insights.length;
 
   // Lazy-mount panel bundle only on first open
   useEffect(() => {
@@ -56,7 +57,13 @@ export function CopilotLauncher() {
           ref={launcherButtonRef}
           type="button"
           onClick={toggle}
-          aria-label={isOpen ? "Close ZenOps Copilot" : "Open ZenOps Copilot"}
+          aria-label={
+            isOpen
+              ? "Close ZenOps Copilot"
+              : insightCount > 0
+              ? `Open ZenOps Copilot (${insightCount} insights for this page)`
+              : "Open ZenOps Copilot"
+          }
           aria-expanded={isOpen}
           aria-controls="zenops-copilot-dialog"
           style={{ background: "var(--brand-gradient)" }}
@@ -64,16 +71,27 @@ export function CopilotLauncher() {
             "relative w-14 h-14 rounded-full text-white flex items-center justify-center cursor-pointer select-none transition-all duration-200",
             "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-app",
             "hover:scale-[1.08] hover:brightness-110 hover:shadow-[0_0_26px_rgba(25,200,240,0.6)] active:scale-95",
-            !isOpen && "animate-copilot-float animate-copilot-glow",
+            !isOpen && "animate-copilot-float animate-copilot-glow motion-reduce:animate-none",
             isOpen && "shadow-lg"
           )}
         >
-          {/* Unread Notification Dot (disappears after first open) */}
-          {hasUnread && !isOpen && (
+          {/* Insight Count Badge (or unread fallback dot when closed) */}
+          {!isOpen && insightCount > 0 ? (
             <span
-              className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-rose-500 ring-2 ring-surface"
+              data-testid="copilot-insight-badge"
+              className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-rose-500 text-white text-[10.5px] font-bold font-mono flex items-center justify-center ring-2 ring-surface shadow-sm"
               aria-hidden="true"
-            />
+            >
+              {insightCount > 9 ? "9+" : insightCount}
+            </span>
+          ) : (
+            hasUnread &&
+            !isOpen && (
+              <span
+                className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-rose-500 ring-2 ring-surface"
+                aria-hidden="true"
+              />
+            )
           )}
 
           {/* Morphing Icon: Sparkles <-> X */}

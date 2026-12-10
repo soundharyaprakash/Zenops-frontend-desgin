@@ -1,13 +1,15 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Lock, Plus, ShieldCheck } from "lucide-react";
+import { ArrowUpDown, Lock, Plus, ShieldCheck, UserCog } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
+import { useDisplayCurrency } from "@/lib/currency/currency-context";
+import { safeGetItem, safeSetItem } from "@/lib/storage";
 import { AttestationCampaign } from "@/types/cmdb";
 import { cn } from "@/lib/utils";
 import { Can } from "@/components/rbac/Can";
@@ -15,13 +17,17 @@ import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { OwnerAttestationProgress } from "@/lib/cmdb/attestationOwners";
 import {
+  AttestationDemoPersonaId,
   AttestationTabKey,
   campaignStats,
   canUserAttestItem,
+  computeCampaignBusinessImpact,
   computeEffectiveCampaignStatus,
   dashboardAttestationMetrics,
   getVisibleAttestationTabs,
   normalizePersonName,
+  resolveAttestationDemoPersonas,
+  resolveTenantId,
 } from "@/lib/attestation/selectors";
 import { LaunchCampaignModal } from "./attestation/LaunchCampaignModal";
 import { AdminWorkspaceModal } from "./attestation/AdminWorkspaceModal";
@@ -50,12 +56,15 @@ export function AttestationCampaignsView() {
     amendAttestationItem,
     decideAttestationItem,
     reassignAttestationItem,
+    escalateOverdueAttestationItems,
     delegateAttestationItems,
     exportAttestationCsv,
     activeTenant,
     session,
+    switchUser,
   } = useCMDB();
   const { filteredCIsByLocation, filteredCIIdSet, isLocationFilterActive } = useLocationFilter();
+  const { displayCurrency, ratesTable } = useDisplayCurrency();
 
   const scopedCampaigns = useMemo(
     () =>
@@ -96,6 +105,80 @@ export function AttestationCampaignsView() {
     () => normalizePersonName(session?.name) || "",
     [session?.name]
   );
+
+  // Task 1: Tenant-scoped Demo Persona Switcher ("View as")
+  const tenantSlug = useMemo(
+    () => (activeTenant || "ZenDev").replace(/\s+/g, "_"),
+    [activeTenant]
+  );
+  const personaStorageKey = `zenops_att_persona_${tenantSlug}`;
+  const demoPersonas = useMemo(
+    () => resolveAttestationDemoPersonas(attestationCampaigns, cis),
+    [attestationCampaigns, cis]
+  );
+  const [selectedPersonaId, setSelectedPersonaId] =
+    useState<AttestationDemoPersonaId>("admin");
+
+  useEffect(() => {
+    if (!session) return;
+    const saved = safeGetItem(personaStorageKey) as AttestationDemoPersonaId | null;
+    const isValidSaved = saved === "admin" || saved === "owner" || saved === "steward";
+    if (!isValidSaved) {
+      // Infer initial match from session role for display consistency without forcing unauthorized roles
+      const roleLower = (session.role || "").toLowerCase();
+      if (roleLower.includes("steward") || roleLower.includes("manager")) {
+        setSelectedPersonaId("steward");
+      } else if (roleLower.includes("owner")) {
+        setSelectedPersonaId("owner");
+      } else {
+        setSelectedPersonaId("admin");
+      }
+      return;
+    }
+
+    setSelectedPersonaId(saved);
+    const target = demoPersonas.find((p) => p.id === saved);
+    if (
+      target &&
+      (session.role !== target.role ||
+        normalizePersonName(session.name) !== normalizePersonName(target.name))
+    ) {
+      switchUser(
+        {
+          ...session,
+          name: target.name,
+          role: target.role,
+          groups: target.groups,
+          services: target.services,
+          tenantId: resolveTenantId(activeTenant),
+          tenantName: activeTenant,
+        },
+        { silent: true }
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [personaStorageKey, activeTenant]);
+
+  const handleSelectDemoPersona = (personaId: AttestationDemoPersonaId) => {
+    setSelectedPersonaId(personaId);
+    safeSetItem(personaStorageKey, personaId);
+    const target = demoPersonas.find((p) => p.id === personaId);
+    if (!target || !session) return;
+    switchUser(
+      {
+        ...session,
+        name: target.name,
+        role: target.role,
+        groups: target.groups,
+        services: target.services,
+        tenantId: resolveTenantId(activeTenant),
+        tenantName: activeTenant,
+      },
+      { silent: true }
+    );
+  };
+
+  const [campaignSort, setCampaignSort] = useState<"default" | "highest-risk">("default");
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(
     () => visibleTabs[0] || "campaigns"
@@ -146,8 +229,40 @@ export function AttestationCampaignsView() {
         activeOrDraft.push(camp);
       }
     }
+
+    if (campaignSort === "highest-risk") {
+      const impactCache = new Map<string, number>();
+      const getRisk = (camp: AttestationCampaign) => {
+        if (!impactCache.has(camp.id)) {
+          impactCache.set(
+            camp.id,
+            computeCampaignBusinessImpact(
+              camp,
+              filteredCIsByLocation,
+              relationships,
+              displayCurrency,
+              ratesTable
+            ).riskDisplayAmount
+          );
+        }
+        return impactCache.get(camp.id) || 0;
+      };
+      activeOrDraft.sort((a, b) => {
+        const diff = getRisk(b) - getRisk(a);
+        if (diff !== 0) return diff;
+        return a.dueDate.localeCompare(b.dueDate);
+      });
+    }
+
     return { activeAndDraftCampaigns: activeOrDraft, archivedCampaigns: archived };
-  }, [scopedCampaigns]);
+  }, [
+    scopedCampaigns,
+    campaignSort,
+    filteredCIsByLocation,
+    relationships,
+    displayCurrency,
+    ratesTable,
+  ]);
 
   // Tenant & location-scoped dashboard metrics for KPI strip
   const attestationKpis = useMemo(
@@ -263,19 +378,50 @@ export function AttestationCampaignsView() {
           </p>
         </div>
 
-        <Can permission={PERMISSIONS.ATTESTATION_MANAGE}>
-          <Button
-            size="sm"
-            variant={activeTab === "campaigns" && hasDraftCard ? "secondary" : "primary"}
-            leftIcon={<Plus className="w-4 h-4" />}
-            onClick={() => {
-              setEditingDraft(null);
-              setIsLaunchOpen(true);
-            }}
-          >
-            Launch campaign
-          </Button>
-        </Can>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {/* Task 1: Compact "View as" Demo Persona Switcher */}
+          <div className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 shadow-sm">
+            <UserCog className="w-3.5 h-3.5 text-primary shrink-0" />
+            <label
+              htmlFor="attestation-persona-select"
+              className="text-[11px] font-medium text-text-muted whitespace-nowrap"
+            >
+              View as
+            </label>
+            <select
+              id="attestation-persona-select"
+              aria-label="View as demo persona"
+              value={selectedPersonaId}
+              onChange={(e) =>
+                handleSelectDemoPersona(e.target.value as AttestationDemoPersonaId)
+              }
+              className="bg-transparent text-xs font-semibold text-text-default focus:outline-none cursor-pointer pr-1"
+            >
+              {demoPersonas.map((p) => (
+                <option key={p.id} value={p.id} className="bg-surface text-text-default">
+                  {p.label} ({p.name})
+                </option>
+              ))}
+            </select>
+            <Lozenge appearance="subtle" variant="warning" size="xs">
+              Demo persona
+            </Lozenge>
+          </div>
+
+          <Can permission={PERMISSIONS.ATTESTATION_MANAGE}>
+            <Button
+              size="sm"
+              variant={activeTab === "campaigns" && hasDraftCard ? "secondary" : "primary"}
+              leftIcon={<Plus className="w-4 h-4" />}
+              onClick={() => {
+                setEditingDraft(null);
+                setIsLaunchOpen(true);
+              }}
+            >
+              Launch campaign
+            </Button>
+          </Can>
+        </div>
       </div>
 
       {/* B) Underline Tabs directly under the header */}
@@ -446,27 +592,62 @@ export function AttestationCampaignsView() {
               </div>
             </Card>
           ) : (
-            /* D) 2-Column Campaign Cards Grid (>= 560px on xl) */
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-              {activeAndDraftCampaigns.map((camp) => (
-                <CampaignCard
-                  key={camp.id}
-                  campaign={camp}
-                  cis={filteredCIsByLocation}
-                  onOpenWorkspace={(id) => setSelectedCampaignId(id)}
-                  onExportCsv={handleExportCampaign}
-                  onCloseCampaign={(c) => {
-                    setForceCloseSubmitted(false);
-                    setClosingCampaign(c);
-                  }}
-                  onEditDraft={(c) => {
-                    setEditingDraft(c);
-                    setIsLaunchOpen(true);
-                  }}
-                  onLaunchDraft={handleLaunchDraftDirect}
-                  onSendReminder={handleSendReminder}
-                />
-              ))}
+            /* D) Sort Toolbar + 2-Column Campaign Cards Grid (>= 560px on xl) */
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-xs text-text-muted">
+                  Showing <strong className="text-text-default">{activeAndDraftCampaigns.length}</strong>{" "}
+                  active, closing &amp; draft campaigns
+                </p>
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-text-muted shrink-0" />
+                  <label htmlFor="campaigns-sort-select" className="text-text-muted">
+                    Sort:
+                  </label>
+                  <select
+                    id="campaigns-sort-select"
+                    aria-label="Sort campaigns"
+                    value={campaignSort}
+                    onChange={(e) =>
+                      setCampaignSort(e.target.value as "default" | "highest-risk")
+                    }
+                    className="bg-transparent font-medium text-text-default focus:outline-none cursor-pointer"
+                  >
+                    <option value="default" className="bg-surface text-text-default">
+                      Default order
+                    </option>
+                    <option value="highest-risk" className="bg-surface text-text-default">
+                      Highest risk first
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                {activeAndDraftCampaigns.map((camp) => (
+                  <CampaignCard
+                    key={camp.id}
+                    campaign={camp}
+                    cis={filteredCIsByLocation}
+                    relationships={relationships}
+                    onOpenWorkspace={(id) => setSelectedCampaignId(id)}
+                    onExportCsv={handleExportCampaign}
+                    onCloseCampaign={(c) => {
+                      setForceCloseSubmitted(false);
+                      setClosingCampaign(c);
+                    }}
+                    onEditDraft={(c) => {
+                      setEditingDraft(c);
+                      setIsLaunchOpen(true);
+                    }}
+                    onLaunchDraft={handleLaunchDraftDirect}
+                    onSendReminder={handleSendReminder}
+                    onEscalateOverdue={(campId) =>
+                      escalateOverdueAttestationItems(campId, currentUserName)
+                    }
+                  />
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -519,6 +700,9 @@ export function AttestationCampaignsView() {
         onExportCsv={handleExportCampaign}
         onReassignItem={(cid, iid, newOwner, note) =>
           reassignAttestationItem(cid, iid, newOwner, currentUserName, note)
+        }
+        onEscalateOverdue={(campId) =>
+          escalateOverdueAttestationItems(campId, currentUserName)
         }
         onOverrideItem={(p) =>
           submitAttestationItem({

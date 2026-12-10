@@ -1,13 +1,14 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Node, Edge } from "@xyflow/react";
+import { Node, Edge, type Connection } from "@xyflow/react";
 import { CIItem, CIRelationship } from "@/types/cmdb";
 import { CustomCINode } from "./CustomCINode";
 import { CustomCIEdge } from "./CustomCIEdge";
 import { GraphLegend } from "./GraphLegend";
 import { DependencyCanvas } from "./DependencyCanvas";
 import { extractVisibleSubgraph } from "./graph-layout";
+import type { ChaosVisualState } from "@/lib/relationships/chaos-simulation";
 
 const nodeTypes = {
   ciNode: CustomCINode,
@@ -29,11 +30,15 @@ interface N8nGraphCanvasProps {
   downstreamHopMap: Map<string, number>;
   upstreamEdgeIds: Set<string>;
   downstreamEdgeIds: Set<string>;
+  spofIds?: Set<string>;
+  chaosState?: ChaosVisualState;
   hasSevereRisk?: boolean;
   filterPredicate?: (ci: CIItem) => boolean;
   edgeFilterPredicate?: (rel: CIRelationship) => boolean;
   onNodeClick: (id: string) => void;
   onEdgeClick: (rel: CIRelationship) => void;
+  nodesConnectable?: boolean;
+  onConnect?: (connection: Connection) => void;
 }
 
 export function N8nGraphCanvas({
@@ -47,11 +52,15 @@ export function N8nGraphCanvas({
   downstreamHopMap,
   upstreamEdgeIds,
   downstreamEdgeIds,
+  spofIds,
+  chaosState,
   hasSevereRisk,
   filterPredicate,
   edgeFilterPredicate,
   onNodeClick,
   onEdgeClick,
+  nodesConnectable = false,
+  onConnect,
 }: N8nGraphCanvasProps) {
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
@@ -117,6 +126,12 @@ export function N8nGraphCanvas({
         hopBadge = { type: "downstream", label: `D${downstreamHopMap.get(ci.id)}` };
       }
 
+      const isChaosActive = Boolean(chaosState?.active);
+      const isChaosTarget = isChaosActive && chaosState?.sourceCiId === ci.id;
+      const isChaosImpacted = isChaosActive && Boolean(chaosState?.failedNodeIds.has(ci.id));
+      const isChaosRipple = isChaosActive && Boolean(chaosState?.rippleNodeIds.has(ci.id));
+      const isChaosDownService = isChaosActive && Boolean(chaosState?.downServiceIds.has(ci.id));
+
       return {
         id: ci.id,
         type: "ciNode",
@@ -128,6 +143,11 @@ export function N8nGraphCanvas({
           isHovered: hoveredNodeId === ci.id,
           hopBadge,
           hasSevereRisk: isSelected && hasSevereRisk,
+          isSpof: Boolean(spofIds?.has(ci.id)),
+          isChaosTarget,
+          isChaosImpacted,
+          isChaosRipple,
+          isChaosDownService,
           graphMode,
           onNodeClick,
           onNodeMouseEnter: (id: string) => setHoveredNodeId(id),
@@ -143,6 +163,8 @@ export function N8nGraphCanvas({
     graphMode,
     upstreamHopMap,
     downstreamHopMap,
+    spofIds,
+    chaosState,
     hasSevereRisk,
     onNodeClick,
   ]);
@@ -167,6 +189,9 @@ export function N8nGraphCanvas({
         sourceHandle = "bottom";
       }
 
+      const isChaosActive = Boolean(chaosState?.active);
+      const isChaosFailedEdge = isChaosActive && Boolean(chaosState?.failedEdgeIds.has(rel.id));
+
       return {
         id: rel.id,
         source: rel.parentCiId,
@@ -178,6 +203,8 @@ export function N8nGraphCanvas({
           relationship: rel,
           isUpstreamImpacted,
           isDownstreamImpacted,
+          isChaosActive,
+          isChaosFailedEdge,
           graphMode,
           isFaded,
           isHighlighted,
@@ -191,6 +218,7 @@ export function N8nGraphCanvas({
     downstreamEdgeIds,
     directEdgeIds,
     selectedCiId,
+    chaosState,
     graphMode,
     onEdgeClick,
   ]);
@@ -236,6 +264,8 @@ export function N8nGraphCanvas({
       showMiniMap={true}
       centerOnHub={true}
       defaultZoom={0.95}
+      nodesConnectable={nodesConnectable}
+      onConnect={onConnect}
     />
   );
 }

@@ -13,6 +13,8 @@ import {
   Edge,
   NodeTypes,
   EdgeTypes,
+  ConnectionMode,
+  type Connection,
   useNodesState,
   useEdgesState,
 } from "@xyflow/react";
@@ -40,6 +42,8 @@ export interface DependencyCanvasProps {
   centerOnHub?: boolean;
   defaultZoom?: number;
   fitTriggerKey?: string | number;
+  nodesConnectable?: boolean;
+  onConnect?: (connection: Connection) => void;
   onPaneClick?: () => void;
   className?: string;
 }
@@ -150,6 +154,8 @@ function InnerDependencyCanvas({
   centerOnHub = true,
   defaultZoom = 0.95,
   fitTriggerKey,
+  nodesConnectable = false,
+  onConnect,
   onPaneClick,
   className,
 }: DependencyCanvasProps) {
@@ -253,6 +259,9 @@ function InnerDependencyCanvas({
         edges={edges}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
+        onConnect={nodesConnectable ? onConnect : undefined}
+        nodesConnectable={nodesConnectable}
+        connectionMode={ConnectionMode.Loose}
         onPaneClick={onPaneClick}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}

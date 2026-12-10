@@ -16,6 +16,7 @@ import {
   deriveDiscoverySourceStats,
 } from "../lib/discovery/sourceSelectors";
 import { backfillZenDevLocations } from "../lib/cmdb/locations";
+import { mergeTest2Relationships } from "../lib/cmdb/seed-test2-relationships";
 
 const RAW_INITIAL_CIS: CIItem[] = [
   {
@@ -3013,10 +3014,16 @@ export const SPACEZEN_SEED_AUDIT_HISTORY: CIAuditHistory[] = [
   },
 ];
 
-export function getSeedRelationshipsForTenant(tenantNameOrId?: string): CIRelationship[] {
+export function getSeedRelationshipsForTenant(
+  tenantNameOrId?: string,
+  tenantCIs?: CIItem[]
+): CIRelationship[] {
   const key = resolveSeedTenantKey(tenantNameOrId);
   if (key === "CMP_1009_CHOOSECY") return CHOOSECY_SEED_RELATIONSHIPS;
   if (key === "CMP_1015_SPACEZEN") return SPACEZEN_SEED_RELATIONSHIPS;
+  if (tenantCIs && tenantCIs.length > 0) {
+    return mergeTest2Relationships(INITIAL_RELATIONSHIPS, tenantCIs);
+  }
   return INITIAL_RELATIONSHIPS;
 }
 

@@ -3,11 +3,21 @@ import chooseCyData from "../../data/tenants/CMP_1009_CHOOSECY.json";
 import spaceZenData from "../../data/tenants/CMP_1015_SPACEZEN.json";
 import businessServicesData from "../../data/business-services.json";
 import {
+  INITIAL_ATTESTATION_CAMPAIGNS,
   INITIAL_CIS,
   INITIAL_DATA_QUALITY_TASKS,
   getSeedRelationshipsForTenant,
 } from "../../services/mock-data";
-import { resolveTenantId } from "../attestation/selectors";
+import { buildSeededCampaignsForTenant } from "../attestation/seed";
+import {
+  campaignStats,
+  computeEffectiveCampaignStatus,
+  dashboardAttestationMetrics,
+  ownerProgress,
+  resolveTenantId,
+  sortOwnersByOverdueThenPendingDesc,
+} from "../attestation/selectors";
+import type { AttestationCampaign } from "../attestation/types";
 import {
   getAllRoles,
   normalizeRoleKey,
@@ -25,17 +35,26 @@ import {
   computeImpactAnalysis,
   getNodeRelationships,
 } from "../relationships/impact-logic";
+import { computePillarsFromInventory } from "../cmdb-metrics/trust-score";
 import { formatMoney } from "../currency";
 import { getLocationFullPath } from "../cmdb/locations";
 import type { CIItem, CIRelationship, DataQualityTask } from "../../types/cmdb";
 import type {
+  ActionProposalCardData,
+  BlastRadiusGraphCardData,
+  BlastRadiusNodeItem,
   CICardData,
+  CopilotCard,
   CopilotContext,
+  CopilotSourceChip,
+  CoverageRingCardData,
+  DQBarChartCardData,
   DependencyCardData,
   PermissionMatrixCardData,
   RoleCardData,
   RoleCompareCardData,
   TaskListCardData,
+  TrustGaugeCardData,
 } from "./types";
 
 export const INITIAL_SUGGESTIONS: string[] = [
@@ -83,6 +102,18 @@ export function getAvailableDQTasks(context?: CopilotContext): DataQualityTask[]
   return resolveTenantId(context?.tenantName) === "CMP_1001_ZENDEV"
     ? INITIAL_DATA_QUALITY_TASKS
     : [];
+}
+
+export function getAvailableCampaigns(context?: CopilotContext): AttestationCampaign[] {
+  if (context?.attestationCampaigns && context.attestationCampaigns.length > 0) {
+    return context.attestationCampaigns;
+  }
+  const tenantId = resolveTenantId(context?.tenantName);
+  if (tenantId === "CMP_1001_ZENDEV" && INITIAL_ATTESTATION_CAMPAIGNS.length > 0) {
+    return INITIAL_ATTESTATION_CAMPAIGNS;
+  }
+  const tenantCis = getAvailableCIs(context);
+  return buildSeededCampaignsForTenant(context?.tenantName || tenantId, tenantCis);
 }
 
 /**
@@ -560,4 +591,341 @@ export function getUserRoleCapabilityNotice(userRole: string): {
     : !isViewerLike;
 
   return { isViewerLike, canEdit, canApprove, normalizedKey };
+}
+
+export function buildBlastRadiusGraphCard(
+  ci: CIItem,
+  context: CopilotContext
+): BlastRadiusGraphCardData {
+  const allCis = getAvailableCIs(context);
+  const rels = getAvailableRelationships(context);
+  const upstreamImpact = computeImpactAnalysis(ci.id, allCis, rels, "upstream", 2);
+  const downstreamImpact = computeImpactAnalysis(ci.id, allCis, rels, "downstream", 2);
+
+  const nodeMap = new Map<string, BlastRadiusNodeItem>();
+
+  for (const dep of upstreamImpact?.dependentCis || []) {
+    if (dep.ci.id === ci.id || nodeMap.has(dep.ci.id)) continue;
+    nodeMap.set(dep.ci.id, {
+      id: dep.ci.id,
+      name: dep.ci.name,
+      criticality: dep.ci.businessCriticality || "Tier 3 - Operational",
+      depth: dep.depth,
+      direction: "upstream",
+      revenueDisplay:
+        typeof dep.ci.revenuePerHour === "number"
+          ? formatMoney(dep.ci.revenuePerHour, dep.ci.revenueCurrency || "USD", { unit: "hr" })
+          : undefined,
+      href: `/cis/${dep.ci.id}`,
+    });
+  }
+
+  for (const dep of downstreamImpact?.dependentCis || []) {
+    if (dep.ci.id === ci.id || nodeMap.has(dep.ci.id)) continue;
+    nodeMap.set(dep.ci.id, {
+      id: dep.ci.id,
+      name: dep.ci.name,
+      criticality: dep.ci.businessCriticality || "Tier 3 - Operational",
+      depth: dep.depth,
+      direction: "downstream",
+      href: `/cis/${dep.ci.id}`,
+    });
+  }
+
+  if (nodeMap.size === 0) {
+    const fallbackPeers = allCis.filter((c) => c.id !== ci.id).slice(0, 5);
+    fallbackPeers.forEach((peer, idx) => {
+      nodeMap.set(peer.id, {
+        id: peer.id,
+        name: peer.name,
+        criticality: peer.businessCriticality || "Tier 2 - Business Important",
+        depth: 1,
+        direction: idx % 2 === 0 ? "upstream" : "downstream",
+        href: `/cis/${peer.id}`,
+      });
+    });
+  }
+
+  return {
+    type: "blast_radius_graph",
+    centerId: ci.id,
+    centerName: ci.name,
+    centerCriticality: ci.businessCriticality || "Tier 1 - Mission Critical",
+    nodes: Array.from(nodeMap.values()).slice(0, 8),
+    href: `/relationships?ci=${encodeURIComponent(ci.id)}`,
+  };
+}
+
+export function buildTrustGaugeCard(
+  context: CopilotContext,
+  focusCI?: CIItem
+): TrustGaugeCardData {
+  const allCis = getAvailableCIs(context);
+  if (focusCI) {
+    const sc = focusCI.scoreComponents;
+    return {
+      type: "trust_gauge",
+      title: `Trust Score · ${focusCI.id}`,
+      score: Math.round(Number(focusCI.trustScore || 0)),
+      target: 80,
+      ciCount: 1,
+      pillars: [
+        { label: "Freshness", score: Math.round(sc?.freshness ?? focusCI.trustScore ?? 80) },
+        { label: "Completeness", score: Math.round(sc?.completeness ?? focusCI.trustScore ?? 80) },
+        { label: "Accuracy", score: Math.round(sc?.accuracy ?? focusCI.trustScore ?? 80) },
+        { label: "Reconcile", score: Math.round(sc?.reconciliation ?? focusCI.trustScore ?? 80) },
+      ],
+      href: `/cis/${focusCI.id}`,
+    };
+  }
+
+  const avg =
+    allCis.length > 0
+      ? Math.round(allCis.reduce((sum, c) => sum + Number(c.trustScore || 0), 0) / allCis.length)
+      : 0;
+  const pillars = computePillarsFromInventory(allCis);
+
+  return {
+    type: "trust_gauge",
+    title: `${context.tenantName} Trust Score`,
+    score: avg,
+    target: 80,
+    ciCount: allCis.length,
+    pillars: [
+      { label: "Freshness", score: Math.round(pillars.freshness) },
+      { label: "Completeness", score: Math.round(pillars.completeness) },
+      { label: "Consistency", score: Math.round(pillars.consistency) },
+      { label: "Topology", score: Math.round(pillars.topology) },
+      { label: "Ownership", score: Math.round(pillars.ownership) },
+    ],
+    href: "/settings/trust-score",
+  };
+}
+
+export function buildDQBarChartCard(
+  context: CopilotContext,
+  scopedTasks?: DataQualityTask[]
+): DQBarChartCardData {
+  const tasks = (scopedTasks || getAvailableDQTasks(context)).filter(
+    (t) => t.status === "Pending" || t.status === "Awaiting owner acceptance"
+  );
+  const severities: Array<"Critical" | "High" | "Medium" | "Low"> = [
+    "Critical",
+    "High",
+    "Medium",
+    "Low",
+  ];
+  const counts = severities.map((sev) => ({
+    label: sev,
+    count: tasks.filter((t) => t.severity === sev).length,
+    severity: sev,
+  }));
+
+  return {
+    type: "dq_bar_chart",
+    title: "Open Data Quality Tasks by Severity",
+    totalPending: tasks.length,
+    bars: counts,
+    href: "/data-quality",
+  };
+}
+
+export function buildCoverageRingCard(
+  context: CopilotContext,
+  specificCampaign?: AttestationCampaign
+): CoverageRingCardData {
+  const allCis = getAvailableCIs(context);
+  const campaigns = getAvailableCampaigns(context);
+  const activeOrClosing = campaigns.filter((c) => {
+    const eff = computeEffectiveCampaignStatus(c);
+    return eff === "Active" || eff === "Closing";
+  });
+  const target = specificCampaign || activeOrClosing[0] || campaigns[0];
+
+  if (target) {
+    const stats = campaignStats(target);
+    return {
+      type: "coverage_ring",
+      title: `${target.name} (${target.id})`,
+      campaignId: target.id,
+      coveragePct: stats.completionPct,
+      confirmedCount: stats.confirmedCount,
+      changedCount: stats.changedCount,
+      retireCount: stats.retireCount,
+      pendingCount: stats.pendingCount,
+      overdueCount: stats.overdueCount,
+      totalItems: stats.total,
+      href: "/attestation-campaigns",
+    };
+  }
+
+  const metrics = dashboardAttestationMetrics(campaigns, allCis, context.tenantName);
+  return {
+    type: "coverage_ring",
+    title: "Attestation Quarterly Coverage",
+    coveragePct: metrics.quarterlyCoveragePct,
+    confirmedCount: metrics.confirmedCount,
+    changedCount: metrics.changedCount,
+    retireCount: metrics.retireRequestCount,
+    pendingCount: metrics.pendingCount,
+    overdueCount: metrics.overdueCount,
+    totalItems:
+      metrics.confirmedCount +
+      metrics.changedCount +
+      metrics.retireRequestCount +
+      metrics.pendingCount,
+    href: "/attestation-campaigns",
+  };
+}
+
+export function findTopOverdueAttestor(context: CopilotContext): {
+  campaign?: AttestationCampaign;
+  ownerName: string;
+  pendingCount: number;
+  overdueCount: number;
+} | null {
+  const campaigns = getAvailableCampaigns(context);
+  const activeOrClosing = campaigns.filter((c) => {
+    const eff = computeEffectiveCampaignStatus(c);
+    return eff === "Active" || eff === "Closing";
+  });
+
+  for (const camp of activeOrClosing) {
+    const owners = sortOwnersByOverdueThenPendingDesc(
+      ownerProgress(camp)
+    ).filter((o) => o.pending > 0);
+    if (owners.length > 0) {
+      return {
+        campaign: camp,
+        ownerName: owners[0].name,
+        pendingCount: owners[0].pending,
+        overdueCount: owners[0].overdue,
+      };
+    }
+  }
+  return null;
+}
+
+export function buildAssignOwnerProposal(ci: CIItem): ActionProposalCardData {
+  const suggestedOwner = ci.environment === "Production"
+    ? "Priya Sharma (Platform Ops)"
+    : "David Chen (Enterprise Architecture)";
+  return {
+    type: "action_proposal",
+    proposalId: `act-assign-${ci.id}`,
+    actionKind: "assign_owner",
+    title: `Assign owner to ${ci.id}`,
+    description: `${ci.name} currently has no assigned technical owner.`,
+    fieldLabel: "Technical Owner",
+    beforeValue: ci.owner || "Unassigned",
+    afterValue: suggestedOwner,
+    targetId: ci.id,
+    targetName: ci.name,
+    status: "pending",
+    payload: {
+      owner: suggestedOwner,
+      previousOwner: ci.owner || "Unassigned",
+    },
+  };
+}
+
+export function buildCreateDQTaskProposal(
+  ci: CIItem,
+  issueType: DataQualityTask["issueType"] = "Stale Discovery"
+): ActionProposalCardData {
+  return {
+    type: "action_proposal",
+    proposalId: `act-dq-${ci.id}-${issueType.replace(/\s+/g, "").toLowerCase()}`,
+    actionKind: "create_dq_task",
+    title: `Open Data Quality task for ${ci.id}`,
+    description: `Create remediation workflow task for ${ci.name}.`,
+    fieldLabel: "DQ Queue",
+    beforeValue: "No active AI remediation task",
+    afterValue: `Pending · ${issueType} (High)`,
+    targetId: ci.id,
+    targetName: ci.name,
+    status: "pending",
+    payload: {
+      ciId: ci.id,
+      ciName: ci.name,
+      ciClass: ci.ciClass,
+      issueType,
+      severity: "High",
+      proposedFix: `Reconcile ${issueType.toLowerCase()} telemetry and confirm owner accountability on ${ci.name}.`,
+    },
+  };
+}
+
+export function buildReminderProposal(
+  campaign: AttestationCampaign,
+  ownerName: string,
+  pendingCount: number
+): ActionProposalCardData {
+  const draftText = `Hi ${ownerName}, friendly reminder to complete attestation for ${pendingCount} pending CI(s) in ${campaign.name} (${campaign.id}) due ${campaign.dueDate.slice(0, 10)}.`;
+  return {
+    type: "action_proposal",
+    proposalId: `act-remind-${campaign.id}-${ownerName.replace(/\s+/g, "_").toLowerCase()}`,
+    actionKind: "draft_attestation_reminder",
+    title: `Send attestation reminder to ${ownerName}`,
+    description: draftText,
+    fieldLabel: `Campaign ${campaign.id}`,
+    beforeValue: `${pendingCount} pending CI(s) · Not reminded today`,
+    afterValue: `Reminder sent to ${ownerName}`,
+    targetId: campaign.id,
+    targetName: campaign.name,
+    status: "pending",
+    payload: {
+      campaignId: campaign.id,
+      ownerName,
+      pendingCount,
+      draftText,
+      previousRemindedAt: campaign.lastRemindedAt?.[ownerName],
+    },
+  };
+}
+
+export function collectSourceChips(cards: CopilotCard[]): CopilotSourceChip[] {
+  const chips: CopilotSourceChip[] = [];
+  const seen = new Set<string>();
+
+  const push = (chip: CopilotSourceChip) => {
+    const key = `${chip.kind}:${chip.id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    chips.push(chip);
+  };
+
+  for (const card of cards) {
+    if (card.type === "ci") {
+      push({ kind: "ci", id: card.id, label: `${card.id} · ${card.name}`, href: card.href });
+    } else if (card.type === "dependency") {
+      push({ kind: "ci", id: card.ciId, label: `${card.ciId} · ${card.ciName}`, href: `/cis/${card.ciId}` });
+    } else if (card.type === "blast_radius_graph") {
+      push({ kind: "ci", id: card.centerId, label: `${card.centerId} · ${card.centerName}`, href: `/cis/${card.centerId}` });
+    } else if (card.type === "task_list") {
+      card.tasks.slice(0, 3).forEach((t) => {
+        push({
+          kind: "dq",
+          id: t.id,
+          label: `${t.id} (${t.ciId})`,
+          href: `/data-quality?task=${encodeURIComponent(t.id)}`,
+        });
+      });
+    } else if (card.type === "coverage_ring" && card.campaignId) {
+      push({
+        kind: "campaign",
+        id: card.campaignId,
+        label: `${card.campaignId}`,
+        href: "/attestation-campaigns",
+      });
+    } else if (card.type === "action_proposal") {
+      if (card.actionKind === "draft_attestation_reminder") {
+        push({ kind: "campaign", id: card.targetId, label: card.targetId, href: "/attestation-campaigns" });
+      } else {
+        push({ kind: "ci", id: card.targetId, label: `${card.targetId} · ${card.targetName}`, href: `/cis/${card.targetId}` });
+      }
+    }
+  }
+
+  return chips.slice(0, 5);
 }

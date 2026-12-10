@@ -62,6 +62,20 @@ function ToastItem({
             {toast.message}
           </p>
         )}
+        {toast.action && (
+          <div className="mt-2">
+            <button
+              type="button"
+              onClick={() => {
+                toast.action?.onClick();
+                onDismiss();
+              }}
+              className="px-2 py-1 rounded bg-primary/10 hover:bg-primary/20 text-primary font-semibold text-[11px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              {toast.action.label}
+            </button>
+          </div>
+        )}
       </div>
       <button
         onClick={onDismiss}

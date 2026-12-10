@@ -220,12 +220,12 @@ export const PAGE_SUGGESTED_PROMPTS: Record<CopilotPageKey, PromptBuilder> = {
   "attestation-campaigns": (context) => {
     const { missingOwnerCIs, pendingTasks } = getTenantStats(context);
     return [
+      "Which attestors are overdue?",
+      "Show campaign health summary",
+      "Draft reminder for overdue attestors",
       missingOwnerCIs.length > 0
         ? `Which CIs have no owner? (${missingOwnerCIs.length})`
-        : "Which CIs have no owner?",
-      "Who can approve changes?",
-      `Summarize pending Data Quality tasks (${pendingTasks.length})`,
-      "Explain SoD rules",
+        : `Summarize pending Data Quality tasks (${pendingTasks.length})`,
     ];
   },
 
@@ -277,7 +277,9 @@ export const PAGE_SUGGESTED_PROMPTS: Record<CopilotPageKey, PromptBuilder> = {
 };
 
 function isMutationOrApprovalSuggestion(prompt: string): boolean {
-  return /\b(who can edit|who can approve|who should fix)\b/i.test(prompt);
+  return /\b(who can edit|who can approve|who should fix|draft reminder|send reminder)\b/i.test(
+    prompt
+  );
 }
 
 function isEditOnlySuggestion(prompt: string): boolean {

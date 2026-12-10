@@ -16,6 +16,11 @@ import {
 } from "lucide-react";
 import { OperationalBadge, TrustScoreBadge } from "@/components/ui/Lozenge";
 import { cn } from "@/lib/utils";
+import { ActionProposalCard } from "./ActionProposalCard";
+import { BlastRadiusGraph } from "./BlastRadiusGraph";
+import { TrustGauge } from "./TrustGauge";
+import { DQBarChart } from "./DQBarChart";
+import { CoverageRing } from "./CoverageRing";
 import type {
   CICardData,
   CopilotCard,
@@ -538,7 +543,13 @@ function TaskListCard({ card }: { card: TaskListCardData }) {
   );
 }
 
-export function CopilotCardRenderer({ card }: { card: CopilotCard }) {
+export function CopilotCardRenderer({
+  card,
+  messageId = "msg",
+}: {
+  card: CopilotCard;
+  messageId?: string;
+}) {
   switch (card.type) {
     case "ci":
       return <CICard card={card} />;
@@ -552,6 +563,16 @@ export function CopilotCardRenderer({ card }: { card: CopilotCard }) {
       return <DependencyCard card={card} />;
     case "task_list":
       return <TaskListCard card={card} />;
+    case "action_proposal":
+      return <ActionProposalCard messageId={messageId} card={card} />;
+    case "blast_radius_graph":
+      return <BlastRadiusGraph card={card} />;
+    case "trust_gauge":
+      return <TrustGauge card={card} />;
+    case "dq_bar_chart":
+      return <DQBarChart card={card} />;
+    case "coverage_ring":
+      return <CoverageRing card={card} />;
     default:
       return null;
   }

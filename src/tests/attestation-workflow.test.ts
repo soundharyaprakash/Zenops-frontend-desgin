@@ -16,17 +16,28 @@ import {
   buildSessionUserContext,
   campaignStats,
   canUserAttestItem,
+  computeCampaignBusinessImpact,
+  computeCIAttestationImpact,
   computeEffectiveCampaignStatus,
+  computeEscalationCandidates,
   dashboardAttestationMetrics,
   DEFAULT_SUPPORT_GROUP_MANAGER,
+  detectDiscoveredMismatches,
   generateCampaignItems,
+  getActionableEscalationCandidates,
   getCampaignUrgencyInfo,
+  getGracePeriodInfo,
+  getNextQuarterStartDate,
   getProgressSegments,
   getVisibleAttestationTabs,
+  isCriticalOrProdCI,
+  isItemEscalationRateLimited,
   isItemOverdue,
   isReminderRateLimited,
   matchScopeCIs,
   ownerProgress,
+  resolveAttestationDemoPersonas,
+  resolveEscalationTarget,
   resolveItemOwner,
   sortOwnersByOverdueThenPendingDesc,
   validateChangedSubmission,
@@ -37,7 +48,11 @@ import { buildSeededCampaignsForTenant } from "../lib/attestation/seed";
 import { isAttestationValid, recalculateCITrustScore } from "../lib/cmdb-metrics/trust-score";
 import { can } from "../lib/rbac/policy";
 import { PERMISSIONS } from "../lib/rbac/permissions";
-import { INITIAL_ATTESTATION_CAMPAIGNS, INITIAL_CIS } from "../services/mock-data";
+import {
+  INITIAL_ATTESTATION_CAMPAIGNS,
+  INITIAL_CIS,
+  INITIAL_RELATIONSHIPS,
+} from "../services/mock-data";
 import zendevCis from "../data/tenants/CMP_1001_ZENDEV.json";
 import chooseMyCareerCis from "../data/tenants/CMP_1009_CHOOSECY.json";
 import spaceZenCis from "../data/tenants/CMP_1015_SPACEZEN.json";
@@ -769,7 +784,7 @@ console.log("===================================================================
 
 // 11. Dashboard vs Attestation Campaigns Consistency (Seeded ZenDev + Multi-Campaign Distinct Coverage)
 {
-  const now = new Date("2026-12-02T12:00:00Z");
+  const now = new Date();
   const zendevJson = zendevCis as unknown as CIItem[];
   const zendevCombinedCIs: CIItem[] = [
     ...zendevJson,
@@ -781,6 +796,9 @@ console.log("===================================================================
     })),
   ];
 
+  const activeCamps = INITIAL_ATTESTATION_CAMPAIGNS.filter(
+    (c) => computeEffectiveCampaignStatus(c, now) === "Active"
+  );
   const closingCamp = INITIAL_ATTESTATION_CAMPAIGNS.find(
     (c) => computeEffectiveCampaignStatus(c, now) === "Closing"
   )!;
@@ -790,8 +808,27 @@ console.log("===================================================================
   const draftCamp = INITIAL_ATTESTATION_CAMPAIGNS.find(
     (c) => computeEffectiveCampaignStatus(c, now) === "Draft"
   )!;
+  const cancelledCamp = INITIAL_ATTESTATION_CAMPAIGNS.find(
+    (c) => computeEffectiveCampaignStatus(c, now) === "Cancelled"
+  )!;
 
-  const closingCardStats = campaignStats(closingCamp, now);
+  const inScopeCamps = [...activeCamps, closingCamp];
+  const cardTotals = inScopeCamps.reduce(
+    (acc, c) => {
+      const s = campaignStats(c, now);
+      return {
+        total: acc.total + s.total,
+        confirmed: acc.confirmed + s.confirmedCount,
+        changed: acc.changed + s.changedCount,
+        retire: acc.retire + s.retireCount,
+        notMine: acc.notMine + s.notMineCount,
+        pending: acc.pending + s.pendingCount,
+        overdue: acc.overdue + s.overdueCount,
+      };
+    },
+    { total: 0, confirmed: 0, changed: 0, retire: 0, notMine: 0, pending: 0, overdue: 0 }
+  );
+
   const dash = dashboardAttestationMetrics(
     INITIAL_ATTESTATION_CAMPAIGNS,
     zendevCombinedCIs,
@@ -807,24 +844,26 @@ console.log("===================================================================
     dash.pendingCount;
 
   assert(
-    Boolean(closingCamp) &&
-      closingCamp.items.length === 46 &&
+    INITIAL_ATTESTATION_CAMPAIGNS.length === 6 &&
+      activeCamps.length === 2 &&
+      Boolean(closingCamp) &&
       Boolean(closedCamp) &&
       Boolean(draftCamp) &&
-      dash.activeCampaignsCount === 1 &&
+      Boolean(cancelledCamp) &&
+      Boolean(cancelledCamp.cancelReason) &&
+      dash.activeCampaignsCount === 3 &&
       dash.closingCampaignsCount === 1 &&
       dash.draftCampaignsCount === 1 &&
-      dash.completionPct === closingCardStats.completionPct &&
-      dash.confirmedCount === closingCardStats.confirmedCount &&
-      dash.changedCount === closingCardStats.changedCount &&
-      dash.retireRequestCount === closingCardStats.retireCount &&
-      dash.reassignCount === closingCardStats.notMineCount &&
-      dash.reassignCount === 1 &&
-      dash.pendingCount === closingCardStats.pendingCount &&
-      dash.overdueCount === closingCardStats.overdueCount &&
-      outcomesPlusPending === closingCardStats.total,
-    "11.1: Seeded ZenDev dashboard metrics equal the Closing campaign card metrics (46 items) and include Reassign",
+      dash.confirmedCount === cardTotals.confirmed &&
+      dash.changedCount === cardTotals.changed &&
+      dash.retireRequestCount === cardTotals.retire &&
+      dash.reassignCount === cardTotals.notMine &&
+      dash.pendingCount === cardTotals.pending &&
+      dash.overdueCount === cardTotals.overdue &&
+      outcomesPlusPending === cardTotals.total,
+    "11.1: Seeded ZenDev 6-campaign suite matches dashboard aggregation across Active, Closing, Draft, Closed & Cancelled",
     {
+      activeCount: activeCamps.length,
       completionPct: dash.completionPct,
       confirmed: dash.confirmedCount,
       changed: dash.changedCount,
@@ -836,56 +875,313 @@ console.log("===================================================================
     }
   );
 
-  assert(
-    dash.confirmedThisQuarterCount === closingCardStats.confirmedCount &&
-      dash.inScopeCIsCount === closingCamp.items.length &&
-      dash.quarterlyCoveragePct === Math.round((26 / 46) * 100),
-    "11.2: Quarterly coverage counts current calendar quarter (Q4) in-scope CIs only and excludes Q3 Closed campaign",
-    {
-      confirmedThisQuarterCount: dash.confirmedThisQuarterCount,
-      inScopeCIsCount: dash.inScopeCIsCount,
-      quarterlyCoveragePct: dash.quarterlyCoveragePct,
-    }
-  );
-
-  // Distinct CI deduplication across two active campaigns covering the same CI
+  // Distinct CI deduplication when overlapping items appear in another active campaign
+  const baseFirstConfirmed = closingCamp.items.find(
+    (i) => i.status === "Approved" && i.outcome === "Confirmed"
+  )!;
   const secondActiveCamp: AttestationCampaign = {
     ...closingCamp,
     id: "ATC-2026-DUP",
     name: "Overlapping Q4 Campaign",
     items: [
       {
-        ...closingCamp.items.find((i) => i.status === "Approved" && i.outcome === "Confirmed")!,
+        ...baseFirstConfirmed,
         id: "ATC-2026-DUP-ITEM-1",
         campaignId: "ATC-2026-DUP",
       },
     ],
   };
   const twoCampDash = dashboardAttestationMetrics(
-    [closingCamp, secondActiveCamp, closedCamp, draftCamp],
+    [...INITIAL_ATTESTATION_CAMPAIGNS, secondActiveCamp],
     zendevCombinedCIs,
     "ZenDev Software Technologies",
     now
   );
-  const sumCardTotal = closingCardStats.total + campaignStats(secondActiveCamp, now).total;
-  const sumCardConfirmed = closingCardStats.confirmedCount + 1;
 
   assert(
-    twoCampDash.confirmedThisQuarterCount === 26 &&
-      twoCampDash.inScopeCIsCount === 46 &&
-      twoCampDash.confirmedCount === sumCardConfirmed &&
-      twoCampDash.confirmedCount +
-        twoCampDash.changedCount +
-        twoCampDash.retireRequestCount +
-        twoCampDash.reassignCount +
-        twoCampDash.pendingCount ===
-        sumCardTotal,
-    "11.3: Dashboard aggregates match card sums while quarterly coverage deduplicates distinct CIs",
+    twoCampDash.confirmedThisQuarterCount === dash.confirmedThisQuarterCount &&
+      twoCampDash.inScopeCIsCount === dash.inScopeCIsCount &&
+      twoCampDash.confirmedCount === dash.confirmedCount + 1,
+    "11.2: Dashboard aggregates add per-item counts while quarterly coverage deduplicates distinct CIs",
     {
       distinctConfirmed: twoCampDash.confirmedThisQuarterCount,
       distinctInScope: twoCampDash.inScopeCIsCount,
       summedConfirmed: twoCampDash.confirmedCount,
     }
+  );
+}
+
+// 12. Attestation Enhancements: Demo Personas, 6-Campaign Mix, Critical CI Rule, Business Impact & Discovery Compare
+{
+  const now = new Date();
+  const seeded = buildSeededCampaignsForTenant("CMP_1001_ZENDEV", INITIAL_CIS, now);
+
+  // 12.1 6-campaign structure + outcomes mix + fallback
+  const hasSubmitted = seeded.some((c) => c.items.some((i) => i.status === "Submitted"));
+  const hasRejected = seeded.some((c) => c.items.some((i) => i.status === "Rejected"));
+  const hasUnattestedClosed = seeded
+    .find((c) => c.status === "Closed")
+    ?.items.some((i) => i.status === "Unattested");
+  const hasSgmFallback = seeded.some((c) =>
+    c.items.some((i) => i.ownerSource === "support_group_manager")
+  );
+  const cancelledWithReason = seeded.find(
+    (c) => c.status === "Cancelled" && Boolean(c.cancelReason)
+  );
+  const camp1Stats = campaignStats(seeded[0], now);
+  const camp3Stats = campaignStats(seeded[2], now);
+
+  assert(
+    seeded.length === 6 &&
+      hasSubmitted &&
+      hasRejected &&
+      hasUnattestedClosed === true &&
+      hasSgmFallback &&
+      Boolean(cancelledWithReason) &&
+      camp1Stats.completionPct >= 50 &&
+      camp1Stats.completionPct <= 70 &&
+      camp3Stats.completionPct >= 85,
+    "12.1: Seeded 6 campaigns include ~60% & ~90% Active, Closing overdue, Closed+Unattested, Draft, Cancelled, Submitted, Rejected & support_group_manager fallback",
+    {
+      camp1Pct: camp1Stats.completionPct,
+      camp3Pct: camp3Stats.completionPct,
+      hasSubmitted,
+      hasRejected,
+      hasSgmFallback,
+    }
+  );
+
+  // 12.2 Critical CI confirmation rule (Task 3)
+  assert(
+    isCriticalOrProdCI({ environment: "Production", businessCriticality: "Tier 4 - Non-Critical" }) === true &&
+      isCriticalOrProdCI({ environment: "Staging", businessCriticality: "Tier 1 - Mission Critical" }) === true &&
+      isCriticalOrProdCI({ environment: "Staging", businessCriticality: "Tier 3 - Business Operational" }) === false &&
+      isCriticalOrProdCI({ environment: "Development", businessCriticality: "Tier 4 - Non-Critical" }) === false,
+    "12.2: isCriticalOrProdCI triggers Steward review for Production or Critical-tier CIs and preserves auto-approve for non-critical Staging/Dev CIs"
+  );
+
+  // 12.3 Business impact calculation (Task 4)
+  const impact = computeCampaignBusinessImpact(
+    seeded[0],
+    INITIAL_CIS,
+    INITIAL_RELATIONSHIPS,
+    "INR"
+  );
+  const ciImpact = computeCIAttestationImpact(
+    "CI-1002",
+    INITIAL_CIS,
+    INITIAL_RELATIONSHIPS,
+    "INR"
+  );
+  assert(
+    impact.serviceCount > 0 &&
+      impact.riskDisplayAmount > 0 &&
+      impact.riskFormatted.startsWith("₹") &&
+      ciImpact.riskFormatted.startsWith("₹"),
+    "12.3: Business impact helpers compute covered services and formatted hourly INR risk from CMDB relationships",
+    {
+      serviceCount: impact.serviceCount,
+      riskFormatted: impact.riskFormatted,
+      ciRisk: ciImpact.riskFormatted,
+    }
+  );
+
+  // 12.4 Demo Personas resolve distinct tab sets via getVisibleAttestationTabs (Task 1)
+  const personas = resolveAttestationDemoPersonas(seeded, INITIAL_CIS);
+  const tabsByPersona = personas.map((p) => {
+    const ctx = buildSessionUserContext({
+      userId: `demo-${p.id}`,
+      name: p.name,
+      email: `${p.id}@zenops.local`,
+      role: p.role,
+      tenantId: "CMP_1001_ZENDEV",
+      groups: p.groups,
+      services: p.services,
+    })!;
+    return {
+      id: p.id,
+      tabs: getVisibleAttestationTabs({
+        canView: can(ctx, PERMISSIONS.ATTESTATION_VIEW).allowed,
+        canManage: can(ctx, PERMISSIONS.ATTESTATION_MANAGE).allowed,
+        canApprove: can(ctx, PERMISSIONS.ATTESTATION_APPROVE).allowed,
+        canAttest: can(ctx, PERMISSIONS.CI_ATTEST).allowed,
+      }),
+    };
+  });
+
+  assert(
+    personas.length === 3 &&
+      JSON.stringify(tabsByPersona[0].tabs) === JSON.stringify(["campaigns", "my-tasks", "history"]) &&
+      JSON.stringify(tabsByPersona[1].tabs) === JSON.stringify(["my-tasks"]) &&
+      JSON.stringify(tabsByPersona[2].tabs) === JSON.stringify(["campaigns", "my-tasks", "review", "history"]),
+    "12.4: Demo personas (CMDB Admin, CI Owner, Steward/Approver) dynamically toggle tabs via getVisibleAttestationTabs",
+    tabsByPersona
+  );
+
+  // 12.5 Discovered mismatches yield clean concrete values for prefill (Task 5)
+  const mismatchCi = {
+    ...INITIAL_CIS[0],
+    field_sources: {
+      supportGroup: { source: "ServiceNow Discovery", timestamp: "2026-12-01T10:00:00Z", conflict: true },
+      ipAddress: { source: "AWS Discovery Connector", timestamp: "2026-12-01T10:00:00Z", conflict: true },
+    },
+  } as CIItem;
+  const mismatches = detectDiscoveredMismatches(mismatchCi);
+  assert(
+    mismatches.length === 2 &&
+      !mismatches[0].discoveredValue.includes("Updated via") &&
+      !mismatches[1].discoveredValue.includes("Updated via"),
+    "12.5: detectDiscoveredMismatches produces concrete discovered values suitable for one-click Changed prefill",
+    mismatches
+  );
+}
+
+// 13. Round 2 Safeguards: Reassign Limit (2x), >3d Escalation Candidates, 24h Rate Limit, Grace & Recurrence
+{
+  const now = new Date("2026-12-10T10:00:00Z");
+  const seeded = buildSeededCampaignsForTenant("CMP_1001_ZENDEV", INITIAL_CIS, now);
+
+  // 13.1 Reassign limit invariant & seeded reassignCount = 2 item
+  const seededReassigned2x = seeded.flatMap((c) => c.items).filter((i) => (i.reassignCount ?? 0) === 2);
+  const simulateReassign = (item: AttestationItem, targetOwner: string): AttestationItem => {
+    const prevCount = item.reassignCount ?? 0;
+    const hitLimit = prevCount >= 2;
+    return {
+      ...item,
+      reassignCount: prevCount + 1,
+      assignedOwner: hitLimit ? "CMDB Administrator" : targetOwner,
+      ownerSource: hitLimit ? "cmdb_admin" : item.ownerSource,
+      status: "Pending",
+      outcome: null,
+      history: [
+        ...item.history,
+        {
+          at: now.toISOString(),
+          actor: "Sarah Jenkins",
+          action: hitLimit ? "escalated_reassign_limit" : "reassigned",
+        },
+      ],
+    };
+  };
+  let chainItem: AttestationItem = {
+    id: "CI-LIMIT-1",
+    campaignId: "ATC-TEST",
+    ciId: "CI-100",
+    ciName: "db-limit-test",
+    assignedOwner: "David Chen",
+    ownerSource: "ci_owner",
+    status: "Pending",
+    outcome: null,
+    reassignCount: 0,
+    history: [],
+  };
+  chainItem = simulateReassign(chainItem, "Priya Sharma"); // 1x
+  chainItem = simulateReassign(chainItem, "Elena Rostova"); // 2x (allowed)
+  const atTwo = { ...chainItem };
+  chainItem = simulateReassign(chainItem, "Marcus Vance"); // 3rd -> auto-escalates
+
+  assert(
+    seededReassigned2x.length >= 2 &&
+      atTwo.reassignCount === 2 &&
+      atTwo.assignedOwner === "Elena Rostova" &&
+      chainItem.reassignCount === 3 &&
+      chainItem.assignedOwner === "CMDB Administrator" &&
+      chainItem.ownerSource === "cmdb_admin" &&
+      chainItem.history.some((h) => h.action === "escalated_reassign_limit"),
+    "13.1: NotMine/Reassign allows 2 reassignments and auto-escalates the next reassign to CMDB Administrator with escalated_reassign_limit",
+    { seededCount: seededReassigned2x.length, escalatedOwner: chainItem.assignedOwner, finalCount: chainItem.reassignCount }
+  );
+
+  // 13.2 Overdue escalation candidates (>3 days overdue Pending items) + seeded 2 escalated items
+  const twoDaysOverdueCamp: AttestationCampaign = {
+    id: "ATC-2D",
+    name: "Two Days Overdue",
+    scope: { tenantId: "CMP_1001_ZENDEV", ciClasses: [], environments: [], excludeLifecycle: [] },
+    scopeSummary: "All",
+    status: "Active",
+    dueDate: "2026-12-08", // 2d ago (< 3d threshold)
+    graceDays: 7,
+    createdBy: "Sarah Jenkins",
+    createdAt: "2026-11-15T00:00:00Z",
+    items: [
+      { ...chainItem, id: "p-2d", status: "Pending" },
+    ],
+  };
+  const fourDaysOverdueCamp: AttestationCampaign = {
+    ...twoDaysOverdueCamp,
+    id: "ATC-4D",
+    dueDate: "2026-12-06", // 4d ago (> 3d threshold)
+    items: [
+      { ...chainItem, id: "p-4d-fresh", assignedOwner: "David Chen", status: "Pending", escalatedAt: undefined },
+      {
+        ...chainItem,
+        id: "p-4d-recent-esc",
+        assignedOwner: "Priya Sharma",
+        status: "Pending",
+        escalatedAt: "2026-12-10T06:00:00Z", // 4h ago -> rate limited
+        escalatedTo: "Marcus Vance (VP Engineering)",
+      },
+      {
+        ...chainItem,
+        id: "p-4d-old-esc",
+        assignedOwner: "Elena Rostova",
+        status: "Pending",
+        escalatedAt: "2026-12-09T08:00:00Z", // 26h ago -> eligible again
+        escalatedTo: "Sarah Jenkins (CMDB Lead)",
+      },
+      { ...chainItem, id: "sub-4d", status: "Submitted", outcome: "Confirmed" },
+    ],
+  };
+
+  const cand2d = computeEscalationCandidates(twoDaysOverdueCamp, now);
+  const cand4d = computeEscalationCandidates(fourDaysOverdueCamp, now);
+  const actionable4d = getActionableEscalationCandidates(fourDaysOverdueCamp, now);
+  const seededOverdueCamp = seeded.find((c) => computeEffectiveCampaignStatus(c, now) === "Closing")!;
+  const seededEscalatedCount = seededOverdueCamp.items.filter((i) => Boolean(i.escalatedAt)).length;
+
+  assert(
+    cand2d.length === 0 &&
+      cand4d.length === 3 &&
+      seededEscalatedCount === 2 &&
+      computeEscalationCandidates(seededOverdueCamp, now).length > 2,
+    "13.2: computeEscalationCandidates selects strictly Pending items overdue >3 days and overdue campaign seeds 2 escalated items",
+    { cand2d: cand2d.length, cand4d: cand4d.length, seededEscalatedCount }
+  );
+
+  // 13.3 24h escalation rate limit + manager/support-group fallback target
+  const targetKnown = resolveEscalationTarget(fourDaysOverdueCamp.items[0]);
+  const targetFallback = resolveEscalationTarget(
+    { ...chainItem, assignedOwner: "External Owner" },
+    { supportGroup: "Platform Reliability Engineering" }
+  );
+  assert(
+    isItemEscalationRateLimited(fourDaysOverdueCamp.items[1], now) === true &&
+      isItemEscalationRateLimited(fourDaysOverdueCamp.items[2], now) === false &&
+      actionable4d.map((i) => i.id).join(",") === "p-4d-fresh,p-4d-old-esc" &&
+      targetKnown.includes("Marcus Vance") &&
+      targetFallback.includes("Claire Bennett"),
+    "13.3: 24h escalation rate limit skips recently escalated items and resolveEscalationTarget falls back to support group manager",
+    { actionable: actionable4d.map((i) => i.id), targetKnown, targetFallback }
+  );
+
+  // 13.4 Grace period countdown banner + Quarterly recurrence preview
+  const grace = getGracePeriodInfo(fourDaysOverdueCamp, now);
+  const closedQuarterly = seeded.find(
+    (c) => computeEffectiveCampaignStatus(c, now) === "Closed" && c.recurrence === "Quarterly"
+  )!;
+  const nextQ = getNextQuarterStartDate(
+    { closedAt: "2026-11-10T18:00:00Z", dueDate: "2026-11-05" },
+    now
+  );
+  assert(
+    grace.inGrace === true &&
+      grace.daysLeft === 3 &&
+      grace.unattestedDate === "2026-12-13" &&
+      grace.bannerText.includes("Grace period: 3 days left.") &&
+      Boolean(closedQuarterly) &&
+      nextQ === "2027-01-01",
+    "13.4: Grace period countdown & next quarter recurrence preview compute accurately",
+    { grace, nextQ }
   );
 }
 

@@ -5,7 +5,7 @@
 
 import dagre from "dagre";
 import { Node, Edge } from "@xyflow/react";
-import { CIItem, CIRelationship } from "@/types/cmdb";
+import { CIItem, CIRelationship } from "../../../types/cmdb";
 import { getTierFromClass } from "./graph-theme";
 
 export interface SubgraphResult {

@@ -1,4 +1,5 @@
 import type { CIItem, CIRelationship, DataQualityTask } from "../../types/cmdb";
+import type { AttestationCampaign } from "../attestation/types";
 import type { CopilotPageEntity, CopilotPageKey } from "./pageContext";
 
 export interface CICardData {
@@ -133,13 +134,117 @@ export interface TaskListCardData {
   href: string;
 }
 
+export type CopilotActionKind =
+  | "assign_owner"
+  | "create_dq_task"
+  | "draft_attestation_reminder";
+
+export interface ActionProposalCardData {
+  type: "action_proposal";
+  proposalId: string;
+  actionKind: CopilotActionKind;
+  title: string;
+  description?: string;
+  fieldLabel: string;
+  beforeValue: string;
+  afterValue: string;
+  targetId: string;
+  targetName: string;
+  status?: "pending" | "applied" | "dismissed";
+  payload: {
+    owner?: string;
+    previousOwner?: string;
+    ciId?: string;
+    ciName?: string;
+    ciClass?: DataQualityTask["ciClass"];
+    issueType?: DataQualityTask["issueType"];
+    severity?: DataQualityTask["severity"];
+    proposedFix?: string;
+    campaignId?: string;
+    ownerName?: string;
+    pendingCount?: number;
+    draftText?: string;
+    previousRemindedAt?: string;
+  };
+}
+
+export interface BlastRadiusNodeItem {
+  id: string;
+  name: string;
+  criticality: string;
+  depth: number;
+  direction: "upstream" | "downstream";
+  revenueDisplay?: string;
+  href: string;
+}
+
+export interface BlastRadiusGraphCardData {
+  type: "blast_radius_graph";
+  centerId: string;
+  centerName: string;
+  centerCriticality: string;
+  nodes: BlastRadiusNodeItem[];
+  href: string;
+}
+
+export interface TrustGaugeCardData {
+  type: "trust_gauge";
+  title: string;
+  score: number;
+  target?: number;
+  ciCount: number;
+  pillars: Array<{
+    label: string;
+    score: number;
+  }>;
+  href: string;
+}
+
+export interface DQBarChartCardData {
+  type: "dq_bar_chart";
+  title: string;
+  totalPending: number;
+  bars: Array<{
+    label: string;
+    count: number;
+    severity: "Critical" | "High" | "Medium" | "Low";
+  }>;
+  href: string;
+}
+
+export interface CoverageRingCardData {
+  type: "coverage_ring";
+  title: string;
+  campaignId?: string;
+  coveragePct: number;
+  confirmedCount: number;
+  changedCount: number;
+  retireCount: number;
+  pendingCount: number;
+  overdueCount: number;
+  totalItems: number;
+  href: string;
+}
+
 export type CopilotCard =
   | CICardData
   | RoleCardData
   | PermissionMatrixCardData
   | RoleCompareCardData
   | DependencyCardData
-  | TaskListCardData;
+  | TaskListCardData
+  | ActionProposalCardData
+  | BlastRadiusGraphCardData
+  | TrustGaugeCardData
+  | DQBarChartCardData
+  | CoverageRingCardData;
+
+export interface CopilotSourceChip {
+  kind: "ci" | "dq" | "campaign" | "service" | "role";
+  id: string;
+  label: string;
+  href: string;
+}
 
 export interface CopilotContext {
   tenantName: string;
@@ -157,12 +262,15 @@ export interface CopilotContext {
   cis?: CIItem[];
   relationships?: CIRelationship[];
   dataQualityTasks?: DataQualityTask[];
+  attestationCampaigns?: AttestationCampaign[];
 }
 
 export interface CopilotEngineResponse {
   text: string;
   cards: CopilotCard[];
   followUps: string[];
+  reasoningSteps?: string[];
+  sources?: CopilotSourceChip[];
 }
 
 export interface CopilotMessage {
@@ -170,7 +278,10 @@ export interface CopilotMessage {
   role: "user" | "assistant";
   content: string;
   isStreaming?: boolean;
+  reasoningSteps?: string[];
+  reasoningDone?: boolean;
   cards?: CopilotCard[];
+  sources?: CopilotSourceChip[];
   followUps?: string[];
   timestamp: string;
   feedback?: "up" | "down" | null;

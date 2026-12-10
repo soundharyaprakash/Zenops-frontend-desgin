@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  Briefcase,
   Calendar,
   Check,
   CheckCircle2,
@@ -14,7 +15,9 @@ import {
   Network,
   Save,
   Send,
+  ShieldAlert,
   ShieldCheck,
+  Sparkles,
   UserCheck,
   Users,
 } from "lucide-react";
@@ -23,12 +26,15 @@ import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
+import { useDisplayCurrency } from "@/lib/currency/currency-context";
+import { getLocationDisplayName } from "@/lib/cmdb/locations";
 import { safeGetJson, safeSetJson } from "@/lib/storage";
 import { can } from "@/lib/rbac/policy";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import {
   COMMON_OWNERS,
   ENVIRONMENTS,
+  LIFECYCLE_STATUSES,
   OPERATIONAL_STATUSES,
   SUPPORT_GROUPS,
 } from "@/lib/constants";
@@ -36,10 +42,14 @@ import {
   buildAttestationItemResource,
   buildSessionUserContext,
   canUserAttestItem,
+  CIAttestationImpact,
+  computeCIAttestationImpact,
   computeEffectiveCampaignStatus,
   detectDiscoveredMismatches,
   formatShortDate,
   getDependentCIs,
+  getGracePeriodInfo,
+  isCriticalOrProdCI,
   isItemOverdue,
   normalizePersonName,
   personNamesEqual,
@@ -124,6 +134,7 @@ export function OwnerTasksWorkspace({
   onDelegate,
 }: OwnerTasksWorkspaceProps) {
   const { session } = useCMDB();
+  const { displayCurrency, ratesTable } = useDisplayCurrency();
   const sessionUserCtx = useMemo(
     () => buildSessionUserContext(session, activeTenant),
     [session, activeTenant]
@@ -422,9 +433,16 @@ export function OwnerTasksWorkspace({
                         </Lozenge>
                       )}
                     </div>
-                    <p className="text-xs text-text-muted mt-1 flex items-center gap-2">
+                    <p className="text-xs text-text-muted mt-1 flex items-center gap-2 flex-wrap">
                       <Calendar className="w-3.5 h-3.5" />
-                      Due {campaign.dueDate} &bull; {items.length} task(s) in queue
+                      <span>
+                        Due {campaign.dueDate} &bull; {items.length} task(s) in queue
+                      </span>
+                      {getGracePeriodInfo(campaign).inGrace && (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                          {getGracePeriodInfo(campaign).bannerText}
+                        </span>
+                      )}
                     </p>
                   </div>
 
@@ -483,6 +501,13 @@ export function OwnerTasksWorkspace({
                     ci={ci}
                     dependents={getDependentCIs(item.ciId, relationships, cis)}
                     mismatches={detectDiscoveredMismatches(ci)}
+                    ciImpact={computeCIAttestationImpact(
+                      item.ciId,
+                      cis,
+                      relationships,
+                      displayCurrency,
+                      ratesTable
+                    )}
                     ownerOptions={ownerOptions}
                     canAttest={canAttestItem}
                     delegatedBy={access.delegatedBy}
@@ -625,6 +650,7 @@ interface OwnerTaskCardProps {
   ci?: CIItem;
   dependents: Array<{ id: string; name: string; relationshipType: string; criticalityWeight: string }>;
   mismatches: ReturnType<typeof detectDiscoveredMismatches>;
+  ciImpact?: CIAttestationImpact;
   ownerOptions: string[];
   canAttest: boolean;
   delegatedBy?: string;
@@ -657,6 +683,7 @@ function OwnerTaskCard({
   ci,
   dependents,
   mismatches,
+  ciImpact,
   ownerOptions,
   canAttest,
   delegatedBy,
@@ -686,6 +713,20 @@ function OwnerTaskCard({
           item.environment ||
           "Production",
       },
+      location: {
+        oldValue: getLocationDisplayName(ci?.location) || "Unassigned",
+        newValue:
+          localDraft?.proposedChanges?.location?.newValue ||
+          getLocationDisplayName(ci?.location) ||
+          "Unassigned",
+      },
+      lifecycleStatus: {
+        oldValue: ci?.lifecycleStatus || "In Use",
+        newValue:
+          localDraft?.proposedChanges?.lifecycleStatus?.newValue ||
+          ci?.lifecycleStatus ||
+          "In Use",
+      },
       operationalStatus: {
         oldValue: ci?.operationalStatus || "Operational",
         newValue:
@@ -701,7 +742,8 @@ function OwnerTaskCard({
     localDraft?.outcome || item.outcome || "Confirmed"
   );
   const [comments, setComments] = useState(localDraft?.comments || item.comments || "");
-  const [proposedChanges, setProposedChanges] = useState(initialProposed);
+  const [proposedChanges, setProposedChanges] =
+    useState<Record<string, { oldValue: string; newValue: string }>>(initialProposed);
   const [reassignTo, setReassignTo] = useState(localDraft?.reassignTo || item.reassignTo || "");
   const [retireChangeRecordId, setRetireChangeRecordId] = useState(
     localDraft?.retireChangeRecordId || item.retireRequest?.changeRecordId || ""
@@ -714,7 +756,122 @@ function OwnerTaskCard({
   const overdue = isItemOverdue(item, campaign);
   const hasMismatch = mismatches.length > 0;
   const attestationValid = isAttestationValid(ci?.lastVerified);
+  const needsStewardReview = isCriticalOrProdCI(ci, item.environment);
   const formEditable = canAttest && (isPending || isAmending);
+
+  // Task 5: Normalize discovered mismatches onto canonical comparison fields
+  const mismatchMap = useMemo(() => {
+    const map = new Map<string, (typeof mismatches)[number]>();
+    mismatches.forEach((m) => {
+      const k = m.field.toLowerCase();
+      if (k === "ip_address" || k === "ipaddress") map.set("ipaddress", m);
+      else if (k === "support_group" || k === "supportgroup") map.set("supportgroup", m);
+      else if (k === "lifecyclestatus" || k === "lifecycle") map.set("lifecyclestatus", m);
+      else map.set(k, m);
+    });
+    return map;
+  }, [mismatches]);
+
+  const compareRows = useMemo(() => {
+    const ipVal =
+      ci?.identificationKeys?.ipAddress ||
+      (ci as unknown as Record<string, string | undefined>)?.ip_address ||
+      ci?.attributes?.ipAddress ||
+      "Not assigned";
+    const baseFields = [
+      { key: "owner", field: "owner", label: "Owner", cmdbValue: ci?.owner || item.assignedOwner },
+      {
+        key: "supportgroup",
+        field: "supportGroup",
+        label: "Support Group",
+        cmdbValue: ci?.supportGroup || "Unassigned",
+      },
+      {
+        key: "environment",
+        field: "environment",
+        label: "Environment",
+        cmdbValue: ci?.environment || item.environment || "Production",
+      },
+      {
+        key: "location",
+        field: "location",
+        label: "Location",
+        cmdbValue: getLocationDisplayName(ci?.location) || "Unassigned",
+      },
+      {
+        key: "lifecyclestatus",
+        field: "lifecycleStatus",
+        label: "Lifecycle",
+        cmdbValue: ci?.lifecycleStatus || "In Use",
+      },
+      {
+        key: "ipaddress",
+        field: "ipAddress",
+        label: "IP Address",
+        cmdbValue: String(ipVal),
+      },
+      {
+        key: "operationalstatus",
+        field: "operationalStatus",
+        label: "Operational Status",
+        cmdbValue: ci?.operationalStatus || "Operational",
+      },
+    ];
+
+    const seenKeys = new Set(baseFields.map((r) => r.key));
+    const extras = mismatches
+      .filter((m) => {
+        const k = m.field.toLowerCase();
+        const norm =
+          k === "ip_address" || k === "ipaddress"
+            ? "ipaddress"
+            : k === "support_group" || k === "supportgroup"
+            ? "supportgroup"
+            : k === "lifecyclestatus" || k === "lifecycle"
+            ? "lifecyclestatus"
+            : k;
+        return !seenKeys.has(norm);
+      })
+      .map((m) => ({
+        key: m.field.toLowerCase(),
+        field: m.field,
+        label: m.label,
+        cmdbValue: m.cmdbValue,
+      }));
+
+    return [...baseFields, ...extras].map((row) => {
+      const m = mismatchMap.get(row.key);
+      return {
+        ...row,
+        mismatch: m,
+        discoveredValue: m ? m.discoveredValue : row.cmdbValue,
+        source: m?.source || ci?.discoverySource || "CMDB Discovery",
+      };
+    });
+  }, [ci, item.assignedOwner, item.environment, mismatches, mismatchMap]);
+
+  const handleUseDiscoveredValues = () => {
+    if (!hasMismatch) return;
+    setProposedChanges((prev) => {
+      const next = { ...prev };
+      compareRows.forEach((row) => {
+        if (row.mismatch) {
+          next[row.field] = {
+            oldValue: prev[row.field]?.oldValue ?? row.cmdbValue,
+            newValue: row.discoveredValue,
+          };
+        }
+      });
+      return next;
+    });
+    if (!comments.trim()) {
+      setComments(
+        `Aligned CMDB attributes with live discovery (${mismatches
+          .map((m) => m.label)
+          .join(", ")}).`
+      );
+    }
+  };
 
   const handleSaveDraftClick = () => {
     onSaveDraft({
@@ -814,9 +971,52 @@ function OwnerTaskCard({
               <Lozenge appearance="subtle" variant="info" size="xs">
                 {ci?.environment || item.environment || "Production"}
               </Lozenge>
+              {ciImpact && ciImpact.serviceCount > 0 && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium",
+                    ciImpact.riskDisplayAmount > 0
+                      ? "bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300"
+                      : "bg-sunken border-border text-text-secondary"
+                  )}
+                  title={
+                    ciImpact.topServiceName
+                      ? `Impacts ${ciImpact.topServiceName}`
+                      : undefined
+                  }
+                >
+                  <Briefcase className="w-3 h-3 shrink-0" />
+                  {ciImpact.serviceCount} svc &bull;{" "}
+                  <span className="font-mono font-semibold">{ciImpact.riskFormatted}</span> risk
+                </span>
+              )}
               {overdue && (
                 <Lozenge appearance="bold" variant="danger" size="xs">
                   Overdue
+                </Lozenge>
+              )}
+              {item.escalatedAt && (
+                <Lozenge
+                  appearance="subtle"
+                  variant="danger"
+                  size="xs"
+                  title={`Escalated to ${item.escalatedTo || "Support Lead"} on ${formatShortDate(item.escalatedAt)}`}
+                >
+                  Escalated
+                </Lozenge>
+              )}
+              {(item.reassignCount ?? 0) >= 2 && (
+                <Lozenge
+                  appearance="subtle"
+                  variant="warning"
+                  size="xs"
+                  title={
+                    item.reassignCount! > 2
+                      ? `Reassigned ${item.reassignCount}x — auto-escalated to CMDB Administrator`
+                      : "Reassigned 2x — next reassign escalates to CMDB Administrator"
+                  }
+                >
+                  Reassigned 2x
                 </Lozenge>
               )}
               {delegatedBy && (
@@ -917,29 +1117,83 @@ function OwnerTaskCard({
         </div>
       )}
 
-      {/* Discovered vs CMDB Mismatch Comparison */}
-      {hasMismatch && (
-        <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-1.5">
-          <div className="flex items-center gap-1.5 font-bold text-amber-800 dark:text-amber-300">
-            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            <span>Discovered vs CMDB Comparison (Bulk Confirm Disabled)</span>
+      {/* Task 5: CMDB vs Discovered Side-by-Side Comparison */}
+      <div
+        className={cn(
+          "p-2.5 rounded-lg border space-y-2",
+          hasMismatch
+            ? "bg-amber-500/10 border-amber-500/30"
+            : "bg-surface/80 border-border"
+        )}
+      >
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 font-bold text-text-default">
+            {hasMismatch ? (
+              <>
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span className="text-amber-800 dark:text-amber-300">
+                  CMDB vs Discovered ({mismatches.length} mismatch
+                  {mismatches.length === 1 ? "" : "es"} &bull; Bulk Confirm Disabled)
+                </span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <span>CMDB vs Discovered</span>
+              </>
+            )}
           </div>
-          {mismatches.map((m) => (
-            <div
-              key={m.field}
-              className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] bg-surface/80 rounded p-1.5 border border-border/60"
-            >
-              <span className="font-semibold text-text-default">Field: {m.label}</span>
-              <span className="text-text-secondary">
-                CMDB: <strong className="font-mono">{m.cmdbValue}</strong>
-              </span>
-              <span className="text-amber-700 dark:text-amber-300">
-                Discovered ({m.source}): <strong className="font-mono">{m.discoveredValue}</strong>
-              </span>
-            </div>
-          ))}
+          {!hasMismatch && (
+            <Lozenge appearance="subtle" variant="success" size="xs">
+              Matches discovery
+            </Lozenge>
+          )}
         </div>
-      )}
+
+        <div className="rounded border border-border/70 bg-surface overflow-hidden">
+          <div className="grid grid-cols-12 gap-2 px-2.5 py-1.5 bg-sunken/70 border-b border-border/70 text-[10px] font-bold uppercase tracking-wider text-text-muted">
+            <span className="col-span-3">Attribute</span>
+            <span className="col-span-4">CMDB value</span>
+            <span className="col-span-5">Discovered value</span>
+          </div>
+          <div className="divide-y divide-border/50">
+            {compareRows.map((row) => (
+              <div
+                key={row.key}
+                className={cn(
+                  "grid grid-cols-12 gap-2 px-2.5 py-1.5 text-[11px] items-center",
+                  row.mismatch
+                    ? "bg-amber-500/10 text-text-default"
+                    : "text-text-secondary"
+                )}
+              >
+                <span className="col-span-3 font-semibold text-text-default truncate">
+                  {row.label}
+                </span>
+                <span className="col-span-4 font-mono truncate" title={row.cmdbValue}>
+                  {row.cmdbValue}
+                </span>
+                <span
+                  className={cn(
+                    "col-span-5 font-mono truncate",
+                    row.mismatch
+                      ? "font-bold text-amber-800 dark:text-amber-300"
+                      : "text-text-secondary"
+                  )}
+                  title={row.discoveredValue}
+                >
+                  {row.discoveredValue}
+                  {row.mismatch && (
+                    <span className="ml-1.5 font-sans text-[10px] font-medium opacity-80">
+                      ({row.source})
+                    </span>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
 
       {/* Read-only lock notice */}
       {!canAttest && (
@@ -992,13 +1246,35 @@ function OwnerTaskCard({
             ))}
           </div>
 
+          {needsStewardReview && (
+            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300">
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                <strong>This CI needs steward review</strong> &mdash; Confirmations on Production or Critical-tier CIs queue as Submitted for Data Steward sign-off.
+              </span>
+            </div>
+          )}
+
           {/* Outcome: Changed field-level editor */}
           {outcome === "Changed" && (
-            <div className="p-2.5 rounded-lg bg-sunken/70 border border-border space-y-2">
-              <p className="text-[11px] font-bold text-text-default">
-                Proposed Attribute Changes (at least one field must differ)
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="p-2.5 rounded-lg bg-sunken/70 border border-border space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-[11px] font-bold text-text-default">
+                  Proposed Attribute Changes (at least one field must differ)
+                </p>
+                {hasMismatch && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="secondary"
+                    leftIcon={<Sparkles className="w-3 h-3" />}
+                    onClick={handleUseDiscoveredValues}
+                  >
+                    Use discovered value
+                  </Button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 <div>
                   <label className="text-[11px] text-text-muted block mb-1">
                     Owner (Current: <span className="font-mono">{proposedChanges.owner.oldValue}</span>)
@@ -1082,6 +1358,55 @@ function OwnerTaskCard({
                     {OPERATIONAL_STATUSES.map((st) => (
                       <option key={st} value={st}>
                         {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] text-text-muted block mb-1">
+                    Location (Current:{" "}
+                    <span className="font-mono">{proposedChanges.location?.oldValue || "Unassigned"}</span>)
+                  </label>
+                  <input
+                    type="text"
+                    value={proposedChanges.location?.newValue || ""}
+                    onChange={(e) =>
+                      setProposedChanges((prev) => ({
+                        ...prev,
+                        location: {
+                          oldValue:
+                            prev.location?.oldValue ||
+                            getLocationDisplayName(ci?.location) ||
+                            "Unassigned",
+                          newValue: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full bg-surface border border-border rounded px-2 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-text-muted block mb-1">
+                    Lifecycle (Current:{" "}
+                    <span className="font-mono">{proposedChanges.lifecycleStatus?.oldValue || "In Use"}</span>)
+                  </label>
+                  <select
+                    value={proposedChanges.lifecycleStatus?.newValue || "In Use"}
+                    onChange={(e) =>
+                      setProposedChanges((prev) => ({
+                        ...prev,
+                        lifecycleStatus: {
+                          oldValue:
+                            prev.lifecycleStatus?.oldValue || ci?.lifecycleStatus || "In Use",
+                          newValue: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full bg-surface border border-border rounded px-2 py-1.5 text-xs"
+                  >
+                    {LIFECYCLE_STATUSES.map((lc) => (
+                      <option key={lc} value={lc}>
+                        {lc}
                       </option>
                     ))}
                   </select>
@@ -1220,9 +1545,16 @@ function OwnerTaskCard({
       {/* Append-only Item History */}
       {showHistory && (
         <div className="p-2.5 rounded-lg bg-surface border border-border/80 space-y-1.5">
-          <p className="text-[11px] font-bold text-text-muted uppercase">
-            Immutable Item Audit History
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] font-bold text-text-muted uppercase">
+              Immutable Item Audit History
+            </p>
+            {(item.reassignCount ?? 0) >= 2 && (
+              <Lozenge appearance="subtle" variant="warning" size="xs">
+                Reassigned 2x
+              </Lozenge>
+            )}
+          </div>
           {item.history.map((h, idx) => (
             <div key={idx} className="flex items-start justify-between gap-2 text-[11px] border-t border-border/50 pt-1">
               <span>

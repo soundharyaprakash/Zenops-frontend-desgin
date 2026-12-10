@@ -11,6 +11,7 @@ import {
   campaignStats,
   computeEffectiveCampaignStatus,
   formatShortDate,
+  getNextQuarterStartDate,
 } from "@/lib/attestation/selectors";
 import { AttestationCampaign } from "@/types/cmdb";
 
@@ -65,16 +66,44 @@ export function CampaignHistoryTable({
           <tbody className="divide-y divide-border/70">
             {rows.map(({ campaign, effStatus, stats }) => {
               const archivedDate = campaign.closedAt || campaign.cancelledAt;
+              const reassigned2xItems = (campaign.items || []).filter(
+                (i) => (i.reassignCount ?? 0) >= 2
+              ).length;
+              const nextQuarterDate =
+                effStatus === "Closed" && campaign.recurrence === "Quarterly"
+                  ? getNextQuarterStartDate(campaign)
+                  : null;
               return (
                 <tr key={campaign.id} className="hover:bg-sunken/40 transition-colors">
                   <td className="py-3 px-4 font-mono text-text-secondary whitespace-nowrap">
                     {campaign.id}
                   </td>
                   <td className="py-3 px-4">
-                    <span className="font-medium text-text-default block">{campaign.name}</span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-medium text-text-default">{campaign.name}</span>
+                      {reassigned2xItems > 0 && (
+                        <Lozenge
+                          appearance="subtle"
+                          variant="warning"
+                          size="xs"
+                          title={`${reassigned2xItems} item(s) reached the Reassigned 2x limit`}
+                        >
+                          Reassigned 2x
+                        </Lozenge>
+                      )}
+                    </div>
                     {campaign.cancelReason && (
-                      <span className="text-[11px] text-text-muted">
+                      <span className="text-[11px] text-text-muted block mt-0.5">
                         Reason: {campaign.cancelReason}
+                      </span>
+                    )}
+                    {nextQuarterDate && (
+                      <span className="text-[11px] text-text-secondary block mt-0.5">
+                        Next campaign:{" "}
+                        <strong className="font-mono text-text-default">
+                          {nextQuarterDate}
+                        </strong>{" "}
+                        (scheduled, mock)
                       </span>
                     )}
                   </td>

@@ -3,13 +3,14 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle,
   Check,
   ExternalLink,
   Lock,
   ShieldAlert,
+  ShieldCheck,
   UserPlus,
   X,
+  AlertTriangle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -80,7 +81,10 @@ export function ReviewResponsesPanel({
           }
         } else if (
           (item.status === "Approved" || item.status === "Rejected") &&
-          item.outcome !== "Confirmed"
+          !(
+            item.outcome === "Confirmed" &&
+            item.decidedBy?.startsWith("Auto-Approved")
+          )
         ) {
           list.push({ campaign: camp, item });
         }
@@ -166,7 +170,9 @@ export function ReviewResponsesPanel({
                         }
                         size="xs"
                       >
-                        {item.outcome}
+                        {item.outcome === "Confirmed"
+                          ? "Confirmation – Critical CI"
+                          : item.outcome}
                       </Lozenge>
                       <Lozenge
                         appearance="subtle"
@@ -181,6 +187,16 @@ export function ReviewResponsesPanel({
                       >
                         {item.status}
                       </Lozenge>
+                      {(item.reassignCount ?? 0) >= 2 && (
+                        <Lozenge
+                          appearance="subtle"
+                          variant="warning"
+                          size="xs"
+                          title="Next reassign auto-escalates to CMDB Administrator"
+                        >
+                          Reassigned 2x
+                        </Lozenge>
+                      )}
                     </div>
                     <p className="text-xs text-text-muted">
                       Submitted by <strong className="text-text-default">{item.submittedBy}</strong>{" "}
@@ -320,11 +336,29 @@ export function ReviewResponsesPanel({
                     </div>
                   )}
 
+                  {item.outcome === "Confirmed" && (
+                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/25 space-y-1">
+                      <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>
+                          Critical / Production CI confirmation requires Data Steward approval before CI certification updates.
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
                   {item.outcome === "NotMine" && (
-                    <p className="text-text-secondary">
-                      Owner suggested reassigning to:{" "}
-                      <strong className="text-text-default">{item.reassignTo || "Unknown"}</strong>
-                    </p>
+                    <div className="space-y-1">
+                      <p className="text-text-secondary">
+                        Owner suggested reassigning to:{" "}
+                        <strong className="text-text-default">{item.reassignTo || "Unknown"}</strong>
+                      </p>
+                      {(item.reassignCount ?? 0) >= 2 && (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                          Item has reached Reassigned 2x — the next reassign will auto-escalate to CMDB Administrator.
+                        </p>
+                      )}
+                    </div>
                   )}
 
                   {rejectingItemId === item.id && (

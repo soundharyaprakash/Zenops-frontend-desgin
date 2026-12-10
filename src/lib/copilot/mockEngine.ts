@@ -1,13 +1,23 @@
 import {
   INITIAL_SUGGESTIONS,
+  buildAssignOwnerProposal,
+  buildBlastRadiusGraphCard,
   buildCICard,
+  buildCoverageRingCard,
+  buildCreateDQTaskProposal,
+  buildDQBarChartCard,
   buildDependencyCard,
   buildPermissionMatrixCard,
+  buildReminderProposal,
   buildRoleCard,
   buildRoleCompareCard,
   buildTaskListCard,
+  buildTrustGaugeCard,
+  collectSourceChips,
   extractMentionedRoles,
+  findTopOverdueAttestor,
   getAvailableCIs,
+  getAvailableCampaigns,
   getAvailableDQTasks,
   getAvailableRelationships,
   getSodWarningsForRole,
@@ -15,10 +25,99 @@ import {
   resolveTargetCI,
 } from "./mockData";
 import { resolvePageContext, type ResolvedPageContext } from "./pageContext";
+import {
+  campaignStats,
+  computeEffectiveCampaignStatus,
+  dashboardAttestationMetrics,
+  ownerProgress,
+  sortOwnersByOverdueThenPendingDesc,
+} from "../attestation/selectors";
 import { getAllRoles } from "../rbac/roles";
 import { SOD_RULES } from "../rbac/rules";
 import type { CIItem } from "../../types/cmdb";
 import type { CopilotContext, CopilotEngineResponse } from "./types";
+
+/**
+ * Predicts 3-4 concise reasoning step labels up front so UI can tick them live
+ * before the answer finishes generating.
+ */
+export function previewReasoningSteps(
+  userText: string,
+  context: Pick<CopilotContext, "tenantName" | "pageKey">
+): string[] {
+  const lower = userText.trim().toLowerCase();
+  const tenant = context.tenantName || "active tenant";
+
+  if (
+    lower.includes("attest") ||
+    lower.includes("campaign") ||
+    lower.includes("remind") ||
+    lower.includes("coverage") ||
+    lower.includes("certif")
+  ) {
+    return [
+      `Scoping ${tenant} attestation campaigns`,
+      "Counting overdue & pending owner items",
+      "Checking reminder cooldowns & coverage",
+      "Drafting attestation response",
+    ];
+  }
+
+  if (
+    lower.includes("impact") ||
+    lower.includes("blast") ||
+    lower.includes("radius") ||
+    lower.includes("spof") ||
+    lower.includes("single point") ||
+    lower.includes("depend")
+  ) {
+    return [
+      "Checking CIs",
+      "Reading relationships",
+      "Calculating blast radius",
+      "Evaluating criticality & revenue exposure",
+    ];
+  }
+
+  if (
+    lower.includes("compare") ||
+    lower.includes("role") ||
+    lower.includes("rbac") ||
+    lower.includes("sod") ||
+    lower.includes("edit") ||
+    lower.includes("approve")
+  ) {
+    return [
+      "Inspecting RBAC role definitions",
+      "Evaluating Separation of Duties (SoD)",
+      "Checking effective permissions",
+    ];
+  }
+
+  if (
+    lower.includes("data quality") ||
+    lower.includes("quality") ||
+    lower.includes("task") ||
+    lower.includes("overdue") ||
+    lower.includes("health") ||
+    lower.includes("attention") ||
+    lower.includes("no owner") ||
+    lower.includes("missing owner")
+  ) {
+    return [
+      "Checking CIs",
+      "Scanning pending Data Quality tasks",
+      "Calculating Trust Score impact",
+      "Preparing actionable fix proposals",
+    ];
+  }
+
+  return [
+    `Checking ${tenant} CIs`,
+    "Reading page & entity context",
+    "Compiling summary & sources",
+  ];
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -59,6 +158,26 @@ export async function respond(
   const thinkingMs = 600 + Math.floor(Math.random() * 550); // 600 - 1150 ms
   await sleep(thinkingMs);
 
+  const result = routeCopilotResponse(userText, context, explicitPageContext);
+  const steps =
+    result.reasoningSteps ||
+    previewReasoningSteps(userText, {
+      tenantName: context.tenantName,
+      pageKey: explicitPageContext?.pageKey || context.pageKey,
+    });
+  const sources = result.sources || collectSourceChips(result.cards);
+  return {
+    ...result,
+    reasoningSteps: steps,
+    sources,
+  };
+}
+
+function routeCopilotResponse(
+  userText: string,
+  context: CopilotContext,
+  explicitPageContext?: ResolvedPageContext
+): CopilotEngineResponse {
   const query = userText.trim();
   const lower = query.toLowerCase();
 
@@ -89,6 +208,133 @@ export async function respond(
   const allCis = getAvailableCIs(effectiveContext);
   const rbacCap = getUserRoleCapabilityNotice(effectiveContext.userRole);
   const mentionedRoles = extractMentionedRoles(query);
+
+  // 0. New Intent: Attestation Campaigns, Overdue Attestors & Reminder Drafting
+  if (
+    lower.includes("attest") ||
+    lower.includes("campaign") ||
+    lower.includes("remind") ||
+    lower.includes("certif") ||
+    lower.includes("coverage")
+  ) {
+    const campaigns = getAvailableCampaigns(effectiveContext);
+    const attMetrics = dashboardAttestationMetrics(
+      campaigns,
+      allCis,
+      effectiveContext.tenantName
+    );
+    const activeOrClosing = campaigns.filter((c) => {
+      const eff = computeEffectiveCampaignStatus(c);
+      return eff === "Active" || eff === "Closing";
+    });
+    const focusCampaign = activeOrClosing[0] || campaigns[0];
+    const coverageCard = buildCoverageRingCard(effectiveContext, focusCampaign);
+    const topOverdue = findTopOverdueAttestor(effectiveContext);
+
+    if (lower.includes("remind") || lower.includes("draft")) {
+      if (topOverdue?.campaign) {
+        const proposalCard = buildReminderProposal(
+          topOverdue.campaign,
+          topOverdue.ownerName,
+          topOverdue.pendingCount
+        );
+        return {
+          text:
+            `Drafted an attestation reminder for **${topOverdue.ownerName}** in **${topOverdue.campaign.name}** (` +
+            `\`${topOverdue.campaign.id}\`):\n\n` +
+            `> "${proposalCard.payload.draftText}"\n\n` +
+            `- **Pending Scope**: **${topOverdue.pendingCount} pending CI(s)** (${topOverdue.overdueCount} overdue)\n` +
+            `- Review the **Apply** card below to dispatch and record this reminder in audit history.`,
+          cards: [proposalCard, coverageCard],
+          followUps: [
+            "Which attestors are overdue?",
+            "Show campaign health summary",
+            "Which CIs have no owner?",
+          ],
+        };
+      }
+
+      return {
+        text: `All active attestation campaigns in **${effectiveContext.tenantName}** currently have **0 pending items** needing reminders (${attMetrics.quarterlyCoveragePct}% quarterly coverage).`,
+        cards: [coverageCard],
+        followUps: [
+          "Show campaign health summary",
+          "Summarize today's CMDB health",
+        ],
+      };
+    }
+
+    if (lower.includes("overdue")) {
+      const overdueOwnerRows = focusCampaign
+        ? sortOwnersByOverdueThenPendingDesc(
+            ownerProgress(focusCampaign)
+          ).filter((o) => o.pending > 0)
+        : [];
+      const cards = [
+        coverageCard,
+        ...(topOverdue?.campaign
+          ? [
+              buildReminderProposal(
+                topOverdue.campaign,
+                topOverdue.ownerName,
+                topOverdue.pendingCount
+              ),
+            ]
+          : []),
+      ];
+
+      return {
+        text:
+          overdueOwnerRows.length > 0
+            ? `Attestors with pending or overdue items in **${effectiveContext.tenantName}** (${focusCampaign?.id}):\n\n` +
+              overdueOwnerRows
+                .slice(0, 4)
+                .map((o) => {
+                  const pct =
+                    o.assigned > 0 ? Math.round((o.completed / o.assigned) * 100) : 0;
+                  return `- **${o.name}** (${o.roleLabel}): **${o.overdue} overdue**, **${o.pending} pending** (${pct}% done)`;
+                })
+                .join("\n")
+            : `No overdue attestors found in active campaigns for **${effectiveContext.tenantName}**.`,
+        cards,
+        followUps: [
+          "Draft reminder for overdue attestors",
+          "Show campaign health summary",
+          "Which CIs have no owner?",
+        ],
+      };
+    }
+
+    const focusStats = focusCampaign ? campaignStats(focusCampaign) : null;
+    const cards = [
+      coverageCard,
+      ...(topOverdue?.campaign
+        ? [
+            buildReminderProposal(
+              topOverdue.campaign,
+              topOverdue.ownerName,
+              topOverdue.pendingCount
+            ),
+          ]
+        : []),
+    ];
+
+    return {
+      text:
+        `Attestation campaign health for **${effectiveContext.tenantName}**:\n\n` +
+        `- **Active / Closing Campaigns**: **${attMetrics.activeCampaignsCount}** (${attMetrics.closingCampaignsCount} past due / Closing)\n` +
+        `- **Quarterly Coverage**: **${attMetrics.quarterlyCoveragePct}%** (**${attMetrics.confirmedThisQuarterCount}/${attMetrics.inScopeCIsCount}** CIs certified this quarter)\n` +
+        (focusCampaign && focusStats
+          ? `- **Spotlight (${focusCampaign.id})**: **${focusStats.completionPct}%** complete — ${focusStats.confirmedCount} Confirmed, ${focusStats.changedCount} Changed, ${focusStats.pendingCount} Pending (${focusStats.overdueCount} overdue)`
+          : `- **Open Items**: ${attMetrics.pendingCount} Pending (${attMetrics.overdueCount} overdue)`),
+      cards,
+      followUps: [
+        "Which attestors are overdue?",
+        "Draft reminder for overdue attestors",
+        "Summarize today's CMDB health",
+      ],
+    };
+  }
 
   // 1. Compare intent ("compare", "vs", "difference", "between X and Y")
   if (
@@ -282,7 +528,11 @@ export async function respond(
         `- **Affected Business Services**: ${topNames}\n` +
         `- **Downstream Infrastructure**: ${depCard.downstreamCount} underlying node(s)` +
         (ciCard.ipAddress ? ` · Primary IP \`${ciCard.ipAddress}\`` : ""),
-      cards: [depCard, ciCard],
+      cards: [
+        buildBlastRadiusGraphCard(targetCI, effectiveContext),
+        depCard,
+        ciCard,
+      ],
       followUps: [
         `Who owns ${targetCI.id}?`,
         "Who can edit this CI?",
@@ -307,6 +557,7 @@ export async function respond(
       const focusCI = ownerless[0] || targetCI;
       const ciCard = buildCICard(focusCI);
       const taskCard = buildTaskListCard(effectiveContext);
+      const proposal = ownerless.length > 0 ? buildAssignOwnerProposal(focusCI) : null;
 
       return {
         text:
@@ -316,9 +567,9 @@ export async function respond(
                 .slice(0, 4)
                 .map((c) => `- \`${c.id}\` (**${c.name}**) · ${c.ciClass} (${c.environment})`)
                 .join("\n") +
-              `\n\nAssigning an owner via **Data Quality** remediation or CI Edit clears ownership compliance gaps.`
+              `\n\nYou can assign an owner directly using the proposal card below, or open Data Quality.`
             : `All **${allCis.length} CIs** in **${effectiveContext.tenantName}** currently have an assigned technical owner. Showing primary CI \`${focusCI.id}\` and active Data Quality queue below.`,
-        cards: [ciCard, taskCard],
+        cards: proposal ? [ciCard, proposal, taskCard] : [ciCard, taskCard],
         followUps: [
           "Show business-critical CIs",
           "Summarize pending Data Quality tasks",
@@ -403,6 +654,16 @@ export async function respond(
         })),
       };
 
+      const isUnowned =
+        !targetCI.owner ||
+        targetCI.owner.trim() === "" ||
+        targetCI.owner.toLowerCase().includes("unassigned");
+      const actionCard = isUnowned
+        ? buildAssignOwnerProposal(targetCI)
+        : pendingForCI.length === 0
+        ? buildCreateDQTaskProposal(targetCI, "Stale Discovery")
+        : null;
+
       return {
         text:
           pendingForCI.length > 0
@@ -412,7 +673,12 @@ export async function respond(
                 .map((t) => `- **${t.severity}**: ${t.issueType} (${t.confidence}% confidence)`)
                 .join("\n")
             : `\`${targetCI.id}\` (**${targetCI.name}**) has **0 pending Data Quality issues** (Trust Score **${targetCI.trustScore}%**). Tenant queue summary is shown below.`,
-        cards: [ciCard, pendingForCI.length > 0 ? scopedCard : taskCard],
+        cards: [
+          ciCard,
+          buildTrustGaugeCard(effectiveContext, targetCI),
+          pendingForCI.length > 0 ? scopedCard : taskCard,
+          ...(actionCard ? [actionCard] : []),
+        ],
         followUps: [
           `Who owns ${targetCI.name}?`,
           `What is the blast radius if ${targetCI.name} goes down?`,
@@ -433,6 +699,13 @@ export async function respond(
       const lowTrustCI =
         [...allCis].sort((a, b) => Number(a.trustScore || 0) - Number(b.trustScore || 0))[0] ||
         targetCI;
+      const lowTrustHasPending = pendingTasks.some(
+        (t) => t.ciId.toLowerCase() === lowTrustCI.id.toLowerCase()
+      );
+      const lowTrustUnowned =
+        !lowTrustCI.owner ||
+        lowTrustCI.owner.trim() === "" ||
+        lowTrustCI.owner.toLowerCase().includes("unassigned");
 
       return {
         text:
@@ -440,11 +713,21 @@ export async function respond(
           `- **Inventory Coverage**: **${allCis.length} CIs** (${tier1Count} Tier 1 Mission-Critical) · Average Trust Score **${avgTrust}%**\n` +
           `- **Attention Needed**: **${pendingTasks.length} pending Data Quality task(s)** (${criticalPending} Critical)\n` +
           `- **Lowest Trust Asset**: \`${lowTrustCI.id}\` (**${lowTrustCI.name}**, **${lowTrustCI.trustScore}%** trust)`,
-        cards: [taskCard, buildCICard(lowTrustCI)],
+        cards: [
+          buildTrustGaugeCard(effectiveContext),
+          buildDQBarChartCard(effectiveContext, allTasks),
+          taskCard,
+          buildCICard(lowTrustCI),
+          ...(lowTrustUnowned
+            ? [buildAssignOwnerProposal(lowTrustCI)]
+            : !lowTrustHasPending
+            ? [buildCreateDQTaskProposal(lowTrustCI, "Stale Discovery")]
+            : []),
+        ],
         followUps: [
           "Which CIs have the most issues?",
           "Show business-critical CIs",
-          "Show RBAC permission matrix",
+          "Show campaign health summary",
         ],
       };
     }
@@ -533,7 +816,7 @@ export async function respond(
             : "Queue healthy"
         }` +
         approvalNote,
-      cards: [taskCard],
+      cards: [buildDQBarChartCard(effectiveContext, allTasks), taskCard],
       followUps: [
         "Which CIs have the most issues?",
         "Who can edit this CI?",

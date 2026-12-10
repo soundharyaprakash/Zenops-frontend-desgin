@@ -24,6 +24,8 @@ export interface CustomCIEdgeData {
   relationship: CIRelationship;
   isUpstreamImpacted: boolean;
   isDownstreamImpacted: boolean;
+  isChaosActive?: boolean;
+  isChaosFailedEdge?: boolean;
   graphMode: "all" | "upstream" | "downstream";
   isFaded: boolean;
   isHighlighted: boolean;
@@ -47,6 +49,8 @@ export const CustomCIEdge = memo(function CustomCIEdge({
     relationship,
     isUpstreamImpacted,
     isDownstreamImpacted,
+    isChaosActive,
+    isChaosFailedEdge,
     graphMode,
     isFaded,
     isHighlighted,
@@ -74,16 +78,20 @@ export const CustomCIEdge = memo(function CustomCIEdge({
 
   const relType = relationship.relationshipType;
 
-  // Determine edge stroke color
+  // Determine edge stroke color (during Chaos simulation, failed paths turn animated red hop-by-hop)
   let strokeColor = getEdgeBaseColor(relType);
   let strokeDasharray = undefined as string | undefined;
   let isAnimatedFlow = false;
 
-  if (isUpstreamImpacted && (graphMode === "all" || graphMode === "upstream")) {
+  if (isChaosFailedEdge) {
     strokeColor = "#EF4444"; // red-500
     strokeDasharray = "6 4";
     isAnimatedFlow = true;
-  } else if (isDownstreamImpacted && (graphMode === "all" || graphMode === "downstream")) {
+  } else if (!isChaosActive && isUpstreamImpacted && (graphMode === "all" || graphMode === "upstream")) {
+    strokeColor = "#EF4444"; // red-500
+    strokeDasharray = "6 4";
+    isAnimatedFlow = true;
+  } else if (!isChaosActive && isDownstreamImpacted && (graphMode === "all" || graphMode === "downstream")) {
     strokeColor = "#3B82F6"; // blue-500
     strokeDasharray = "6 4";
     isAnimatedFlow = true;
@@ -132,9 +140,9 @@ export const CustomCIEdge = memo(function CustomCIEdge({
         markerEnd={
           relType === "Contains"
             ? "url(#marker-diamond)"
-            : isUpstreamImpacted
+            : isChaosFailedEdge || (!isChaosActive && isUpstreamImpacted)
             ? "url(#marker-arrow-red)"
-            : isDownstreamImpacted
+            : !isChaosActive && isDownstreamImpacted
             ? "url(#marker-arrow-blue)"
             : isPending
             ? "url(#marker-arrow-pending)"

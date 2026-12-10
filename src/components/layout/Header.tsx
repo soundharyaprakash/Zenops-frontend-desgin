@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import {
   Search,
   Bell,
@@ -23,7 +23,6 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Avatar } from "@/components/ui/Avatar";
-import { Breadcrumbs, BreadcrumbItem } from "@/components/ui/Breadcrumbs";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { CommandPalette } from "./CommandPalette";
 import { useCMDB, AVAILABLE_TENANTS, UserRole } from "@/context/cmdb-context";
@@ -63,8 +62,6 @@ const ALL_HUMAN_ROLES: UserRole[] = [
 ];
 
 export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
-  const rawPathname = usePathname();
-  const pathname = rawPathname || "";
   const router = useRouter();
   const {
     dataQualityTasks,
@@ -118,72 +115,12 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Compute breadcrumbs trail
-  const getBreadcrumbs = (): BreadcrumbItem[] => {
-    const segments = pathname.split("/").filter(Boolean);
-    if (segments.length === 0 || segments[0] === "dashboard") {
-      return [{ label: "CMDB", href: "/dashboard" }, { label: "Health Dashboard" }];
-    }
-
-    const crumbs: BreadcrumbItem[] = [{ label: "CMDB", href: "/dashboard" }];
-
-    if (segments[0] === "cis") {
-      crumbs.push({ label: "Configuration Items", href: "/cis" });
-      if (segments[1] === "new") {
-        crumbs.push({ label: "New CI" });
-      } else if (segments[1] && segments[2] === "edit") {
-        crumbs.push({ label: segments[1], href: `/cis/${segments[1]}` });
-        crumbs.push({ label: "Edit" });
-      } else if (segments[1]) {
-        crumbs.push({ label: segments[1] });
-      }
-    } else if (segments[0] === "services") {
-      crumbs.push({ label: "Business Services", href: "/services" });
-    } else if (segments[0] === "relationships") {
-      crumbs.push({ label: "CI Relationships & Topology", href: "/relationships" });
-    } else if (segments[0] === "discovery-sources") {
-      crumbs.push({ label: "Discovery Sources", href: "/discovery-sources" });
-    } else if (segments[0] === "staging") {
-      crumbs.push({ label: "Raw Discovery Staging", href: "/staging" });
-    } else if (segments[0] === "reconciliation-rules") {
-      crumbs.push({ label: "Reconciliation Rules", href: "/reconciliation-rules" });
-    } else if (segments[0] === "ire-console") {
-      crumbs.push({ label: "IRE Simulator Console", href: "/ire-console" });
-    } else if (segments[0] === "data-quality") {
-      crumbs.push({ label: "Data Quality Tasks", href: "/data-quality" });
-    } else if (segments[0] === "attestation-campaigns") {
-      crumbs.push({ label: "Attestation Campaigns", href: "/attestation-campaigns" });
-    } else if (segments[0] === "approvals") {
-      crumbs.push({ label: "Pending Approvals", href: "/approvals" });
-    } else if (segments[0] === "audit-history") {
-      crumbs.push({ label: "CI Audit History", href: "/audit-history" });
-    } else if (segments[0] === "getting-started") {
-      crumbs.push({ label: "Getting Started Checklist", href: "/getting-started" });
-    } else if (segments[0] === "settings") {
-      crumbs.push({ label: "Settings" });
-      if (segments[1] === "classes") crumbs.push({ label: "Class Hierarchy" });
-      else if (segments[1] === "general") crumbs.push({ label: "General" });
-      else if (segments[1] === "locations") crumbs.push({ label: "Locations" });
-      else if (segments[1] === "trust-score") crumbs.push({ label: "Trust Score Weights" });
-      else if (segments[1] === "roles") crumbs.push({ label: "Roles & RBAC", href: "/settings/security/roles" });
-      else if (segments[1] === "security") {
-        crumbs.push({ label: "Security & Access", href: "/settings/security/roles" });
-        if (segments[2] === "roles") crumbs.push({ label: "Roles & RBAC" });
-        else if (segments[2] === "matrix") crumbs.push({ label: "RBAC Matrix" });
-        else if (segments[2]) crumbs.push({ label: segments[2] });
-      }
-    }
-
-    return crumbs;
-  };
-
-  const breadcrumbs = getBreadcrumbs();
   const pendingDQCount = dataQualityTasks.filter((t) => t.status === "Pending").length;
 
   return (
     <>
       <header className="sticky top-0 z-30 h-14 bg-surface border-b border-border px-3 sm:px-5 lg:px-6 flex items-center justify-between shadow-subtle dark:shadow-none w-full text-default">
-        {/* Left Section: Mobile Menu, Breadcrumbs & Tenant Isolation Indicator */}
+        {/* Left Section: Mobile Menu & Tenant Isolation Indicator */}
         <div className="flex items-center gap-3 min-w-0">
           <button
             onClick={onOpenMobileSidebar}
@@ -192,9 +129,6 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
           >
             <Menu className="w-5 h-5" />
           </button>
-
-          {/* Breadcrumb Path */}
-          <Breadcrumbs items={breadcrumbs} className="hidden md:flex" />
 
           {/* Tenant Isolation Lock Chip */}
           <div

@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
+import { BreadcrumbBar } from "./BreadcrumbBar";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { ToastContainer } from "@/components/ui/Toast";
 import { CopilotLauncher } from "@/components/copilot/CopilotLauncher";
@@ -108,6 +109,9 @@ export function AppLayout({ children }: AppLayoutProps) {
           collapsed={collapsed}
           onOpenMobileSidebar={() => setMobileOpen(true)}
         />
+
+        {/* Slim Breadcrumb Sub-Bar */}
+        <BreadcrumbBar />
 
         {/* Active Global Location Filter Strip */}
         {showLocationBanner && (

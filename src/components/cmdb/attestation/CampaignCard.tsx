@@ -3,13 +3,17 @@
 import React, { useMemo, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import {
+  AlertTriangle,
   Bell,
+  Briefcase,
+  CalendarClock,
   CheckCircle2,
   Clock,
   Download,
   Info,
   Pencil,
   Rocket,
+  ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
@@ -18,21 +22,28 @@ import { Button } from "@/components/ui/Button";
 import { Can } from "@/components/rbac/Can";
 import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
+import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import {
   OwnerAttestationProgress,
   deriveCampaignOwnerProgress,
 } from "@/lib/cmdb/attestationOwners";
 import {
   campaignStats,
+  computeCampaignBusinessImpact,
   computeEffectiveCampaignStatus,
+  computeEscalationCandidates,
+  formatShortDate,
+  getActionableEscalationCandidates,
   getCampaignUrgencyInfo,
+  getGracePeriodInfo,
+  getNextQuarterStartDate,
   getProgressSegments,
   matchScopeCIs,
   resolveItemOwner,
   sortOwnersByOverdueThenPendingDesc,
   type ProgressSegment,
 } from "@/lib/attestation/selectors";
-import { AttestationCampaign, CIItem } from "@/types/cmdb";
+import { AttestationCampaign, CIItem, CIRelationship } from "@/types/cmdb";
 import { cn } from "@/lib/utils";
 
 function getAttestorAvatarClasses(owner: OwnerAttestationProgress): string {
@@ -192,14 +203,28 @@ function AttestorDetailTrigger({
                 <p className="text-[11px] text-text-muted">{owner.roleLabel}</p>
               </div>
             </div>
-            <span
-              className={cn(
-                "px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0",
-                badge.classes
+            <div className="flex items-center gap-1 shrink-0">
+              {(owner.escalatedCount ?? 0) > 0 && (
+                <span
+                  title={
+                    (owner.escalatedToTargets?.length ?? 0) > 0
+                      ? `Escalated to ${owner.escalatedToTargets!.join(", ")}`
+                      : "Overdue escalation active"
+                  }
+                  className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30"
+                >
+                  Escalated
+                </span>
               )}
-            >
-              {badge.label}
-            </span>
+              <span
+                className={cn(
+                  "px-2 py-0.5 rounded-full text-[10px] font-semibold",
+                  badge.classes
+                )}
+              >
+                {badge.label}
+              </span>
+            </div>
           </div>
 
           <div className="space-y-1.5 p-2.5 rounded-lg bg-sunken/70 border border-border/60">
@@ -333,8 +358,13 @@ function AllAttestorsPopover({
                       {owner.initials}
                     </span>
                     <div className="min-w-0">
-                      <p className="font-semibold text-text-default truncate text-xs">
-                        {owner.name}
+                      <p className="font-semibold text-text-default truncate text-xs inline-flex items-center gap-1.5">
+                        <span className="truncate">{owner.name}</span>
+                        {(owner.escalatedCount ?? 0) > 0 && (
+                          <span className="px-1.5 py-0.2 rounded-full text-[9.5px] font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 shrink-0">
+                            Escalated
+                          </span>
+                        )}
                       </p>
                       <p className="text-[10.5px] text-text-muted truncate">
                         {owner.roleLabel} · {owner.contextLine}
@@ -387,25 +417,42 @@ function AllAttestorsPopover({
 export interface CampaignCardProps {
   campaign: AttestationCampaign;
   cis: CIItem[];
+  relationships?: CIRelationship[];
   onOpenWorkspace: (campaignId: string) => void;
   onExportCsv: (campaign: AttestationCampaign) => void;
   onCloseCampaign: (campaign: AttestationCampaign) => void;
   onEditDraft: (campaign: AttestationCampaign) => void;
   onLaunchDraft: (campaign: AttestationCampaign) => void;
   onSendReminder: (campaignId: string, owner: OwnerAttestationProgress) => void;
+  onEscalateOverdue?: (campaignId: string) => void;
 }
 
 export function CampaignCard({
   campaign,
   cis,
+  relationships = [],
   onOpenWorkspace,
   onExportCsv,
   onCloseCampaign,
   onEditDraft,
   onLaunchDraft,
   onSendReminder,
+  onEscalateOverdue,
 }: CampaignCardProps) {
   const { allowed: canManage } = usePermission(PERMISSIONS.ATTESTATION_MANAGE);
+  const { displayCurrency, ratesTable } = useDisplayCurrency();
+
+  const businessImpact = useMemo(
+    () =>
+      computeCampaignBusinessImpact(
+        campaign,
+        cis,
+        relationships,
+        displayCurrency,
+        ratesTable
+      ),
+    [campaign, cis, relationships, displayCurrency, ratesTable]
+  );
 
   const effStatus = useMemo(
     () => computeEffectiveCampaignStatus(campaign),
@@ -413,6 +460,73 @@ export function CampaignCard({
   );
   const stats = useMemo(() => campaignStats(campaign), [campaign]);
   const urgency = useMemo(() => getCampaignUrgencyInfo(campaign), [campaign]);
+  const graceInfo = useMemo(() => getGracePeriodInfo(campaign), [campaign]);
+  const escalationCandidates = useMemo(
+    () => computeEscalationCandidates(campaign),
+    [campaign]
+  );
+  const actionableEscalations = useMemo(
+    () => getActionableEscalationCandidates(campaign),
+    [campaign]
+  );
+  const allEscalatedWithin24h =
+    escalationCandidates.length > 0 && actionableEscalations.length === 0;
+  const escalationBtnCount =
+    actionableEscalations.length > 0
+      ? actionableEscalations.length
+      : escalationCandidates.length;
+  const nextQuarterDate = useMemo(
+    () =>
+      effStatus === "Closed" && campaign.recurrence === "Quarterly"
+        ? getNextQuarterStartDate(campaign)
+        : null,
+    [effStatus, campaign]
+  );
+
+  const lifecycleSteps = useMemo(() => {
+    const order = ["Draft", "Active", "Closing", "Closed"] as const;
+    const currentIdx =
+      effStatus === "Cancelled"
+        ? -1
+        : order.indexOf(effStatus as (typeof order)[number]);
+    const unattestedEstimate =
+      graceInfo.unattestedDate ||
+      (campaign.dueDate ? campaign.dueDate.split("T")[0] : "");
+    return [
+      {
+        key: "Draft",
+        label: "Draft",
+        date: campaign.createdAt ? formatShortDate(campaign.createdAt) : "—",
+      },
+      {
+        key: "Active",
+        label: "Active",
+        date: campaign.launchedAt
+          ? formatShortDate(campaign.launchedAt)
+          : effStatus === "Draft"
+          ? "On launch"
+          : "—",
+      },
+      {
+        key: "Closing",
+        label: "Closing",
+        date: campaign.dueDate ? formatShortDate(campaign.dueDate) : "—",
+      },
+      {
+        key: "Closed",
+        label: "Closed",
+        date: campaign.closedAt
+          ? formatShortDate(campaign.closedAt)
+          : unattestedEstimate
+          ? `By ${formatShortDate(unattestedEstimate)}`
+          : "—",
+      },
+    ].map((s, idx) => ({
+      ...s,
+      isCurrent: currentIdx === idx,
+      isCompleted: currentIdx > idx,
+    }));
+  }, [effStatus, campaign, graceInfo.unattestedDate]);
 
   const owners = useMemo(
     () =>
@@ -526,6 +640,91 @@ export function CampaignCard({
             <span className="px-2 py-0.5 rounded-full bg-sunken border border-border/70 text-text-secondary font-mono text-xs">
               Due {campaign.dueDate}
             </span>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-medium",
+                businessImpact.serviceCount > 0 && businessImpact.riskDisplayAmount > 0
+                  ? "bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300"
+                  : "bg-sunken border-border/70 text-text-secondary"
+              )}
+              title={
+                businessImpact.serviceNames.length > 0
+                  ? `Services: ${businessImpact.serviceNames.join(", ")}`
+                  : "No business services mapped in this campaign scope"
+              }
+            >
+              <Briefcase className="w-3 h-3 shrink-0" />
+              Covers {businessImpact.serviceCount} business{" "}
+              {businessImpact.serviceCount === 1 ? "service" : "services"} &bull;{" "}
+              <span className="font-mono font-semibold">
+                {businessImpact.riskFormatted}
+              </span>{" "}
+              at risk
+            </span>
+          </div>
+
+          {/* Round 2 Task 3: Grace Period Banner for Closing Campaigns */}
+          {graceInfo.inGrace && (
+            <div
+              role="status"
+              className="flex items-start gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/35 text-xs text-amber-800 dark:text-amber-300"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span className="font-medium">{graceInfo.bannerText}</span>
+            </div>
+          )}
+
+          {/* Round 2 Task 4: Recurrence Preview for Closed Quarterly Campaigns */}
+          {nextQuarterDate && (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sunken border border-border text-xs text-text-secondary">
+              <CalendarClock className="w-3.5 h-3.5 text-primary shrink-0" />
+              <span>
+                Next campaign:{" "}
+                <strong className="font-mono text-text-default">{nextQuarterDate}</strong>{" "}
+                (scheduled, mock)
+              </span>
+            </div>
+          )}
+
+          {/* Round 2 Task 3: Lifecycle Stepper (Draft -> Active -> Closing -> Closed) */}
+          <div
+            aria-label="Campaign lifecycle progress"
+            className="grid grid-cols-4 gap-1.5 p-2 rounded-lg bg-sunken/40 border border-border/60"
+          >
+            {lifecycleSteps.map((step) => (
+              <div
+                key={step.key}
+                className={cn(
+                  "rounded-md px-2 py-1 border text-[11px] transition-colors",
+                  step.isCurrent
+                    ? step.key === "Closing"
+                      ? "bg-warning-bg border-warning/40 text-warning font-semibold"
+                      : step.key === "Closed"
+                      ? "bg-success-bg border-success/40 text-success font-semibold"
+                      : "bg-primary/10 border-primary/40 text-primary font-semibold"
+                    : step.isCompleted
+                    ? "bg-surface border-border text-text-default"
+                    : "bg-transparent border-transparent text-text-muted"
+                )}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate">{step.label}</span>
+                  <span
+                    className={cn(
+                      "w-1.5 h-1.5 rounded-full shrink-0",
+                      step.isCurrent
+                        ? "bg-current"
+                        : step.isCompleted
+                        ? "bg-success"
+                        : "bg-border-strong"
+                    )}
+                  />
+                </div>
+                <span className="block text-[10px] font-mono truncate opacity-85 mt-0.5">
+                  {step.date}
+                </span>
+              </div>
+            ))}
           </div>
 
           {/* Progress Block: Reviewed vs Certified + 10px Segmented Stacked Bar + Legend */}
@@ -783,6 +982,27 @@ export function CampaignCard({
                   Export CSV
                 </Button>
               </Can>
+
+              {campaignActive && escalationCandidates.length > 0 && onEscalateOverdue && (
+                <Can permission={PERMISSIONS.ATTESTATION_MANAGE}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    leftIcon={<ShieldAlert className="w-3.5 h-3.5 text-rose-500" />}
+                    title={
+                      allEscalatedWithin24h
+                        ? "All >3d overdue items were escalated in the last 24 hours"
+                        : `Escalate ${escalationBtnCount} pending item(s) overdue by more than 3 days`
+                    }
+                    className={
+                      allEscalatedWithin24h ? "opacity-60 text-text-muted" : undefined
+                    }
+                    onClick={() => onEscalateOverdue(campaign.id)}
+                  >
+                    Escalate overdue ({escalationBtnCount})
+                  </Button>
+                </Can>
+              )}
 
               {campaignActive && (
                 <Can permission={PERMISSIONS.ATTESTATION_MANAGE}>

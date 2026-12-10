@@ -52,7 +52,14 @@ import {
   ArrowUpLeft,
   Copy,
   Archive,
+  Flame,
+  Square,
+  RotateCw,
+  HeartPulse,
+  Lightbulb,
+  ArrowLeftRight,
 } from "lucide-react";
+import type { Connection } from "@xyflow/react";
 import {
   CIRelationship,
   CIItem,
@@ -69,7 +76,20 @@ import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { useCMDB, detectDependencyCycle, getNormalizedDependencies } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
-import { getNodeRelationships, NodeNeighborRelationship } from "@/lib/relationships/impact-logic";
+import {
+  computeImpactAnalysis,
+  getNodeRelationships,
+  NodeNeighborRelationship,
+  validateCandidateRelationship,
+} from "@/lib/relationships/impact-logic";
+import { computeGraphHealthScore, computeSpofMitigationSuggestions } from "@/lib/relationships/spof";
+import {
+  CHAOS_HOP_INTERVAL_MS,
+  buildChaosSimulationPlan,
+  deriveChaosVisualState,
+  type ChaosSimulationPlan,
+} from "@/lib/relationships/chaos-simulation";
+import { formatMoney } from "@/lib/currency";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { N8nGraphCanvas } from "./graph/N8nGraphCanvas";
 import { computeHighestImpactCi } from "./graph/graph-layout";
@@ -141,6 +161,7 @@ export function RelationshipGraph() {
   const {
     cis,
     relationships,
+    activeTenant,
     addRelationship,
     deleteRelationship,
     approveRelationship,
@@ -200,6 +221,18 @@ export function RelationshipGraph() {
   // Focus View State
   const [focusMode, setFocusMode] = useState<boolean>(false);
   const [focusDepth, setFocusDepth] = useState<1 | 2 | "all">(1);
+  const [showSpofsOnly, setShowSpofsOnly] = useState<boolean>(false);
+
+  // Chaos Mode Simulation State (visual only; never mutates relationships or localStorage)
+  const [chaosPlan, setChaosPlan] = useState<ChaosSimulationPlan | null>(null);
+  const [chaosActive, setChaosActive] = useState<boolean>(false);
+  const [chaosHop, setChaosHop] = useState<number>(-1);
+  const [chaosDownServiceCount, setChaosDownServiceCount] = useState<number>(0);
+  const [chaosRevenueLost, setChaosRevenueLost] = useState<number>(0);
+  const chaosTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const chaosTickerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const chaosProgressRef = useRef<number>(0);
+  const chaosTotalRevenueRef = useRef<number>(0);
 
   // Grouped CIs by Tier for CI Selector Dropdown (Tier 0 to Tier 4)
   const groupedCisByTier = useMemo(() => {
@@ -241,6 +274,7 @@ export function RelationshipGraph() {
   const [direction, setDirection] = useState<DirectionType>("Downstream");
   const [critWeight, setCritWeight] = useState<CriticalityWeight>("High");
   const [notes, setNotes] = useState("");
+  const [addEdgeError, setAddEdgeError] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const canvasInnerRef = useRef<HTMLDivElement>(null);
@@ -253,7 +287,8 @@ export function RelationshipGraph() {
     (filterClass ? 1 : 0) +
     (filterTier !== "" ? 1 : 0) +
     (filterCriticality ? 1 : 0) +
-    (filterType ? 1 : 0);
+    (filterType ? 1 : 0) +
+    (showSpofsOnly ? 1 : 0);
 
   const handleClearAllFilters = () => {
     setSearchQuery("");
@@ -261,7 +296,229 @@ export function RelationshipGraph() {
     setFilterTier("");
     setFilterCriticality("");
     setFilterType("");
+    setShowSpofsOnly(false);
   };
+
+  // Feature 2: SPOF Detection, Graph Health Score (0-100), and In-Memory Mitigation Suggestions
+  const healthScore = useMemo(
+    () => computeGraphHealthScore(scopedCis, scopedRelationships),
+    [scopedCis, scopedRelationships]
+  );
+  const spofIds = healthScore.spofResult.spofIds;
+
+  // Task 3: In-memory score delta badge shown after user approves/deletes/adds an edge
+  const [scoreDelta, setScoreDelta] = useState<number | null>(null);
+  const prevScoreActionRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (prevScoreActionRef.current !== null) {
+      const diff = healthScore.score - prevScoreActionRef.current;
+      prevScoreActionRef.current = null;
+      setScoreDelta(diff !== 0 ? diff : null);
+    }
+  }, [healthScore.score]);
+
+  useEffect(() => {
+    prevScoreActionRef.current = null;
+    setScoreDelta(null);
+  }, [activeTenant, isLocationFilterActive, filteredCIIdSet]);
+
+  const mitigationSuggestions = useMemo(
+    () => computeSpofMitigationSuggestions(scopedCis, scopedRelationships, displayCurrency),
+    [scopedCis, scopedRelationships, displayCurrency]
+  );
+
+  // Feature 1: Chaos Simulation Timer Lifecycle & Reset
+  const clearChaosTimers = useCallback(() => {
+    chaosTimeoutsRef.current.forEach((t) => clearTimeout(t));
+    chaosTimeoutsRef.current = [];
+    if (chaosTickerRef.current) {
+      clearInterval(chaosTickerRef.current);
+      chaosTickerRef.current = null;
+    }
+  }, []);
+
+  const stopChaosSimulation = useCallback(() => {
+    clearChaosTimers();
+    chaosProgressRef.current = 0;
+    chaosTotalRevenueRef.current = 0;
+    setChaosActive(false);
+    setChaosPlan(null);
+    setChaosHop(-1);
+    setChaosDownServiceCount(0);
+    setChaosRevenueLost(0);
+  }, [clearChaosTimers]);
+
+  const startChaosSimulation = useCallback(
+    (overrideCiId?: string) => {
+      const targetId = overrideCiId || selectedCiId;
+      if (!targetId) return;
+      const plan = buildChaosSimulationPlan(
+        targetId,
+        scopedCis,
+        scopedRelationships,
+        displayCurrency
+      );
+      if (!plan) return;
+
+      clearChaosTimers();
+      if (targetId !== selectedCiId) {
+        setSelectedCiId(targetId);
+      }
+      setDrawerOpen(false);
+      setSelectedEdgeId(null);
+      setChaosPlan(plan);
+      setChaosActive(true);
+      setChaosHop(0);
+      setChaosDownServiceCount(
+        plan.affectedServices[0]?.id === plan.sourceCiId ? 1 : 0
+      );
+      chaosProgressRef.current = plan.hopSteps.length === 0 ? 1 : 0;
+      chaosTotalRevenueRef.current = plan.totalRevenuePerHour;
+      setChaosRevenueLost(
+        plan.hopSteps.length === 0 ? plan.totalRevenuePerHour : 0
+      );
+
+      // Schedule hop cascade every 700ms per upstream hop level (U1 -> U2 -> U3...)
+      plan.hopSteps.forEach((step, idx) => {
+        const delayMs = (idx + 1) * CHAOS_HOP_INTERVAL_MS;
+        const timer = setTimeout(() => {
+          setChaosHop(step.depth);
+        }, delayMs);
+        chaosTimeoutsRef.current.push(timer);
+      });
+
+      // Blink affected Tier 0 Business Services DOWN sequentially as their hop arrives
+      plan.affectedServices.forEach((svc, svcIdx) => {
+        const arrivalHopIdx = plan.hopSteps.findIndex((s) =>
+          s.serviceIds.includes(svc.id)
+        );
+        const baseDelay =
+          arrivalHopIdx >= 0
+            ? (arrivalHopIdx + 1) * CHAOS_HOP_INTERVAL_MS + svcIdx * 220
+            : (svcIdx + 1) * 350;
+        const svcTimer = setTimeout(() => {
+          setChaosDownServiceCount((prev) => Math.max(prev, svcIdx + 1));
+        }, baseDelay);
+        chaosTimeoutsRef.current.push(svcTimer);
+      });
+
+      // Smooth "Revenue Lost" count-up ticker from 0 -> totalRevenuePerHour
+      if (plan.totalRevenuePerHour > 0 && plan.hopSteps.length > 0) {
+        const totalDurationMs = Math.max(
+          CHAOS_HOP_INTERVAL_MS,
+          plan.hopSteps.length * CHAOS_HOP_INTERVAL_MS
+        );
+        const startMs = Date.now();
+        chaosTickerRef.current = setInterval(() => {
+          const elapsed = Date.now() - startMs;
+          const progress = Math.min(1, elapsed / totalDurationMs);
+          chaosProgressRef.current = progress;
+          setChaosRevenueLost(Math.round(chaosTotalRevenueRef.current * progress));
+          if (progress >= 1 && chaosTickerRef.current) {
+            clearInterval(chaosTickerRef.current);
+            chaosTickerRef.current = null;
+          }
+        }, 50);
+      }
+    },
+    [selectedCiId, scopedCis, scopedRelationships, displayCurrency, clearChaosTimers]
+  );
+
+  // Clean up all timers on unmount, and stop simulation on tenant or location filter changes
+  useEffect(() => {
+    return () => clearChaosTimers();
+  }, [clearChaosTimers]);
+
+  useEffect(() => {
+    stopChaosSimulation();
+  }, [activeTenant, isLocationFilterActive, filteredCIIdSet, stopChaosSimulation]);
+
+  // Reset Add Edge modal state on tenant switch so stale cross-tenant CI IDs never linger
+  useEffect(() => {
+    setIsAddModalOpen(false);
+    setAddEdgeError(null);
+    setNotes("");
+    setParentCiId("");
+    setChildCiId("");
+  }, [activeTenant]);
+
+  // Live validation for Add Edge / Drag-to-Connect modal (self-connect, duplicates across pending/stale, cycles)
+  const addEdgeValidation = useMemo(() => {
+    if (!parentCiId || !childCiId) {
+      return { valid: false, error: "Select both Source CI and Target CI." };
+    }
+    return validateCandidateRelationship(
+      { parentCiId, childCiId, relationshipType: relType },
+      relationships,
+      cis
+    );
+  }, [parentCiId, childCiId, relType, relationships, cis]);
+
+  const openAddEdgeModal = useCallback(
+    (prefillSourceId?: string, prefillTargetId?: string) => {
+      const pool = scopedCis.length > 0 ? scopedCis : cis;
+      const nextParent = prefillSourceId || selectedCiId || pool[0]?.id || "";
+      const nextChild =
+        prefillTargetId ||
+        pool.find((c) => c.id !== nextParent)?.id ||
+        nextParent;
+      setParentCiId(nextParent);
+      setChildCiId(nextChild);
+      setRelType("Depends on");
+      setDirection("Downstream");
+      setCritWeight("High");
+      setNotes("");
+      setAddEdgeError(null);
+      setIsAddModalOpen(true);
+    },
+    [scopedCis, cis, selectedCiId]
+  );
+
+  // Canvas drag-to-connect: open modal pre-filled without saving immediately
+  const handleGraphConnect = useCallback(
+    (connection: Connection) => {
+      if (!canEdit || chaosActive) return;
+      if (!connection.source || !connection.target) return;
+      openAddEdgeModal(connection.source, connection.target);
+    },
+    [canEdit, chaosActive, openAddEdgeModal]
+  );
+
+  const handleSwapEdgeDirection = () => {
+    setParentCiId(childCiId);
+    setChildCiId(parentCiId);
+    setAddEdgeError(null);
+  };
+
+  // Re-convert Chaos Revenue Lost & total dynamically when displayCurrency changes (e.g. INR -> USD -> EUR)
+  useEffect(() => {
+    if (!chaosActive || !chaosPlan) return;
+    const refreshed = buildChaosSimulationPlan(
+      chaosPlan.sourceCiId,
+      scopedCis,
+      scopedRelationships,
+      displayCurrency
+    );
+    if (!refreshed) return;
+    chaosTotalRevenueRef.current = refreshed.totalRevenuePerHour;
+    setChaosPlan(refreshed);
+    setChaosRevenueLost(
+      Math.round(refreshed.totalRevenuePerHour * chaosProgressRef.current)
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [displayCurrency]);
+
+  const chaosState = useMemo(
+    () =>
+      deriveChaosVisualState(
+        chaosPlan,
+        chaosActive,
+        chaosHop,
+        chaosDownServiceCount
+      ),
+    [chaosPlan, chaosActive, chaosHop, chaosDownServiceCount]
+  );
 
   // Keyboard navigation: Escape clears selection / exits focus / closes drawer
   useEffect(() => {
@@ -289,16 +546,32 @@ export function RelationshipGraph() {
   // Selected CI & Impact Analysis Result (BFS Traversal)
   const selectedCi = useMemo(() => scopedCis.find((c) => c.id === selectedCiId), [scopedCis, selectedCiId]);
 
-  // Dual Impact Analysis: Upstream (Change Impact) & Downstream (Root Cause)
+  // Dual Impact Analysis: Upstream (Change Impact) & Downstream (Root Cause), location-scoped
   const upstreamImpact = useMemo(() => {
     if (!selectedCi) return null;
-    return getImpactAnalysis(selectedCi.id, "upstream", 6, undefined, displayCurrency);
-  }, [selectedCi, getImpactAnalysis, displayCurrency]);
+    return computeImpactAnalysis(
+      selectedCi.id,
+      scopedCis,
+      scopedRelationships,
+      "upstream",
+      6,
+      undefined,
+      displayCurrency
+    );
+  }, [selectedCi, scopedCis, scopedRelationships, displayCurrency]);
 
   const downstreamImpact = useMemo(() => {
     if (!selectedCi) return null;
-    return getImpactAnalysis(selectedCi.id, "downstream", 6, undefined, displayCurrency);
-  }, [selectedCi, getImpactAnalysis, displayCurrency]);
+    return computeImpactAnalysis(
+      selectedCi.id,
+      scopedCis,
+      scopedRelationships,
+      "downstream",
+      6,
+      undefined,
+      displayCurrency
+    );
+  }, [selectedCi, scopedCis, scopedRelationships, displayCurrency]);
 
   const selectedImpact = useMemo(() => {
     if (graphMode === "downstream") return downstreamImpact;
@@ -371,13 +644,14 @@ export function RelationshipGraph() {
   // Node Focus Relationships: Depends on (outgoing) and Used by (incoming)
   const nodeRelBreakdown = useMemo(() => {
     if (!selectedCiId) return { dependsOn: [], usedBy: [] };
-    return getNodeRelationships(selectedCiId, relationships, cis);
-  }, [selectedCiId, relationships, cis]);
+    return getNodeRelationships(selectedCiId, scopedRelationships, scopedCis);
+  }, [selectedCiId, scopedRelationships, scopedCis]);
 
   // Filter matching
   const matchesFilter = useCallback(
     (ci: CIItem) => {
       if (isLocationFilterActive && !filteredCIIdSet.has(ci.id)) return false;
+      if (showSpofsOnly && !spofIds.has(ci.id)) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchesName = ci.name.toLowerCase().includes(q);
@@ -402,7 +676,16 @@ export function RelationshipGraph() {
       }
       return true;
     },
-    [searchQuery, filterClass, filterCriticality, filterTier, isLocationFilterActive, filteredCIIdSet]
+    [
+      searchQuery,
+      filterClass,
+      filterCriticality,
+      filterTier,
+      showSpofsOnly,
+      spofIds,
+      isLocationFilterActive,
+      filteredCIIdSet,
+    ]
   );
 
   // Group CIs into 5 Architectural Tiers
@@ -696,12 +979,14 @@ export function RelationshipGraph() {
 
   // Edge approval & rejection
   const handleApproveEdge = (relId: string) => {
+    prevScoreActionRef.current = healthScore.score;
     approveRelationship(relId);
     showToast("success", "Edge Approved", "Relationship verified and included in blast radius calculations.");
   };
 
   const handleRejectEdge = (relId: string) => {
     if (confirm("Are you sure you want to reject this discovered edge?")) {
+      prevScoreActionRef.current = healthScore.score;
       rejectRelationship(relId);
       if (selectedEdgeId === relId) setSelectedEdgeId(null);
       showToast("info", "Edge Rejected", "Discovered relationship removed from topology.");
@@ -710,6 +995,7 @@ export function RelationshipGraph() {
 
   const handleArchiveEdge = (relId: string) => {
     if (confirm("Archive this stale relationship?")) {
+      prevScoreActionRef.current = healthScore.score;
       deleteRelationship(relId);
       if (selectedEdgeId === relId) setSelectedEdgeId(null);
       showToast("info", "Edge Archived", "Stale relationship archived and removed.");
@@ -718,6 +1004,7 @@ export function RelationshipGraph() {
 
   const handleDeleteEdge = (relId: string) => {
     if (confirm("Remove this relationship from the CMDB estate?")) {
+      prevScoreActionRef.current = healthScore.score;
       deleteRelationship(relId);
       if (selectedEdgeId === relId) setSelectedEdgeId(null);
       showToast("info", "Relationship Removed", "Relationship deleted successfully.");
@@ -789,25 +1076,27 @@ export function RelationshipGraph() {
     showToast("success", "Topology Copied", "Full relationship topology copied to clipboard as JSON.");
   };
 
-  // Add edge submit
+  // Add edge submit (uses unified pure validator so drag-to-connect & + Add Edge share identical rules)
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (parentCiId === childCiId) {
-      alert("Self-dependency prohibited: Parent CI and Child CI cannot be the same.");
-      return;
-    }
-    const isDup = relationships.some(
-      (r) => r.parentCiId === parentCiId && r.childCiId === childCiId && r.relationshipType === relType
+    const validation = validateCandidateRelationship(
+      { parentCiId, childCiId, relationshipType: relType },
+      relationships,
+      cis
     );
-    if (isDup) {
-      alert(`Duplicate edge: A '${relType}' relationship already exists between these CIs.`);
+    if (!validation.valid) {
+      setAddEdgeError(validation.error || "Invalid relationship.");
       return;
     }
 
     const p = cis.find((c) => c.id === parentCiId);
     const ch = cis.find((c) => c.id === childCiId);
-    if (!p || !ch) return;
+    if (!p || !ch) {
+      setAddEdgeError("Selected Source or Target CI could not be found in active tenant.");
+      return;
+    }
 
+    prevScoreActionRef.current = healthScore.score;
     addRelationship({
       parentCiId: p.id,
       parentCiName: p.name,
@@ -824,6 +1113,7 @@ export function RelationshipGraph() {
     });
 
     setIsAddModalOpen(false);
+    setAddEdgeError(null);
     setNotes("");
     showToast("success", "Relationship Added", `Linked ${p.name} to ${ch.name}`);
   };
@@ -965,6 +1255,33 @@ export function RelationshipGraph() {
               <option value="stale">Stale (&gt;30d)</option>
             </select>
 
+            <button
+              type="button"
+              onClick={() => {
+                setShowSpofsOnly((prev) => {
+                  const next = !prev;
+                  if (
+                    next &&
+                    healthScore.spofResult.spofs.length > 0 &&
+                    !spofIds.has(selectedCiId)
+                  ) {
+                    setSelectedCiId(healthScore.spofResult.spofs[0].ciId);
+                  }
+                  return next;
+                });
+              }}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-input text-xs font-semibold border transition-colors cursor-pointer",
+                showSpofsOnly
+                  ? "bg-amber-500/15 border-amber-500/45 text-amber-800 dark:text-amber-300"
+                  : "bg-sunken border-border text-text-secondary hover:text-text-default"
+              )}
+              title="Filter graph to Single Points of Failure only"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+              <span>Show SPOFs only ({healthScore.spofResult.spofs.length})</span>
+            </button>
+
             {activeFilterCount > 0 && (
               <button
                 type="button"
@@ -1097,23 +1414,109 @@ export function RelationshipGraph() {
             Copy JSON
           </Button>
 
+          {/* Chaos Mode Controls: Simulate Failure / Stop / Replay */}
+          {!chaosActive ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!selectedCi}
+              leftIcon={<Flame className="w-3.5 h-3.5 text-rose-500" />}
+              onClick={() => startChaosSimulation()}
+              title="Simulate cascade failure from the selected CI (visual only)"
+            >
+              Simulate Failure
+            </Button>
+          ) : (
+            <div className="inline-flex items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                leftIcon={<RotateCw className="w-3.5 h-3.5" />}
+                onClick={() => startChaosSimulation(chaosPlan?.sourceCiId)}
+              >
+                Replay
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                leftIcon={<Square className="w-3 h-3 fill-current" />}
+                onClick={stopChaosSimulation}
+              >
+                Stop
+              </Button>
+            </div>
+          )}
+
           {/* Add Edge Button (Editors Only) */}
           {canEdit && (
             <Button
               size="sm"
               variant="primary"
               leftIcon={<Plus className="w-3.5 h-3.5" />}
-              onClick={() => setIsAddModalOpen(true)}
+              onClick={() => openAddEdgeModal()}
             >
               Add Edge
             </Button>
           )}
+
+          {/* Toolbar link hint to create CIs on dedicated creation page */}
+          <Link
+            href="/cis/new"
+            className="text-[11px] font-medium text-text-muted hover:text-primary underline underline-offset-2 transition-colors whitespace-nowrap"
+          >
+            Need a new CI? Create it in /cis/new
+          </Link>
         </div>
       </div>
 
       {/* ----------------------------------------------------------------------- */}
       {/* 2. PLAIN-LANGUAGE BANNER ABOVE GRAPH (ALWAYS VISIBLE) */}
       {/* ----------------------------------------------------------------------- */}
+      {chaosActive && chaosPlan && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="p-3.5 rounded-card border border-rose-500/45 bg-rose-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in duration-150"
+        >
+          <div className="flex items-center gap-2.5">
+            <Flame className="w-4 h-4 text-rose-500 animate-pulse shrink-0" />
+            <div className="text-xs">
+              <p className="font-bold text-rose-700 dark:text-rose-300">
+                Simulating failure of {chaosPlan.sourceCiName}:{" "}
+                {chaosState.downServiceIds.size} services down,{" "}
+                {formatMoney(chaosRevenueLost, displayCurrency, {
+                  compact: false,
+                  showDecimals: false,
+                  unit: "hr",
+                })}{" "}
+                at risk
+              </p>
+              <p className="text-[11px] text-text-secondary">
+                Visual failure propagation only (hop {Math.max(0, chaosHop)}/{chaosPlan.maxDepth}). Active edges only; no relationships or localStorage are modified.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              size="xs"
+              variant="outline"
+              leftIcon={<RotateCw className="w-3 h-3" />}
+              onClick={() => startChaosSimulation(chaosPlan.sourceCiId)}
+            >
+              Replay
+            </Button>
+            <Button
+              size="xs"
+              variant="danger"
+              leftIcon={<Square className="w-3 h-3 fill-current" />}
+              onClick={stopChaosSimulation}
+            >
+              Stop
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div
         className={cn(
           "p-3.5 rounded-card border shadow-xs space-y-2 transition-colors",
@@ -1226,6 +1629,8 @@ export function RelationshipGraph() {
             downstreamHopMap={downstreamNodeHopMap}
             upstreamEdgeIds={upstreamEdgeIds}
             downstreamEdgeIds={downstreamEdgeIds}
+            spofIds={spofIds}
+            chaosState={chaosState}
             hasSevereRisk={upstreamImpact?.riskLevel === "Severe"}
             filterPredicate={matchesFilter}
             edgeFilterPredicate={(r) =>
@@ -1233,13 +1638,100 @@ export function RelationshipGraph() {
             }
             onNodeClick={handleNodeClick}
             onEdgeClick={handleEdgeClick}
+            nodesConnectable={canEdit && !chaosActive}
+            onConnect={handleGraphConnect}
           />
         </div>
       </Card>
 
       {/* ----------------------------------------------------------------------- */}
-      {/* 4. BOTTOM PANELS: RANKED RISK & SELECTED CI IMPACT (2 COLUMNS) */}
+      {/* 4. BOTTOM PANELS: GRAPH HEALTH SCORE + RANKED RISK & SELECTED CI IMPACT */}
       {/* ----------------------------------------------------------------------- */}
+      <Card className="bg-surface border-border shadow-card">
+        <CardHeader className="pb-3 border-b border-border/50">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <HeartPulse className="w-4 h-4 text-primary shrink-0" />
+              <CardTitle className="text-sm font-bold">Graph Health Score</CardTitle>
+              <span
+                className="inline-flex items-center gap-1 text-xs text-text-muted cursor-help"
+                title={healthScore.penalties.map((p) => p.detail).join(" | ")}
+                aria-label={`Penalty breakdown: ${healthScore.penalties.map((p) => p.detail).join(", ")}`}
+              >
+                <Info className="w-3.5 h-3.5" />
+                <span className="hidden md:inline text-[11px]">
+                  {healthScore.penalties.map((p) => p.detail).join(" · ")}
+                </span>
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              {scoreDelta !== null && scoreDelta !== 0 && (
+                <Lozenge
+                  appearance="bold"
+                  variant={scoreDelta > 0 ? "success" : "danger"}
+                  size="sm"
+                >
+                  {scoreDelta > 0 ? `+${scoreDelta}` : `${scoreDelta}`}
+                </Lozenge>
+              )}
+              <Lozenge
+                appearance="subtle"
+                variant={healthScore.spofResult.spofs.length > 0 ? "warning" : "success"}
+                size="sm"
+              >
+                {healthScore.spofResult.spofs.length} {healthScore.spofResult.spofs.length === 1 ? "SPOF" : "SPOFs"}
+              </Lozenge>
+              <Lozenge
+                appearance="bold"
+                variant={
+                  healthScore.band === "green"
+                    ? "success"
+                    : healthScore.band === "amber"
+                    ? "warning"
+                    : "danger"
+                }
+                size="sm"
+              >
+                {healthScore.score}/100 &bull; {healthScore.bandLabel}
+              </Lozenge>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="pt-3.5 space-y-2.5 text-xs">
+          <div className="flex items-center gap-1.5 font-semibold text-text-default">
+            <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>Suggestions</span>
+          </div>
+          {mitigationSuggestions.length === 0 ? (
+            <p className="text-[11px] text-text-muted">
+              No high-impact SPOF remediation suggestions for the current tenant graph.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {mitigationSuggestions.map((sug) => (
+                <button
+                  key={sug.ciId}
+                  type="button"
+                  onClick={() => setSelectedCiId(sug.ciId)}
+                  className={cn(
+                    "text-left p-2.5 rounded-lg border transition-all flex items-center justify-between gap-2 cursor-pointer",
+                    selectedCiId === sug.ciId
+                      ? "bg-primary/10 border-primary/40 text-text-default"
+                      : "bg-sunken/50 border-border hover:border-primary/40 hover:bg-sunken text-text-default"
+                  )}
+                >
+                  <span className="text-xs font-medium">{sug.message}</span>
+                  <Lozenge appearance="subtle" variant="success" size="xs" className="shrink-0">
+                    &minus;{sug.reduction} risk
+                  </Lozenge>
+                </button>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
         {/* Card 1: Ranked Business Service Risk */}
         <Card className="bg-surface border-border shadow-card flex flex-col justify-between">
@@ -1320,6 +1812,30 @@ export function RelationshipGraph() {
             </CardHeader>
             <CardContent className="space-y-3.5 text-xs pt-4 flex-1 flex flex-col justify-between">
               <div className="space-y-3">
+                {/* Chaos Mode Revenue Lost Ticker */}
+                {chaosActive && chaosPlan && (
+                  <div className="p-3.5 rounded-card border border-rose-500/45 bg-rose-500/10 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-xs uppercase tracking-wider text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                        <Flame className="w-3.5 h-3.5 animate-pulse" />
+                        Revenue Lost (Live Simulation)
+                      </span>
+                      <span className="font-mono font-extrabold text-base text-rose-600 dark:text-rose-400 tabular-nums">
+                        {formatMoney(chaosRevenueLost, displayCurrency, {
+                          compact: false,
+                          showDecimals: false,
+                          unit: "hr",
+                        })}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-text-secondary">
+                      Counting up to {chaosPlan.totalRevenueFormatted} across{" "}
+                      {chaosState.downServiceIds.size} of {chaosPlan.affectedServices.length}{" "}
+                      affected Tier 0 service(s).
+                    </p>
+                  </div>
+                )}
+
                 {/* Upstream or All relations: Blast Radius */}
                 {(graphMode === "all" || graphMode === "upstream") && upstreamImpact && (
                   <div
@@ -1345,27 +1861,41 @@ export function RelationshipGraph() {
                       <div className="pt-2 border-t border-border/40 text-[11px] text-text-muted flex flex-col gap-1.5">
                         <span className="font-semibold text-text-muted">Affected Business Services (Layer 0):</span>
                         <div className="flex flex-wrap gap-1.5">
-                          {upstreamImpact.affectedBusinessServices.map((s) => (
-                            <div
-                              key={s.id}
-                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface border border-border text-xs"
-                            >
-                              <span className="font-medium text-text-default">{s.name}</span>
-                              <Lozenge
-                                appearance="subtle"
-                                variant={
-                                  s.businessCriticality?.includes("Tier 1")
-                                    ? "danger"
-                                    : s.businessCriticality?.includes("Tier 2")
-                                    ? "warning"
-                                    : "info"
-                                }
-                                size="xs"
+                          {upstreamImpact.affectedBusinessServices.map((s) => {
+                            const isServiceDown =
+                              chaosActive && chaosState.downServiceIds.has(s.id);
+                            return (
+                              <div
+                                key={s.id}
+                                className={cn(
+                                  "inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface border text-xs transition-colors",
+                                  isServiceDown
+                                    ? "border-rose-500/60 bg-rose-500/10"
+                                    : "border-border"
+                                )}
                               >
-                                {s.businessCriticality || "Tier 1 - Mission Critical"}
-                              </Lozenge>
-                            </div>
-                          ))}
+                                <span className="font-medium text-text-default">{s.name}</span>
+                                {isServiceDown && (
+                                  <span className="px-1.5 py-0.2 rounded bg-red-600 text-white text-[10px] font-mono font-bold animate-pulse">
+                                    DOWN
+                                  </span>
+                                )}
+                                <Lozenge
+                                  appearance="subtle"
+                                  variant={
+                                    s.businessCriticality?.includes("Tier 1")
+                                      ? "danger"
+                                      : s.businessCriticality?.includes("Tier 2")
+                                      ? "warning"
+                                      : "info"
+                                  }
+                                  size="xs"
+                                >
+                                  {s.businessCriticality || "Tier 1 - Mission Critical"}
+                                </Lozenge>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -1465,7 +1995,17 @@ export function RelationshipGraph() {
         footer={
           <ModalFooter
             link={
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {!selectedEdge && selectedCi && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    leftIcon={<Flame className="w-3.5 h-3.5 text-rose-500" />}
+                    onClick={() => startChaosSimulation(selectedCi.id)}
+                  >
+                    Simulate Failure
+                  </Button>
+                )}
                 <Button size="sm" variant="primary" onClick={handleAttachToChange}>
                   Attach to Change Record
                 </Button>
@@ -1946,98 +2486,169 @@ export function RelationshipGraph() {
       </Modal>
 
       {/* ----------------------------------------------------------------------- */}
-      {/* 6. ADD EDGE MODAL */}
+      {/* 6. ADD EDGE MODAL (Opened via + Add Edge OR Canvas Drag-to-Connect) */}
       {/* ----------------------------------------------------------------------- */}
-      {isAddModalOpen && (
-        <Modal
-          isOpen={isAddModalOpen}
-          onClose={() => setIsAddModalOpen(false)}
-          title="Add Architectural Relationship"
-          size="md"
-          footer={
-            <ModalFooter>
-              <Button type="button" size="sm" variant="outline" onClick={() => setIsAddModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" variant="primary" form="add-relationship-form">
-                Add Relationship
-              </Button>
-            </ModalFooter>
-          }
-        >
-          <form id="add-relationship-form" onSubmit={handleAddSubmit} className="space-y-4 text-xs">
-            <div>
-              <label className="block font-semibold text-text-default mb-1">Source / Parent CI</label>
-              <select
-                value={parentCiId}
-                onChange={(e) => setParentCiId(e.target.value)}
-                className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs"
-              >
-                {cis.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.id} - {c.ciClass})
-                  </option>
-                ))}
-              </select>
-            </div>
+      {isAddModalOpen && (() => {
+        const modalPool = scopedCis.length > 0 ? scopedCis : cis;
+        const sourceCi = cis.find((c) => c.id === parentCiId);
+        const targetCi = cis.find((c) => c.id === childCiId);
+        const relPhrase =
+          relType === "Depends on"
+            ? "depends on"
+            : relType === "Runs on"
+            ? "runs on"
+            : relType === "Hosted on"
+            ? "is hosted on"
+            : "connects to";
+        const displayError = addEdgeError || (!addEdgeValidation.valid ? addEdgeValidation.error : null);
 
-            <div>
-              <label className="block font-semibold text-text-default mb-1">Target / Child CI</label>
-              <select
-                value={childCiId}
-                onChange={(e) => setChildCiId(e.target.value)}
-                className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs"
-              >
-                {cis.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.id} - {c.ciClass})
-                  </option>
-                ))}
-              </select>
-            </div>
+        return (
+          <Modal
+            isOpen={isAddModalOpen}
+            onClose={() => {
+              setIsAddModalOpen(false);
+              setAddEdgeError(null);
+            }}
+            title="Add Architectural Relationship"
+            size="md"
+            footer={
+              <ModalFooter>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setIsAddModalOpen(false);
+                    setAddEdgeError(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="primary"
+                  form="add-relationship-form"
+                  disabled={!addEdgeValidation.valid}
+                >
+                  Save Relationship
+                </Button>
+              </ModalFooter>
+            }
+          >
+            <form id="add-relationship-form" onSubmit={handleAddSubmit} className="space-y-4 text-xs">
+              {/* Relationship Preview Sentence + Swap Direction */}
+              <div className="p-3 rounded-lg bg-sunken border border-border flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-text-default leading-snug">
+                  <span className="font-bold text-primary">{sourceCi?.name || "Source CI"}</span>{" "}
+                  <span className="text-text-secondary">{relPhrase}</span>{" "}
+                  <span className="font-bold text-text-default">{targetCi?.name || "Target CI"}</span>
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  leftIcon={<ArrowLeftRight className="w-3.5 h-3.5" />}
+                  onClick={handleSwapEdgeDirection}
+                  title="Swap Source and Target CIs"
+                  className="shrink-0"
+                >
+                  Swap direction
+                </Button>
+              </div>
 
-            <div className="grid grid-cols-2 gap-3">
+              {displayError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-lg border border-danger/40 bg-danger/10 text-danger text-xs font-medium flex items-start gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{displayError}</span>
+                </div>
+              )}
+
               <div>
-                <label className="block font-semibold text-text-default mb-1">Relationship Type</label>
+                <label className="block font-semibold text-text-default mb-1">Source / Parent CI</label>
                 <select
-                  value={relType}
-                  onChange={(e) => setRelType(e.target.value as RelationshipType)}
+                  value={parentCiId}
+                  onChange={(e) => {
+                    setParentCiId(e.target.value);
+                    setAddEdgeError(null);
+                  }}
                   className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs"
                 >
-                  <option value="Depends on">Depends on</option>
-                  <option value="Runs on">Runs on</option>
-                  <option value="Hosted on">Hosted on</option>
-                  <option value="Connects to">Connects to</option>
+                  {modalPool.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.id} - {c.ciClass})
+                    </option>
+                  ))}
                 </select>
               </div>
 
               <div>
-                <label className="block font-semibold text-text-default mb-1">Criticality</label>
+                <label className="block font-semibold text-text-default mb-1">Target / Child CI</label>
                 <select
-                  value={critWeight}
-                  onChange={(e) => setCritWeight(e.target.value as CriticalityWeight)}
+                  value={childCiId}
+                  onChange={(e) => {
+                    setChildCiId(e.target.value);
+                    setAddEdgeError(null);
+                  }}
                   className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs"
                 >
-                  <option value="Critical">Critical</option>
-                  <option value="High">High</option>
-                  <option value="Medium">Medium</option>
-                  <option value="Low">Low</option>
+                  {modalPool.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.id} - {c.ciClass})
+                    </option>
+                  ))}
                 </select>
               </div>
-            </div>
 
-            <div>
-              <label className="block font-semibold text-text-default mb-1">Architectural Notes</label>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Describe dependency context..."
-                className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs h-18 resize-none"
-              />
-            </div>
-          </form>
-        </Modal>
-      )}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-text-default mb-1">Relationship Type</label>
+                  <select
+                    value={relType}
+                    onChange={(e) => {
+                      setRelType(e.target.value as RelationshipType);
+                      setAddEdgeError(null);
+                    }}
+                    className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs"
+                  >
+                    <option value="Depends on">Depends on</option>
+                    <option value="Runs on">Runs on</option>
+                    <option value="Hosted on">Hosted on</option>
+                    <option value="Connects to">Connects to</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-text-default mb-1">Criticality</label>
+                  <select
+                    value={critWeight}
+                    onChange={(e) => setCritWeight(e.target.value as CriticalityWeight)}
+                    className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs"
+                  >
+                    <option value="Critical">Critical</option>
+                    <option value="High">High</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Low">Low</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-text-default mb-1">Architectural Notes</label>
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Describe dependency context..."
+                  className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs h-18 resize-none"
+                />
+              </div>
+            </form>
+          </Modal>
+        );
+      })()}
     </div>
   );
 }

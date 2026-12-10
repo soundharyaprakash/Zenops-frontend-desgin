@@ -49,6 +49,9 @@ export interface AttestationItem {
   submittedAt?: string;
   decidedBy?: string;
   decidedAt?: string; // approver for Changed / Retire
+  reassignCount?: number; // increments per admin reassign; 3rd auto-escalates to CMDB Admin
+  escalatedAt?: string; // ISO timestamp of latest overdue escalation (24h rate limit)
+  escalatedTo?: string; // target manager / support group lead
   overlap?: boolean;  // true if CI is also in another Active/Closing campaign
   onBehalfOf?: string;
   overrideReason?: string;

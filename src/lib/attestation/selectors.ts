@@ -4,9 +4,15 @@ import type { ResourceContext, UserContext } from "../rbac/scope";
 import type { CIItem, CILocation, CIRelationship } from "../../types/cmdb";
 import {
   buildMasterLocationTree,
+  getLocationDisplayName,
   getSeedLocationsForTenant,
   matchesLocationFilter,
 } from "../cmdb/locations";
+import {
+  getCanonicalServiceRecords,
+  sumConvertedServiceRevenue,
+} from "../services/serviceRecord";
+import { formatMoney, type FxRateTable } from "../currency";
 import type {
   AttestationCampaign,
   AttestationItem,
@@ -284,6 +290,7 @@ export function generateCampaignItems(
       ownerSource: resolved.ownerSource,
       status: "Pending",
       outcome: null,
+      reassignCount: 0,
       overlap: activeOtherCiIds.has(ci.id),
       history: [
         {
@@ -440,6 +447,9 @@ export interface OwnerAttestationProgress {
   lastRemindedAt?: string;
   remindedWithin24h: boolean;
   canRemind: boolean;
+  escalatedCount?: number;
+  lastEscalatedAt?: string;
+  escalatedToTargets?: string[];
   matchingCiIds: string[];
 }
 
@@ -561,6 +571,134 @@ export function isReminderRateLimited(
   return now.getTime() - lastTs < 24 * 60 * 60 * 1000;
 }
 
+const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+
+export const OWNER_MANAGERS: Record<string, string> = {
+  "David Chen": "Marcus Vance (VP Engineering)",
+  "Priya Sharma": "Marcus Vance (VP Engineering)",
+  "Sarah Jenkins": "Marcus Vance (VP Engineering)",
+  "Elena Rostova": "Sarah Jenkins (CMDB Lead)",
+  "Devon Brooks": "Claire Bennett (Support Ops)",
+  "Kavitha R": "Arjun Nair (Engineering Head)",
+  "Dr. Vikram Seth": "Meera Nair (Program Director)",
+};
+
+export function resolveEscalationTarget(
+  item: AttestationItem,
+  ci?: Pick<CIItem, "supportGroup" | "support_group" | "managed_by"> | null
+): string {
+  const cleanOwner = normalizePersonName(item.assignedOwner);
+  if (cleanOwner && OWNER_MANAGERS[cleanOwner]) {
+    return OWNER_MANAGERS[cleanOwner];
+  }
+  const managedBy = (ci?.managed_by || "").trim();
+  if (
+    managedBy &&
+    managedBy.toLowerCase() !== "unassigned" &&
+    !personNamesEqual(managedBy, cleanOwner)
+  ) {
+    return normalizePersonName(managedBy) || managedBy;
+  }
+  const sg = (ci?.supportGroup || ci?.support_group || "").trim();
+  if (sg && SUPPORT_GROUP_MANAGERS[sg]) {
+    return SUPPORT_GROUP_MANAGERS[sg];
+  }
+  return DEFAULT_SUPPORT_GROUP_MANAGER;
+}
+
+export function isItemEscalationRateLimited(
+  item: Pick<AttestationItem, "escalatedAt">,
+  now: Date = new Date()
+): boolean {
+  if (!item.escalatedAt) return false;
+  const ts = new Date(item.escalatedAt).getTime();
+  if (isNaN(ts)) return false;
+  return now.getTime() - ts < TWENTY_FOUR_HOURS_MS;
+}
+
+/**
+ * Round 2 Task 2: Returns Pending items in an Active/Closing campaign overdue by more than 3 days.
+ */
+export function computeEscalationCandidates(
+  campaign: AttestationCampaign,
+  now: Date = new Date()
+): AttestationItem[] {
+  const eff = computeEffectiveCampaignStatus(campaign, now);
+  if (eff !== "Active" && eff !== "Closing") return [];
+  const dueMs = endOfDayMs(campaign.dueDate);
+  if (isNaN(dueMs) || now.getTime() - dueMs <= THREE_DAYS_MS) return [];
+  return (campaign.items || []).filter((item) => item.status === "Pending");
+}
+
+/**
+ * Returns escalation candidates not already escalated within the last 24h.
+ */
+export function getActionableEscalationCandidates(
+  campaign: AttestationCampaign,
+  now: Date = new Date()
+): AttestationItem[] {
+  return computeEscalationCandidates(campaign, now).filter(
+    (item) => !isItemEscalationRateLimited(item, now)
+  );
+}
+
+export interface GracePeriodInfo {
+  inGrace: boolean;
+  daysLeft: number;
+  unattestedDate: string;
+  bannerText: string;
+}
+
+/**
+ * Round 2 Task 3: Computes grace period countdown for Closing campaigns.
+ */
+export function getGracePeriodInfo(
+  campaign: AttestationCampaign,
+  now: Date = new Date()
+): GracePeriodInfo {
+  const eff = computeEffectiveCampaignStatus(campaign, now);
+  const duePart = (campaign.dueDate || "").split("T")[0];
+  const graceDays = campaign.graceDays ?? 7;
+  if (eff !== "Closing" || !duePart) {
+    return { inGrace: false, daysLeft: 0, unattestedDate: "", bannerText: "" };
+  }
+  const dueDateObj = new Date(`${duePart}T00:00:00Z`);
+  if (isNaN(dueDateObj.getTime())) {
+    return { inGrace: false, daysLeft: 0, unattestedDate: "", bannerText: "" };
+  }
+  const unattestedMs = dueDateObj.getTime() + graceDays * 24 * 60 * 60 * 1000;
+  const unattestedDate = new Date(unattestedMs).toISOString().split("T")[0];
+  const todayPart = now.toISOString().split("T")[0];
+  const todayMs = new Date(`${todayPart}T00:00:00Z`).getTime();
+  const daysLeft = Math.max(0, Math.round((unattestedMs - todayMs) / (24 * 60 * 60 * 1000)));
+  return {
+    inGrace: true,
+    daysLeft,
+    unattestedDate,
+    bannerText: `Grace period: ${daysLeft} ${daysLeft === 1 ? "day" : "days"} left. Pending items become Unattested on ${unattestedDate}.`,
+  };
+}
+
+/**
+ * Round 2 Task 4: Computes the next calendar quarter start YYYY-MM-DD after a closed campaign.
+ */
+export function getNextQuarterStartDate(
+  campaign: Pick<AttestationCampaign, "closedAt" | "dueDate">,
+  now: Date = new Date()
+): string {
+  const refIso = campaign.closedAt || campaign.dueDate || now.toISOString();
+  const refDate = new Date(refIso.includes("T") ? refIso : `${refIso}T00:00:00Z`);
+  const validRef = isNaN(refDate.getTime()) ? now : refDate;
+  const year = validRef.getUTCFullYear();
+  const month = validRef.getUTCMonth(); // 0..11
+  const nextQuarterStartMonth = Math.floor(month / 3) * 3 + 3;
+  const targetYear = nextQuarterStartMonth >= 12 ? year + 1 : year;
+  const targetMonth = nextQuarterStartMonth % 12;
+  const d = new Date(Date.UTC(targetYear, targetMonth, 1));
+  return d.toISOString().split("T")[0];
+}
+
 /**
  * Derives per-owner progress strictly by grouping `campaign.items` by `assignedOwner`.
  */
@@ -591,6 +729,9 @@ export function ownerProgress(
     let pending = 0;
     let overdue = 0;
     let retireCount = 0;
+    let escalatedCount = 0;
+    let lastEscalatedAt: string | undefined;
+    const escalatedTargetSet = new Set<string>();
     let latestIso: string | undefined;
 
     for (const item of ownerItems) {
@@ -600,6 +741,13 @@ export function ownerProgress(
       if (item.status === "Pending") {
         pending++;
         if (isItemOverdue(item, campaign, now)) overdue++;
+      }
+      if (item.escalatedAt) {
+        escalatedCount++;
+        if (!lastEscalatedAt || item.escalatedAt > lastEscalatedAt) {
+          lastEscalatedAt = item.escalatedAt;
+        }
+        if (item.escalatedTo) escalatedTargetSet.add(item.escalatedTo);
       }
 
       const candidateIso = item.decidedAt || item.submittedAt;
@@ -656,6 +804,9 @@ export function ownerProgress(
       lastRemindedAt: remindedIso,
       remindedWithin24h,
       canRemind: campaignActive && pending > 0 && !remindedWithin24h,
+      escalatedCount,
+      lastEscalatedAt,
+      escalatedToTargets: Array.from(escalatedTargetSet),
       matchingCiIds: ownerItems.map((i) => i.ciId),
     });
   });
@@ -694,20 +845,64 @@ export function detectDiscoveredMismatches(ci?: CIItem): DiscoveredMismatch[] {
   if (!ci) return [];
   const mismatches: DiscoveredMismatch[] = [];
 
+  const deriveDiscoveredValue = (
+    field: string,
+    currentVal: string,
+    explicitDiscovered?: string
+  ): string => {
+    if (explicitDiscovered && explicitDiscovered.trim() && explicitDiscovered !== currentVal) {
+      return explicitDiscovered.trim();
+    }
+    const lowerField = field.toLowerCase();
+    if (lowerField === "operationalstatus") {
+      return currentVal === "Operational" ? "Degraded" : "Operational";
+    }
+    if (lowerField === "environment") {
+      return currentVal === "Production" ? "Staging" : "Production";
+    }
+    if (lowerField === "lifecyclestatus") {
+      return currentVal === "In Use" ? "Maintenance" : "In Use";
+    }
+    if (lowerField === "supportgroup" || lowerField === "support_group") {
+      return currentVal === "Platform Reliability Engineering"
+        ? "Core Infrastructure & Cloud Ops"
+        : "Platform Reliability Engineering";
+    }
+    if (lowerField === "owner") {
+      return currentVal === "Priya Sharma" ? "David Chen" : "Priya Sharma";
+    }
+    if (lowerField === "location") {
+      return currentVal.includes("us-east-1") ? "AWS us-west-2a" : "AWS us-east-1a";
+    }
+    if (lowerField === "ipaddress" || lowerField === "ip_address") {
+      const m = currentVal.match(/^(\d+\.\d+\.\d+\.)(\d+)$/);
+      if (m) {
+        const nextOctet = ((Number(m[2]) + 17) % 240) + 10;
+        return `${m[1]}${nextOctet}`;
+      }
+      return "10.24.8.42";
+    }
+    return `${currentVal} (Updated)`;
+  };
+
   if (ci.field_sources) {
     Object.entries(ci.field_sources).forEach(([field, info]) => {
       if (info?.conflict) {
-        const currentVal = String((ci as unknown as Record<string, unknown>)[field] ?? "Unknown");
+        const rawRec = ci as unknown as Record<string, unknown>;
+        const rawVal =
+          field === "ipAddress" || field === "ip_address"
+            ? rawRec[field] ?? ci.identificationKeys?.ipAddress ?? ci.attributes?.ipAddress
+            : field === "location"
+            ? getLocationDisplayName(ci.location) || "Unassigned"
+            : rawRec[field];
+        const currentVal = String(rawVal ?? "Unknown");
+        const explicitDiscovered = (info as unknown as { discoveredValue?: string })
+          ?.discoveredValue;
         mismatches.push({
           field,
           label: field,
           cmdbValue: currentVal,
-          discoveredValue:
-            field === "operationalStatus"
-              ? currentVal === "Operational"
-                ? "Degraded"
-                : "Operational"
-              : `${currentVal} (Updated via ${info.source})`,
+          discoveredValue: deriveDiscoveredValue(field, currentVal, explicitDiscovered),
           source: info.source || ci.discoverySource,
         });
       }
@@ -715,11 +910,12 @@ export function detectDiscoveredMismatches(ci?: CIItem): DiscoveredMismatch[] {
   }
 
   if (ci.qualityFlags?.includes("Attribute Conflict") && mismatches.length === 0) {
+    const currentSg = ci.supportGroup || "Unassigned";
     mismatches.push({
       field: "supportGroup",
       label: "Support Group",
-      cmdbValue: ci.supportGroup || "Unassigned",
-      discoveredValue: "Platform Reliability Engineering",
+      cmdbValue: currentSg,
+      discoveredValue: deriveDiscoveredValue("supportGroup", currentSg),
       source: ci.discoverySource || "ServiceNow Discovery",
     });
   }
@@ -1163,4 +1359,207 @@ export function buildAttestationItemResource(
     delegatedTo:
       access.isDelegate && currentUserName ? normalizePersonName(currentUserName) : undefined,
   };
+}
+
+/**
+ * Task 3: Returns true when confirming a CI requires Data Steward sign-off
+ * rather than auto-approval (Production environment OR Critical / Tier 0-1 criticality).
+ */
+export function isCriticalOrProdCI(
+  ci?: Pick<CIItem, "environment" | "businessCriticality"> | null,
+  fallbackEnvironment?: string
+): boolean {
+  const env = (ci?.environment || fallbackEnvironment || "").trim().toLowerCase();
+  const crit = (ci?.businessCriticality || "").trim().toLowerCase();
+  if (env === "production" || env === "prod") return true;
+  if (
+    crit.includes("tier 0") ||
+    crit.includes("tier 1") ||
+    crit.includes("mission critical") ||
+    crit === "critical" ||
+    crit.startsWith("critical")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export interface CampaignBusinessImpact {
+  serviceCount: number;
+  serviceNames: string[];
+  riskDisplayAmount: number;
+  riskFormatted: string;
+}
+
+/**
+ * Task 4: Computes covered Business Services and aggregated hourly revenue at risk
+ * for an attestation campaign from live CIs + relationships.
+ */
+export function computeCampaignBusinessImpact(
+  campaign: AttestationCampaign,
+  cis: CIItem[],
+  relationships: CIRelationship[],
+  displayCurrency: string = "INR",
+  rateTable?: FxRateTable
+): CampaignBusinessImpact {
+  const services = getCanonicalServiceRecords(cis, relationships);
+  const itemCiIds = new Set(
+    (campaign.items && campaign.items.length > 0
+      ? campaign.items.map((i) => i.ciId)
+      : matchScopeCIs(campaign.scope, cis).map((c) => c.id))
+  );
+
+  const covered = services.filter(
+    (svc) =>
+      itemCiIds.has(svc.ciId) ||
+      svc.dependentCiIds.some((depId) => itemCiIds.has(depId))
+  );
+
+  if (covered.length === 0) {
+    return {
+      serviceCount: 0,
+      serviceNames: [],
+      riskDisplayAmount: 0,
+      riskFormatted: formatMoney(0, displayCurrency, { compact: true, unit: "hr" }),
+    };
+  }
+
+  const rev = sumConvertedServiceRevenue(covered, displayCurrency, {
+    compact: true,
+    unit: "hr",
+    rateTable,
+  });
+
+  return {
+    serviceCount: covered.length,
+    serviceNames: covered.map((s) => s.canonicalName),
+    riskDisplayAmount: rev.totalDisplayAmount,
+    riskFormatted: rev.formatted,
+  };
+}
+
+export interface CIAttestationImpact {
+  serviceCount: number;
+  riskDisplayAmount: number;
+  riskFormatted: string;
+  topServiceName?: string;
+}
+
+/**
+ * Task 4: Computes business service coverage and hourly revenue risk for a single CI.
+ */
+export function computeCIAttestationImpact(
+  ciId: string,
+  cis: CIItem[],
+  relationships: CIRelationship[],
+  displayCurrency: string = "INR",
+  rateTable?: FxRateTable
+): CIAttestationImpact {
+  const services = getCanonicalServiceRecords(cis, relationships);
+  const matched = services.filter(
+    (svc) => svc.ciId === ciId || svc.dependentCiIds.includes(ciId)
+  );
+  if (matched.length === 0) {
+    return {
+      serviceCount: 0,
+      riskDisplayAmount: 0,
+      riskFormatted: formatMoney(0, displayCurrency, { compact: true, unit: "hr" }),
+    };
+  }
+
+  const rev = sumConvertedServiceRevenue(matched, displayCurrency, {
+    compact: true,
+    unit: "hr",
+    rateTable,
+  });
+
+  return {
+    serviceCount: matched.length,
+    riskDisplayAmount: rev.totalDisplayAmount,
+    riskFormatted: rev.formatted,
+    topServiceName: matched[0]?.canonicalName,
+  };
+}
+
+export type AttestationDemoPersonaId = "admin" | "owner" | "steward";
+
+export interface AttestationDemoPersonaSpec {
+  id: AttestationDemoPersonaId;
+  label: string;
+  subtitle: string;
+  role: "CMDB Administrator" | "CI Owner" | "Data Steward";
+  name: string;
+  groups: string[];
+  services: string[];
+}
+
+/**
+ * Task 1: Builds the 3 demo personas for Attestation Campaigns ("View as" switcher),
+ * dynamically picking the active tenant's top pending CI Owner so My Attestation Tasks
+ * always shows actionable CIs regardless of tenant.
+ */
+export function resolveAttestationDemoPersonas(
+  campaigns: AttestationCampaign[],
+  cis: CIItem[] = []
+): AttestationDemoPersonaSpec[] {
+  const pendingCounts = new Map<string, number>();
+  for (const camp of campaigns || []) {
+    const eff = computeEffectiveCampaignStatus(camp);
+    if (eff !== "Active" && eff !== "Closing") continue;
+    for (const item of camp.items || []) {
+      if (item.status !== "Pending") continue;
+      const clean = normalizePersonName(item.assignedOwner);
+      if (!clean || clean === "CMDB Administrator") continue;
+      pendingCounts.set(clean, (pendingCounts.get(clean) || 0) + 1);
+    }
+  }
+
+  let ownerName = "David Chen";
+  if ((pendingCounts.get("David Chen") || 0) === 0 && pendingCounts.size > 0) {
+    const sorted = Array.from(pendingCounts.entries()).sort((a, b) => b[1] - a[1]);
+    ownerName = sorted[0][0];
+  } else if ((pendingCounts.get("David Chen") || 0) === 0 && cis.length > 0) {
+    const fallbackCiOwner = cis
+      .map((c) => normalizePersonName(c.owner))
+      .find((n) => n && n.toLowerCase() !== "unassigned");
+    if (fallbackCiOwner) ownerName = fallbackCiOwner;
+  }
+
+  const ownerGroups = Array.from(
+    new Set(
+      (cis || [])
+        .filter((c) => personNamesEqual(c.owner, ownerName) && c.supportGroup)
+        .map((c) => c.supportGroup as string)
+    )
+  );
+
+  return [
+    {
+      id: "admin",
+      label: "CMDB Admin",
+      subtitle: "attestation.manage + view",
+      role: "CMDB Administrator",
+      name: "Sarah Jenkins",
+      groups: [],
+      services: [],
+    },
+    {
+      id: "owner",
+      label: "CI Owner",
+      subtitle: "ci.attest + view",
+      role: "CI Owner",
+      name: ownerName,
+      groups: ownerGroups.length > 0 ? ownerGroups : ["Digital Channels Engineering"],
+      services: [],
+    },
+    {
+      id: "steward",
+      label: "Steward/Approver",
+      subtitle: "attestation.approve + view",
+      role: "Data Steward",
+      name: "Elena Rostova",
+      groups: [],
+      services: [],
+    },
+  ];
 }

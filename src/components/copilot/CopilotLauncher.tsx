@@ -1,15 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import dynamic from "next/dynamic";
 import { Sparkles, X } from "lucide-react";
 import { useCopilot } from "./CopilotProvider";
+import { CopilotPanel } from "./CopilotPanel";
 import { cn } from "@/lib/utils";
-
-const LazyCopilotPanel = dynamic(
-  () => import("./CopilotPanel").then((mod) => mod.CopilotPanel),
-  { ssr: false }
-);
 
 export function CopilotLauncher() {
   const { isOpen, toggle, hasUnread, insights, launcherButtonRef } = useCopilot();
@@ -37,7 +32,7 @@ export function CopilotLauncher() {
 
   return (
     <>
-      {hasLoadedPanel && <LazyCopilotPanel />}
+      {hasLoadedPanel && <CopilotPanel />}
 
       <div
         className={cn(

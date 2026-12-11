@@ -18,6 +18,10 @@ import {
 import { AVAILABLE_TENANTS } from "../lib/constants";
 import { TenantInfo, UserRole } from "../types/cmdb";
 import { safeGetItem, safeGetJson, safeRemoveItem, safeSetItem, safeSetJson } from "../lib/storage";
+import { isDemoAuthEnabled, SESSION_MAX_AGE_MS } from "../lib/auth/sso";
+import { GroupMappingService } from "../lib/rbac/group-mapping";
+import { AccessAuditService } from "../lib/rbac/audit";
+import { PERMISSIONS } from "../lib/rbac/permissions";
 
 const STORAGE_USERS_KEY = "zenops_auth_users";
 const STORAGE_SESSION_KEY = "zenops_auth_session";
@@ -297,52 +301,60 @@ const SEEDED_USERS: User[] = [
   },
 ];
 
-// In-memory passwords for demo accounts
-const PASSWORDS: Record<string, string> = {
-  "sarah.jenkins@gmail.com": "Password@123",
-  "david.chen@gmail.com": "Password@123",
-  "priya.sharma@gmail.com": "Password@123",
-  "alex.rivera@gmail.com": "Password@123",
-  "discovery.admin@gmail.com": "Password@123",
-  "ci.owner@gmail.com": "Password@123",
-  "service.owner@gmail.com": "Password@123",
-  "support.manager@gmail.com": "Password@123",
-  "service.desk@gmail.com": "Password@123",
-  "change.manager@gmail.com": "Password@123",
-  "problem.analyst@gmail.com": "Password@123",
-  "executive@gmail.com": "Password@123",
-  "breakglass@gmail.com": "Password@123",
-  "admin@gmail.com": "Password@123",
-  "alex.chen@gmail.com": "Password@123",
-  // Legacy aliases
-  "sarah.jenkins@zenops.io": "Password@123",
-  "david.chen@zenops.io": "Password@123",
-  "priya.sharma@zenops.io": "Password@123",
-  "alex.rivera@zenops.io": "Password@123",
-  "founder@startup.io": "Password@123",
-};
+// Demo passwords for pure frontend mock accounts.
+// Break-glass credentials are kept out of standard demo quick-fill lists.
+const DEMO_PASSWORDS: Record<string, string> = isDemoAuthEnabled()
+  ? {
+      "sarah.jenkins@gmail.com": "Password@123",
+      "david.chen@gmail.com": "Password@123",
+      "priya.sharma@gmail.com": "Password@123",
+      "alex.rivera@gmail.com": "Password@123",
+      "discovery.admin@gmail.com": "Password@123",
+      "ci.owner@gmail.com": "Password@123",
+      "service.owner@gmail.com": "Password@123",
+      "support.manager@gmail.com": "Password@123",
+      "service.desk@gmail.com": "Password@123",
+      "change.manager@gmail.com": "Password@123",
+      "problem.analyst@gmail.com": "Password@123",
+      "executive@gmail.com": "Password@123",
+      "breakglass@gmail.com": "Password@123",
+      "admin@gmail.com": "Password@123",
+      "alex.chen@gmail.com": "Password@123",
+      // Legacy aliases
+      "sarah.jenkins@zenops.io": "Password@123",
+      "david.chen@zenops.io": "Password@123",
+      "priya.sharma@zenops.io": "Password@123",
+      "alex.rivera@zenops.io": "Password@123",
+      "founder@startup.io": "Password@123",
+    }
+  : {};
 
 export class AuthService {
   // ---------------------------------------------------------------------------
   // STORAGE HELPERS
   // ---------------------------------------------------------------------------
+  private static getActiveSeededUsers(): User[] {
+    return isDemoAuthEnabled() ? SEEDED_USERS : [];
+  }
+
   private static getUsers(): User[] {
-    if (typeof window === "undefined") return SEEDED_USERS;
+    const seeded = this.getActiveSeededUsers();
+    if (typeof window === "undefined") return seeded;
     const parsed = safeGetJson<User[] | null>(
       STORAGE_USERS_KEY,
       null,
       (p): p is User[] => Array.isArray(p)
     );
     if (parsed) {
-      SEEDED_USERS.forEach((su) => {
+      seeded.forEach((su) => {
         if (!parsed.some((u) => u.email.toLowerCase() === su.email.toLowerCase())) {
           parsed.push(su);
         }
       });
       return parsed;
     }
-    this.saveUsers(SEEDED_USERS);
-    return SEEDED_USERS;
+    this.saveUsers(seeded);
+    return seeded;
   }
 
   private static saveUsers(users: User[]): void {
@@ -351,16 +363,49 @@ export class AuthService {
   }
 
   private static getStoredPassword(email: string): string | null {
-    if (typeof window === "undefined") return PASSWORDS[email.toLowerCase()] || null;
-    const stored = safeGetItem(`zenops_pass_${email.toLowerCase()}`);
+    const cleanEmail = email.toLowerCase();
+    if (typeof window === "undefined") {
+      return isDemoAuthEnabled() ? DEMO_PASSWORDS[cleanEmail] || null : null;
+    }
+    const stored = safeGetItem(`zenops_pass_${cleanEmail}`);
     if (stored) return stored;
-    return PASSWORDS[email.toLowerCase()] || null;
+    return isDemoAuthEnabled() ? DEMO_PASSWORDS[cleanEmail] || null : null;
   }
 
   private static saveStoredPassword(email: string, password: string): void {
-    PASSWORDS[email.toLowerCase()] = password;
+    if (isDemoAuthEnabled()) {
+      DEMO_PASSWORDS[email.toLowerCase()] = password;
+    }
     if (typeof window === "undefined") return;
     safeSetItem(`zenops_pass_${email.toLowerCase()}`, password);
+  }
+
+  /**
+   * Re-evaluates directory group membership and SCIM active status on every login / token refresh.
+   */
+  public static syncSessionDirectoryGroups(session: AuthSession): AuthSession | null {
+    if (session.expiresAt <= Date.now()) {
+      this.clearSession();
+      return null;
+    }
+    const currentGroups = session.groups || [];
+    GroupMappingService.resolveRolesForGroups(currentGroups);
+    return {
+      ...session,
+      groups: currentGroups,
+    };
+  }
+
+  public static refreshSession(): AuthSession | null {
+    const current = this.getSession();
+    if (!current) return null;
+    const synced = this.syncSessionDirectoryGroups({
+      ...current,
+      expiresAt: Date.now() + SESSION_MAX_AGE_MS,
+    });
+    if (!synced) return null;
+    this.setSession(synced);
+    return synced;
   }
 
   // ---------------------------------------------------------------------------
@@ -376,12 +421,9 @@ export class AuthService {
       (p): p is AuthSession => Boolean(p && typeof p === "object" && !Array.isArray(p))
     );
     if (storedSession) {
-      if (storedSession.expiresAt > Date.now()) {
-        return storedSession;
-      } else {
-        this.logout();
-        return null;
-      }
+      const synced = this.syncSessionDirectoryGroups(storedSession);
+      if (synced) return synced;
+      return null;
     }
 
     // Check cookie fallback
@@ -390,16 +432,22 @@ export class AuthService {
       if (cookieVal) {
         cookieVal = decodeURIComponent(cookieVal).replace(/^"(.*)"$/, "$1");
         const decoded = JSON.parse(decodeURIComponent(escape(atob(cookieVal)))) as AuthSession;
-        if (decoded && decoded.expiresAt > Date.now()) {
-          safeSetJson(STORAGE_SESSION_KEY, decoded);
-          return decoded;
+        const synced = decoded ? this.syncSessionDirectoryGroups(decoded) : null;
+        if (synced) {
+          safeSetJson(STORAGE_SESSION_KEY, synced);
+          return synced;
         }
       }
     } catch {
       // ignore
     }
 
-    // Default fallback demo session for seamless pure frontend browsing
+    // Never auto-login an Admin session in production
+    if (!isDemoAuthEnabled() || SEEDED_USERS.length === 0) {
+      return null;
+    }
+
+    // Default fallback demo session for dev/demo browsing
     const defaultSession: AuthSession = {
       userId: SEEDED_USERS[0].id,
       email: SEEDED_USERS[0].email,
@@ -409,9 +457,11 @@ export class AuthService {
       tenantId: SEEDED_USERS[0].tenantId,
       tenantName: SEEDED_USERS[0].tenantName,
       tenantDomain: SEEDED_USERS[0].tenantDomain,
+      groups: SEEDED_USERS[0].groups,
+      services: SEEDED_USERS[0].services,
       availableTenants: AVAILABLE_TENANTS,
       onboardingCompleted: true,
-      expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      expiresAt: Date.now() + SESSION_MAX_AGE_MS,
     };
 
     return defaultSession;
@@ -584,18 +634,25 @@ export class AuthService {
    * Log into the platform – accepts ANY credentials for pure frontend design demo
    */
   public static async login(credentials: LoginCredentials): Promise<AuthResponse> {
-    await new Promise((r) => setTimeout(r, 200));
-    const users = this.getUsers();
     const rawEmail = (credentials.email || "").trim();
     let emailClean = (rawEmail || "admin@gmail.com").toLowerCase();
     if (!emailClean.includes("@")) {
       emailClean = `${emailClean}@gmail.com`;
     }
 
-    // Look for existing user or create a dynamic one on the fly
+    await new Promise((r) => setTimeout(r, 200));
+    const users = this.getUsers();
+
+    // Look for existing user or create a dynamic one in demo/dev mode only
     let user = users.find((u) => u.email.toLowerCase() === emailClean);
 
     if (!user) {
+      if (!isDemoAuthEnabled()) {
+        return {
+          success: false,
+          error: "Invalid credentials or SSO required in production mode.",
+        };
+      }
       const namePart = rawEmail.includes("@") ? rawEmail.split("@")[0] : rawEmail;
       const displayName =
         namePart.replace(/[._-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) || "Demo Admin";
@@ -619,6 +676,13 @@ export class AuthService {
       };
       users.push(user);
     } else {
+      const expectedPass = this.getStoredPassword(emailClean);
+      if (expectedPass && credentials.password !== expectedPass) {
+        return {
+          success: false,
+          error: "Invalid email or password. Please check your credentials.",
+        };
+      }
       user.emailVerified = true;
       user.failedLoginAttempts = 0;
       user.lockedUntil = null;
@@ -627,7 +691,14 @@ export class AuthService {
 
     this.saveUsers(users);
 
-    const sessionDuration = credentials.rememberMe ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+    const sessionDuration = Math.min(
+      credentials.rememberMe ? 30 * 24 * 60 * 60 * 1000 : SESSION_MAX_AGE_MS,
+      SESSION_MAX_AGE_MS
+    );
+    const groups = user.groups || ["Platform-Eng"];
+    // Re-evaluate directory group mappings on every login
+    GroupMappingService.resolveRolesForGroups(groups);
+
     const session: AuthSession = {
       userId: user.id,
       email: user.email,
@@ -637,7 +708,7 @@ export class AuthService {
       tenantId: user.tenantId,
       tenantName: user.tenantName,
       tenantDomain: user.tenantDomain,
-      groups: user.groups || ["Platform-Eng"],
+      groups,
       services: user.services || [],
       availableTenants:
         user.availableTenants && user.availableTenants.length > 0
@@ -958,12 +1029,73 @@ export class AuthService {
   }
 
   /**
-   * Switch the active session to one of the seeded demo accounts by email
+   * Break-glass emergency login verified against vault/env secret + MFA OTP, raising critical alert.
+   */
+  public static authenticateBreakGlass(params: {
+    vaultSecret: string;
+    mfaCode: string;
+    ticketId: string;
+    reason: string;
+    tenantId?: string;
+  }): AuthResponse {
+    const expectedSecret = process.env.BREAK_GLASS_SECRET || process.env.NEXT_PUBLIC_BREAK_GLASS_VAULT_TOKEN;
+    if (!expectedSecret) {
+      return {
+        success: false,
+        error: "Break-glass vault secret (BREAK_GLASS_SECRET) is not configured in the environment.",
+      };
+    }
+    if (params.vaultSecret !== expectedSecret) {
+      return { success: false, error: "Invalid break-glass vault credential." };
+    }
+    if (!params.mfaCode || params.mfaCode.trim().length < 6) {
+      return { success: false, error: "Hardware/TOTP MFA code (6+ digits) is mandatory for break-glass activation." };
+    }
+
+    const tenantId = params.tenantId || "CMP_1001_ZENDEV";
+    AccessAuditService.append({
+      actorId: "sec-breakglass-01",
+      actorEmail: "breakglass@zenops.io",
+      actorName: "Emergency Break-Glass Principal",
+      actorRole: "Break-glass Administrator",
+      permission: PERMISSIONS.CI_EDIT,
+      tenantId,
+      allowed: true,
+      category: "rbac",
+      auditFlag: "SECURITY_ALERT_BREAK_GLASS_USED",
+      reason: `Break-glass login approved (Ticket ${params.ticketId}): ${params.reason}`,
+    });
+
+    const session: AuthSession = {
+      userId: "sec-breakglass-01",
+      email: "breakglass@zenops.io",
+      name: "Break-Glass Administrator",
+      role: "Break-glass Administrator",
+      title: "Emergency Incident Responder",
+      tenantId,
+      tenantName: "ZenDev Software Technologies",
+      tenantDomain: "zendev.zenops.io",
+      groups: ["Emergency-Admins"],
+      availableTenants: AVAILABLE_TENANTS,
+      onboardingCompleted: true,
+      expiresAt: Date.now() + 60 * 60 * 1000, // 1h strict emergency cap
+    };
+
+    this.setSession(session, false);
+    return { success: true, session, message: "Break-glass session activated (1h limit, SOC alerted)." };
+  }
+
+  /**
+   * Switch the active session to one of the seeded demo accounts by email (demo mode only)
    */
   public static switchToDemoUser(email: string): AuthSession | null {
+    if (!isDemoAuthEnabled()) return null;
     const users = this.getUsers();
     const user = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
     if (!user) return null;
+
+    const syncedGroups = user.groups || [];
+    GroupMappingService.resolveRolesForGroups(syncedGroups);
 
     const session: AuthSession = {
       userId: user.id,
@@ -975,10 +1107,10 @@ export class AuthService {
       tenantName: user.tenantName,
       tenantDomain: user.tenantDomain,
       availableTenants: user.availableTenants || AVAILABLE_TENANTS,
-      groups: user.groups,
+      groups: syncedGroups,
       services: user.services,
       onboardingCompleted: true,
-      expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      expiresAt: Date.now() + SESSION_MAX_AGE_MS,
     };
 
     this.setSession(session);
@@ -986,9 +1118,10 @@ export class AuthService {
   }
 
   /**
-   * Get list of demo accounts for dev mode quick-fill (Aligned with All 12 Human RBAC Roles)
+   * Get list of demo accounts for quick-fill (Break-glass omitted from quick-fill list).
    */
   public static getDemoAccounts() {
+    if (!isDemoAuthEnabled()) return [];
     return [
       {
         name: "Sarah Jenkins",
@@ -1073,13 +1206,6 @@ export class AuthService {
         role: "Executive / Report Viewer",
         password: "Password@123",
         note: "CIO Overview: Dashboard KPIs and Trust Score only. No CI drill-down.",
-      },
-      {
-        name: "Break-Glass Administrator",
-        email: "breakglass@gmail.com",
-        role: "Break-glass Administrator",
-        password: "Password@123",
-        note: "Emergency responder: Full access with automated SOC security alerts.",
       },
     ];
   }

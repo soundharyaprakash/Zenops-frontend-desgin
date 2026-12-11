@@ -1,61 +1,128 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { Activity, ShieldAlert, CheckCircle2, XCircle, AlertTriangle, Search, Filter, X } from "lucide-react";
+import {
+  Activity,
+  ShieldAlert,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  X,
+} from "lucide-react";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
-import { AccessAuditService, AccessAuditEntry, AccessAlert } from "@/lib/rbac";
+import {
+  AccessAuditService,
+  AccessAuditEntry,
+  AccessAlert,
+  isBreakGlassAlertOverdue,
+  resolveEffectiveRoles,
+  UserContext,
+} from "@/lib/rbac";
+import { useCMDB } from "@/context/cmdb-context";
+import { resolveTenantId } from "@/lib/attestation/selectors";
+
+const PAGE_SIZE = 20;
 
 function AccessAuditContent() {
   const searchParams = useSearchParams();
   const searchParamQuery = searchParams?.get("search") || "";
+  const { session, userRole, activeTenant } = useCMDB();
 
-  const [logs, setLogs] = useState<AccessAuditEntry[]>([]);
   const [alerts, setAlerts] = useState<AccessAlert[]>([]);
   const [searchQuery, setSearchQuery] = useState(searchParamQuery);
+  const [userFilter, setUserFilter] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
   const [filterAllowed, setFilterAllowed] = useState<"all" | "allowed" | "denied">("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [page, setPage] = useState(1);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  // Alert resolution modal state
+  const [resolvingAlert, setResolvingAlert] = useState<AccessAlert | null>(null);
+  const [resolutionNote, setResolutionNote] = useState("");
+  const [resolveError, setResolveError] = useState<string | null>(null);
+
+  const viewerContext: UserContext = useMemo(
+    () => ({
+      id: session?.userId || "USR-DEMO",
+      name: session?.name || "Demo User",
+      email: session?.email || "demo@zenops.local",
+      role: userRole || session?.role || "CMDB Administrator",
+      tenantId: resolveTenantId(activeTenant || session?.tenantId || "CMP_1001_ZENDEV"),
+      groups: session?.groups || [],
+      services: session?.services || [],
+    }),
+    [session, userRole, activeTenant]
+  );
+
+  const viewerRoles = useMemo(
+    () => resolveEffectiveRoles(viewerContext).map((r) => r.key),
+    [viewerContext]
+  );
 
   useEffect(() => {
-    setLogs(AccessAuditService.getLog());
     setAlerts(AccessAuditService.getAlerts());
-  }, []);
+  }, [refreshTick]);
 
   useEffect(() => {
     if (searchParamQuery) {
       setSearchQuery(searchParamQuery);
+      setPage(1);
     }
   }, [searchParamQuery]);
 
-  const filteredLogs = logs.filter((log) => {
-    const q = searchQuery.toLowerCase().trim();
-    const matchesFilter =
-      filterAllowed === "all" ||
-      (filterAllowed === "allowed" && log.allowed) ||
-      (filterAllowed === "denied" && !log.allowed);
+  const queryResult = useMemo(
+    () =>
+      AccessAuditService.queryLog({
+        page,
+        pageSize: PAGE_SIZE,
+        search: searchQuery,
+        user: userFilter,
+        role: roleFilter,
+        decision: filterAllowed,
+        from: dateFrom || undefined,
+        to: dateTo || undefined,
+        viewer: viewerContext,
+        viewerRoles,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [page, searchQuery, userFilter, roleFilter, filterAllowed, dateFrom, dateTo, viewerContext, viewerRoles, refreshTick]
+  );
 
-    if (!q) return matchesFilter;
+  const openAlertsCount = alerts.filter((a) => a.status !== "resolved").length;
 
-    const matchesSearch =
-      log.id.toLowerCase().includes(q) ||
-      (Boolean(log.auditFlag) && log.auditFlag!.toLowerCase().includes(q)) ||
-      log.actorEmail.toLowerCase().includes(q) ||
-      log.actorName.toLowerCase().includes(q) ||
-      log.permission.toLowerCase().includes(q) ||
-      log.reason.toLowerCase().includes(q) ||
-      (Boolean(log.resourceName) && log.resourceName!.toLowerCase().includes(q)) ||
-      (Boolean(log.resourceId) && log.resourceId!.toLowerCase().includes(q));
-
-    return matchesSearch && matchesFilter;
-  });
+  const handleResolveSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resolvingAlert) return;
+    setResolveError(null);
+    const res = AccessAuditService.resolveAlert(
+      resolvingAlert.id,
+      viewerContext.email || viewerContext.name,
+      resolutionNote
+    );
+    if (!res.success) {
+      setResolveError(res.error || "Failed to resolve alert.");
+      return;
+    }
+    setResolvingAlert(null);
+    setResolutionNote("");
+    setRefreshTick((t) => t + 1);
+  };
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h2 className="text-lg font-bold text-default">Access Audit & Security Alerts</h2>
+        <h2 className="text-lg font-bold text-default">Access Audit &amp; Security Alerts</h2>
         <p className="text-xs text-secondary">
-          Append-only event stream capturing every permission decision, policy evaluation, and anomaly alert across the tenant.
+          Append-only, uncapped policy audit stream with scoped visibility (`audit.view`), pagination, and 24-hour Break-Glass SLA review workflows.
         </p>
       </div>
 
@@ -63,57 +130,103 @@ function AccessAuditContent() {
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold uppercase tracking-wider text-muted">
-            Active Security Alerts ({alerts.filter((a) => a.status === "active").length})
+            Open Security Alerts ({openAlertsCount})
           </h3>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {alerts.map((alert) => (
-            <div
-              key={alert.id}
-              className="p-4 bg-surface border border-border rounded-xl space-y-2 shadow-xs text-left"
-            >
-              <div className="flex items-center justify-between">
-                <Lozenge
-                  variant={
-                    alert.severity === "critical"
-                      ? "danger"
-                      : alert.severity === "high"
-                      ? "warning"
-                      : "info"
-                  }
-                  size="xs"
-                >
-                  {alert.severity.toUpperCase()}
-                </Lozenge>
-                <span className="text-[10px] text-muted font-mono">
-                  {new Date(alert.timestamp).toLocaleTimeString()}
-                </span>
-              </div>
+          {alerts.map((alert) => {
+            const overdue = isBreakGlassAlertOverdue(alert);
+            return (
+              <div
+                key={alert.id}
+                className="p-4 bg-surface border border-border rounded-xl space-y-2 shadow-xs text-left flex flex-col justify-between"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Lozenge
+                        variant={
+                          alert.severity === "critical"
+                            ? "danger"
+                            : alert.severity === "high"
+                            ? "warning"
+                            : "info"
+                        }
+                        size="xs"
+                      >
+                        {alert.severity.toUpperCase()}
+                      </Lozenge>
+                      {alert.status === "pending_review" && (
+                        <Lozenge variant="warning" size="xs">
+                          PENDING REVIEW
+                        </Lozenge>
+                      )}
+                      {alert.status === "resolved" && (
+                        <Lozenge variant="success" size="xs">
+                          RESOLVED
+                        </Lozenge>
+                      )}
+                      {overdue && (
+                        <Lozenge variant="danger" size="xs">
+                          24H SLA OVERDUE
+                        </Lozenge>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-muted font-mono">
+                      {new Date(alert.timestamp).toLocaleTimeString()}
+                    </span>
+                  </div>
 
-              <h4 className="text-xs font-bold text-default">{alert.title}</h4>
-              <p className="text-[11px] text-secondary line-clamp-2 leading-relaxed">
-                {alert.description}
-              </p>
-              <p className="text-[10px] text-muted font-mono">Actor: {alert.actor}</p>
-            </div>
-          ))}
+                  <h4 className="text-xs font-bold text-default">{alert.title}</h4>
+                  <p className="text-[11px] text-secondary line-clamp-2 leading-relaxed">
+                    {alert.description}
+                  </p>
+                  <p className="text-[10px] text-muted font-mono">Actor: {alert.actor}</p>
+                  {alert.resolver && (
+                    <p className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                      Resolved by {alert.resolver}: {alert.resolutionNote}
+                    </p>
+                  )}
+                </div>
+
+                {alert.status !== "resolved" && (
+                  <div className="pt-2 border-t border-border/60 flex justify-end">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setResolvingAlert(alert);
+                        setResolveError(null);
+                        setResolutionNote("");
+                      }}
+                    >
+                      {alert.type === "break_glass_used" ? "Review & Resolve SLA" : "Resolve Alert"}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
-      {/* Audit Log Table Header & Filters */}
+      {/* Audit Log Table Header & Server-Style Filters */}
       <div className="space-y-3 pt-2">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-muted">
-              Live Policy Decisions Stream ({filteredLogs.length})
+              Policy Decisions Stream ({queryResult.total} matching)
             </h3>
             {searchQuery && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-primary/10 text-primary border border-primary/20">
                 Filtered: &quot;{searchQuery}&quot;
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
+                  onClick={() => {
+                    setSearchQuery("");
+                    setPage(1);
+                  }}
                   className="hover:text-default"
                   title="Clear filter"
                 >
@@ -123,27 +236,76 @@ function AccessAuditContent() {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search by Audit ID, actor, flag..."
-                className="bg-surface border border-border rounded-md pl-8 pr-3 py-1 text-xs text-default placeholder:text-muted focus:outline-none w-56"
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search Audit ID, flag, CI..."
+                className="bg-surface border border-border rounded-md pl-8 pr-3 py-1 text-xs text-default placeholder:text-muted focus:outline-none w-48"
               />
             </div>
 
+            <input
+              type="text"
+              value={userFilter}
+              onChange={(e) => {
+                setUserFilter(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Filter user..."
+              className="bg-surface border border-border rounded-md px-2 py-1 text-xs text-default placeholder:text-muted focus:outline-none w-32"
+            />
+
+            <input
+              type="text"
+              value={roleFilter}
+              onChange={(e) => {
+                setRoleFilter(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Filter role..."
+              className="bg-surface border border-border rounded-md px-2 py-1 text-xs text-default placeholder:text-muted focus:outline-none w-32"
+            />
+
             <select
               value={filterAllowed}
-              onChange={(e) => setFilterAllowed(e.target.value as any)}
+              onChange={(e) => {
+                setFilterAllowed(e.target.value as "all" | "allowed" | "denied");
+                setPage(1);
+              }}
               className="bg-surface border border-border rounded-md px-2 py-1 text-xs text-default focus:outline-none"
             >
-              <option value="all">All Outcomes</option>
+              <option value="all">All Decisions</option>
               <option value="allowed">Allowed Only</option>
               <option value="denied">Denied Only</option>
             </select>
+
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => {
+                setDateFrom(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter from date"
+              className="bg-surface border border-border rounded-md px-2 py-1 text-xs text-default focus:outline-none"
+            />
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => {
+                setDateTo(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter to date"
+              className="bg-surface border border-border rounded-md px-2 py-1 text-xs text-default focus:outline-none"
+            />
           </div>
         </div>
 
@@ -155,22 +317,22 @@ function AccessAuditContent() {
                 <tr>
                   <th className="px-4 py-3">Audit ID</th>
                   <th className="px-4 py-3">Timestamp</th>
-                  <th className="px-4 py-3">Outcome</th>
-                  <th className="px-4 py-3">Actor & Role</th>
-                  <th className="px-4 py-3">Permission</th>
+                  <th className="px-4 py-3">Decision</th>
+                  <th className="px-4 py-3">Actor &amp; Role</th>
+                  <th className="px-4 py-3">Permission / Rule</th>
                   <th className="px-4 py-3">Target Resource</th>
                   <th className="px-4 py-3">Policy Reason</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {filteredLogs.length > 0 ? (
-                  filteredLogs.map((log) => (
+                {queryResult.items.length > 0 ? (
+                  queryResult.items.map((log: AccessAuditEntry) => (
                     <tr key={log.id} className="hover:bg-sunken/40 transition-colors">
                       <td className="px-4 py-3 font-mono text-[11px] font-bold text-primary whitespace-nowrap">
                         {log.id}
                       </td>
                       <td className="px-4 py-3 font-mono text-[11px] text-muted whitespace-nowrap">
-                        {new Date(log.timestamp).toLocaleTimeString()}
+                        {new Date(log.timestamp).toLocaleString()}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <Lozenge variant={log.allowed ? "success" : "danger"} size="xs">
@@ -183,8 +345,9 @@ function AccessAuditContent() {
                           <p className="text-[10px] text-muted font-mono">{log.actorRole}</p>
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-mono font-bold text-primary text-[11px] whitespace-nowrap">
-                        {log.permission}
+                      <td className="px-4 py-3 font-mono text-[11px] whitespace-nowrap">
+                        <span className="font-bold text-primary block">{log.permission}</span>
+                        {log.ruleId && <span className="text-[10px] text-muted">{log.ruleId}</span>}
                       </td>
                       <td className="px-4 py-3 text-[11px] text-secondary max-w-[150px] truncate">
                         {log.resourceName || log.resourceId || "Platform Global"}
@@ -197,15 +360,83 @@ function AccessAuditContent() {
                 ) : (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center text-xs text-muted">
-                      No matching audit records found.
+                      No matching audit records found within your scoped audit permissions.
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
+
+          {/* Pagination Bar */}
+          <div className="px-4 py-2.5 border-t border-border bg-sunken/40 flex items-center justify-between text-xs">
+            <span className="text-muted">
+              Page {queryResult.page} of {queryResult.totalPages} ({queryResult.total} entries)
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={queryResult.page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                leftIcon={<ChevronLeft className="w-3.5 h-3.5" />}
+              >
+                Prev
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={queryResult.page >= queryResult.totalPages}
+                onClick={() => setPage((p) => Math.min(queryResult.totalPages, p + 1))}
+                rightIcon={<ChevronRight className="w-3.5 h-3.5" />}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
         </div>
       </div>
+
+      {/* Resolve Alert Modal */}
+      {resolvingAlert && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleResolveSubmit}
+            className="bg-surface border border-border rounded-xl max-w-md w-full p-5 space-y-4 shadow-xl"
+          >
+            <h3 className="text-sm font-bold text-default">
+              Resolve Alert: {resolvingAlert.id}
+            </h3>
+            <p className="text-xs text-secondary">{resolvingAlert.title}</p>
+            {resolvingAlert.type === "break_glass_used" && (
+              <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300">
+                Break-Glass SLA Policy: Reviewer ({viewerContext.email}) must be distinct from actor ({resolvingAlert.actor}).
+              </div>
+            )}
+            {resolveError && (
+              <div className="p-2.5 rounded-lg bg-danger/10 border border-danger/30 text-xs text-danger">
+                {resolveError}
+              </div>
+            )}
+            <textarea
+              required
+              rows={3}
+              value={resolutionNote}
+              onChange={(e) => setResolutionNote(e.target.value)}
+              placeholder="Document investigation findings and post-incident sign-off..."
+              className="w-full bg-surface border border-border rounded-md p-2.5 text-xs text-default"
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setResolvingAlert(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" size="sm">
+                Mark Resolved
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

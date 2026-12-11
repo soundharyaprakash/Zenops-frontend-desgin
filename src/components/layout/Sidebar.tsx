@@ -73,6 +73,7 @@ export function Sidebar({
   const { allowed: hasAttestManage } = usePermission(PERMISSIONS.ATTESTATION_MANAGE);
   const { allowed: hasAttestApprove } = usePermission(PERMISSIONS.ATTESTATION_APPROVE);
   const { allowed: hasCiView } = usePermission(PERMISSIONS.CI_VIEW);
+  const { allowed: hasLocationView } = usePermission(PERMISSIONS.LOCATION_VIEW);
   const canSeeAttestationNav = Boolean(session) && (hasAttestView || hasAttestManage || hasAttestApprove);
   const canSeeApprovalsNav = Boolean(session) && hasCiView && userRole !== "Viewer";
 
@@ -217,12 +218,16 @@ export function Sidebar({
       icon: Settings,
       active: pathname.startsWith("/settings/classes"),
     },
-    {
-      name: "Locations",
-      href: "/settings/locations",
-      icon: MapPin,
-      active: pathname.startsWith("/settings/locations"),
-    },
+    ...(hasLocationView
+      ? [
+          {
+            name: "Locations",
+            href: "/settings/locations",
+            icon: MapPin,
+            active: pathname.startsWith("/settings/locations"),
+          },
+        ]
+      : []),
     {
       name: "Trust Score Weights",
       href: "/settings/trust-score",

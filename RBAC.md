@@ -47,25 +47,30 @@ The ZenOps Configuration Management Database (CMDB) implements an enterprise-gra
 
 ## 3. Permission Catalog (`src/lib/rbac/permissions.ts`)
 
-ZenOps organizes privileges into 15 typed constants across 8 functional domains:
+ZenOps organizes privileges into 21 typed constants across 6 functional domains:
 
 | Permission Key | Display Name | Domain | Description |
 | :--- | :--- | :--- | :--- |
 | `ci.view` | View Configuration Items | Inventory | Read access to CI records, dependencies, and attributes within scope |
-| `ci.edit` | Edit Configuration Items | Inventory | Update CI fields, attributes, tags, and lifecycle states |
+| `ci.edit` | Create & Edit Configuration Items | Inventory | Create or update CI fields (field-restricted for Service Owner), tags, and lifecycle states |
 | `ci.notes` | Add Notes & Links | Operations | Add operational commentary, incident links, and triage notes |
-| `ci.merge` | Merge CI Records | Governance | Merge duplicate or correlated CI payloads (SoD applies in production) |
+| `ci.merge` | Merge CI Records | Governance | Merge duplicate or correlated CI payloads (Four-Eyes applies in production) |
 | `ci.retire` | Retire CI Records | Governance | Decommission CIs and archive from active operational topology |
-| `ci.attest` | Attest & Certify CIs | Governance | Certify accuracy and operational validity during attestation campaigns |
-| `task.approve` | Approve Tasks & Fixes | Operations | Authorize data quality fixes, anomaly remediations, and reconciliation approvals |
+| `ci.attest` | Attest & Certify CIs | Governance | Certify accuracy and operational validity (kept by auto-granted owners under D1) |
+| `task.approve` | Approve Tasks & Fixes | Governance | Authorize data quality fixes, anomaly remediations, and four-eyes approvals |
 | `rules.edit` | Edit Reconciliation Rules | Administration | Authorize creation, ordering, and tuning of IRE precedence matrices |
 | `rules.approve` | Approve Rule Changes | Governance | Authorize deployment of new or revised IRE identification rules |
 | `discovery.configure` | Configure Discovery | Telemetry | Add/edit discovery sources, schedules, agent credentials, and scopes |
 | `staging.write` | Ingest Staging Telemetry | Ingestion | Ingest raw agent and cloud telemetry payloads into staging buffers |
-| `roles.manage` | Manage Security & Roles | Security | Administer system roles, directory group mappings, and JIT exceptions |
-| `audit.view` | View Security Audit Logs | Compliance | Read historical audit trails and real-time security alerts |
+| `roles.define` | Define Roles & Policies | Security | Create/clone custom roles & RBAC policies (held by CMDB Administrator, D4) |
+| `roles.assign` | Assign Roles & Access | Security | Assign roles to principals & manage directory mappings (held by CMDB Manager, D4) |
+| `audit.view` | View Security Audit Logs | Compliance | Scoped access to audit trails and security alerts |
 | `dashboard.view` | View CMDB Dashboards | Reporting | View executive health metrics, KPI trend cards, and macro graphs |
-| `attestation.manage` | Launch Attestation Campaigns | Governance | Create, schedule, and initialize tenant-wide attestation campaigns |
+| `location.view` | View Location Hierarchy | Metadata | View site/region/rack location trees |
+| `service.revenue.view` | View Revenue Metrics | Reporting | View financial impact metrics |
+| `attestation.manage` | Launch Attestation Campaigns | Governance | Create, schedule, and manage attestation campaigns |
+| `attestation.approve` | Approve Attestations | Governance | Approve/reject attestation submissions |
+| `attestation.view` | View Attestation Campaigns | Governance | View campaign dashboards |
 
 ---
 
@@ -75,19 +80,23 @@ ZenOps provides 12 pre-configured, immutable System Roles plus dedicated Service
 
 | Role Name | Key | Permissions | Scope Boundary | Review Date |
 | :--- | :--- | :--- | :--- | :--- |
-| **CMDB Manager** | `cmdb_manager` | `ci.view`, `ci.merge`, `ci.retire`, `task.approve`, `rules.approve`, `audit.view`, `dashboard.view`, `attestation.manage` | Whole Tenant | Annual (2026-12-31) |
-| **CMDB Administrator** | `cmdb_admin` | `ci.view`, `ci.edit`, `ci.merge`, `ci.retire`, `discovery.configure`, `rules.edit`, `roles.manage`, `audit.view`, `dashboard.view` *(NEVER task.approve)* | Whole Tenant | Annual (2026-12-31) |
-| **Data Steward** | `data_steward` | `ci.view`, `ci.edit`, `ci.merge`, `ci.retire`, `task.approve`, `dashboard.view`, `attestation.manage` | Whole Tenant (Production dual-custody) | Semi-Annual (2026-12-31) |
-| **Discovery / Integration Admin** | `discovery_admin` | `ci.view`, `discovery.configure`, `audit.view` (connector logs only), `dashboard.view` | Connector telemetry & staging | Semi-Annual (2026-12-31) |
-| **CI Owner** *(Auto-Granted)* | `ci_owner` | `ci.view`, `ci.edit`, `ci.attest`, `task.approve` | Only CIs where `owner_group IN user.groups` | Continuous Data-Derived |
-| **Service Owner** *(Auto-Granted)* | `service_owner` | `ci.view`, `ci.edit` (service fields), `ci.attest`, `task.approve` | Only owned business services | Continuous Data-Derived |
-| **Service Desk Agent** | `service_desk` | `ci.view` only | Whole Tenant (Read-only) | Annual (2026-12-31) |
-| **Change Manager** | `change_manager` | `ci.view`, `audit.view` (change events) | Whole Tenant | Annual (2026-12-31) |
-| **Incident / Problem Analyst** | `problem_analyst` | `ci.view`, `ci.notes` | Whole Tenant | Annual (2026-12-31) |
-| **Auditor** | `auditor` | `ci.view`, `audit.view`, `dashboard.view` *(Read-only everywhere)* | Whole Tenant (Read-only) | Annual (2026-12-31) |
-| **Executive / Report Viewer** | `executive` | `dashboard.view` only | Dashboard KPIs only (No CI records) | Annual (2026-12-31) |
-| **Integration Service Account** | `integration_service_account`| `staging.write` | Non-human; API staging buffer only | 90-Day Rotation |
-| **Break-Glass Emergency Admin** | `break_glass_admin` | All permissions | Whole Tenant (Triggers immediate SOC alert) | Emergency Window |
+| **CMDB Manager** | `cmdb_manager` | `ci.view`, `ci.merge`, `ci.retire`, `task.approve`, `rules.approve`, `roles.assign`, `audit.view`, `dashboard.view`, `location.view`, `service.revenue.view`, `attestation.manage`, `attestation.approve`, `attestation.view` | Whole Tenant | Annual (2026-12-31) |
+| **CMDB Administrator** | `cmdb_admin` | `ci.view`, `ci.edit`, `ci.merge`, `ci.retire`, `discovery.configure`, `rules.edit`, `roles.define`, `audit.view`, `dashboard.view`, `location.view`, `service.revenue.view`, `attestation.manage`, `attestation.view` *(NEVER task.approve or roles.assign)* | Whole Tenant | Annual (2026-12-31) |
+| **Data Steward** | `data_steward` | `ci.view`, `ci.edit`, `ci.merge`, `ci.retire`, `task.approve`, `dashboard.view`, `location.view`, `attestation.approve`, `attestation.view` | Whole Tenant (Production dual-custody) | Semi-Annual (2026-12-31) |
+| **Discovery / Integration Admin** | `discovery_admin` | `ci.view`, `discovery.configure`, `audit.view` (connector logs only), `dashboard.view`, `location.view` | Connector telemetry & staging | Semi-Annual (2026-12-31) |
+| **CI Owner** *(Auto-Granted / Explicit)* | `ci_owner` | `ci.view`, `ci.edit`, `ci.attest`, `task.approve`, `location.view` | Only CIs where `owner_group IN user.groups` | Continuous Data-Derived |
+| **Service Owner** *(Auto-Granted / Explicit)* | `service_owner` | `ci.view`, `ci.edit` (service fields allow-list only), `ci.attest`, `task.approve`, `service.revenue.view`, `location.view` | Only owned business services | Continuous Data-Derived |
+| **Service Desk Agent** | `service_desk_agent` | `ci.view`, `location.view` | Whole Tenant (Read-only) | Annual (2026-12-31) |
+| **Change Manager** | `change_manager` | `ci.view`, `audit.view` (change events), `location.view` | Whole Tenant | Annual (2026-12-31) |
+| **Incident / Problem Analyst** | `problem_analyst` | `ci.view`, `ci.notes`, `location.view` | Whole Tenant | Annual (2026-12-31) |
+| **Auditor** | `auditor` | `ci.view`, `audit.view`, `dashboard.view`, `location.view`, `service.revenue.view`, `attestation.view` *(Read-only everywhere)* | Whole Tenant (Read-only) | Annual (2026-12-31) |
+| **Executive / Report Viewer** | `executive` | `dashboard.view`, `service.revenue.view` (no `location.view`, D3) | Dashboard KPIs only (No CI records) | Annual (2026-12-31) |
+| **Legacy Editor** *(Deprecated, D2)* | `legacy_editor` | `ci.view`, `ci.edit`, `location.view` (no merge/retire/approve) | Whole Tenant | Deprecated — Migrate |
+| **Integration Service Account** | `integration_service_account`| `staging.write` only | Non-human; API staging buffer only (1 per connector) | 90-Day Rotation |
+| **Integration Reader Service Account** | `integration_reader_service_account` | `ci.view` only | Whole Tenant (Read-only for Incident/Change) | 90-Day Rotation |
+| **Break-Glass Emergency Admin** | `break_glass_admin` | All permissions | Whole Tenant (Triggers 24h SLA `pending_review` SOC alert) | Emergency Window |
+
+See [docs/RBAC.md](./docs/RBAC.md) for the complete reference including Decisions D1–D4, SQL RLS migrations, and SCIM provisioning details.
 
 ---
 

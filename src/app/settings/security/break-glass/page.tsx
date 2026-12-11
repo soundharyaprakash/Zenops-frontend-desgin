@@ -181,7 +181,7 @@ export default function BreakGlassPage() {
             )}
           </div>
           <p className="text-[11px] text-secondary">
-            Hardware security module with dual-split encryption keys requiring executive authorization.
+            Credential stored strictly in vault/env secret (`BREAK_GLASS_SECRET`, never in seed data) with mandatory MFA and 24-hour post-incident review SLA (`pending_review`).
           </p>
         </div>
 

@@ -6,6 +6,9 @@ import { useCMDB } from "@/context/cmdb-context";
 import { CIForm } from "@/components/cmdb/CIForm";
 import { Button } from "@/components/ui";
 import { AlertCircle, ArrowLeft } from "lucide-react";
+import { usePermission } from "@/components/rbac/usePermission";
+import { AccessDenied } from "@/components/rbac/AccessDenied";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
 
 export function CIEditPageView() {
   const params = useParams();
@@ -14,6 +17,22 @@ export function CIEditPageView() {
 
   const id = Array.isArray(params?.id) ? params.id[0] : (params?.id as string);
   const ci = getCIById(id);
+
+  const { allowed: canEditThisCI, reason: editDenyReason } = usePermission(
+    PERMISSIONS.CI_EDIT,
+    ci
+      ? {
+          id: ci.id,
+          name: ci.name,
+          environment: ci.environment,
+          ciClass: ci.ciClass,
+          ownerGroup: ci.supportGroup || ci.owner,
+          owner: ci.owner,
+          service: (ci as any).businessService || (ci as any).service,
+          services: (ci as any).services,
+        }
+      : undefined
+  );
 
   if (!ci) {
     return (
@@ -36,6 +55,15 @@ export function CIEditPageView() {
           Return to CI Inventory
         </Button>
       </div>
+    );
+  }
+
+  if (!canEditThisCI) {
+    return (
+      <AccessDenied
+        requiredPermission={PERMISSIONS.CI_EDIT}
+        reason={editDenyReason || "Editing this CI is restricted by your role or ownership scope."}
+      />
     );
   }
 

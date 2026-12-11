@@ -9,6 +9,8 @@
 
 import { PermissionKey } from "./permissions";
 
+export type AuditCategory = "change" | "discovery" | "rbac" | "ci" | "attestation" | "general";
+
 export interface ScopeRule {
   /** Target scope boundary */
   type: "whole_tenant" | "owned_by_me" | "owned_by_my_groups" | "service_scoped" | "connector_scoped" | "filtered";
@@ -23,6 +25,7 @@ export interface ScopeRule {
     requiresOwnedGroup?: boolean; // owner_group IN user.groups
     requiresOwnedService?: boolean; // service IN user.services
     connectorOnly?: boolean; // Only for specific discovery connector
+    auditScope?: "whole_tenant" | "change_only" | "discovery_only" | "owned_only";
   };
 }
 
@@ -40,6 +43,9 @@ export interface ResourceContext {
   owner?: string;
   delegatedTo?: string;
   connectorId?: string;
+  field?: string;
+  auditCategory?: AuditCategory;
+  entityType?: string;
   [key: string]: any;
 }
 
@@ -245,5 +251,105 @@ export function isResourceInScope(
     }
   }
 
+  // 9. Audit Category / Scoped Audit Stream Check
+  if (resource.auditCategory && filters.auditScope && filters.auditScope !== "whole_tenant") {
+    if (filters.auditScope === "change_only" && resource.auditCategory !== "change") {
+      return {
+        inScope: false,
+        reason: "Audit scope restricted: Change Manager can inspect change and relationship audit records only.",
+      };
+    }
+    if (filters.auditScope === "discovery_only" && resource.auditCategory !== "discovery") {
+      return {
+        inScope: false,
+        reason: "Audit scope restricted: Discovery Admin can inspect connector and discovery audit records only.",
+      };
+    }
+  }
+
   return { inScope: true };
+}
+
+/**
+ * Evaluates audit.view stream scope for a principal without UI-only trusting.
+ */
+export function resolveAuditViewScope(roleKeys: string[]): "whole_tenant" | "change_only" | "discovery_only" | "owned_only" | "none" {
+  const normalized = roleKeys.map((k) => k.trim().toLowerCase());
+  const fullTenantRoles = ["cmdb_admin", "cmdb_manager", "auditor", "break_glass_admin"];
+  if (normalized.some((r) => fullTenantRoles.includes(r))) return "whole_tenant";
+  if (normalized.includes("change_manager")) return "change_only";
+  if (normalized.includes("discovery_admin")) return "discovery_only";
+  if (normalized.includes("ci_owner") || normalized.includes("service_owner") || normalized.includes("support_group_manager")) {
+    return "owned_only";
+  }
+  return "none";
+}
+
+export function isAuditEntryVisibleToUser(
+  user: UserContext,
+  roleKeys: string[],
+  entry: {
+    tenantId?: string;
+    category?: AuditCategory;
+    permission?: string;
+    auditFlag?: string;
+    entityType?: string;
+    resourceId?: string;
+    resourceName?: string;
+    owner?: string;
+    ownerGroup?: string;
+    service?: string;
+    services?: string[];
+  }
+): boolean {
+  if (entry.tenantId && user.tenantId && entry.tenantId !== user.tenantId) {
+    return false;
+  }
+
+  const auditScope = resolveAuditViewScope(roleKeys);
+  if (auditScope === "none") return false;
+  if (auditScope === "whole_tenant") return true;
+
+  const perm = (entry.permission || "").toLowerCase();
+  const flag = (entry.auditFlag || "").toLowerCase();
+  const cat = entry.category;
+
+  if (auditScope === "change_only") {
+    return (
+      cat === "change" ||
+      perm.includes("relationship") ||
+      flag.includes("change") ||
+      flag.includes("relationship") ||
+      entry.entityType === "change" ||
+      entry.entityType === "relationship"
+    );
+  }
+
+  if (auditScope === "discovery_only") {
+    return (
+      cat === "discovery" ||
+      perm.includes("discovery") ||
+      perm.includes("staging") ||
+      flag.includes("discovery") ||
+      flag.includes("connector") ||
+      flag.includes("staging") ||
+      entry.entityType === "discovery" ||
+      entry.entityType === "staging"
+    );
+  }
+
+  // owned_only: CI Owner / Service Owner sees only entries for owned CIs / services
+  const norm = (v?: string) => (v || "").trim().toLowerCase();
+  const matchesOwnerGroup = Boolean(
+    entry.ownerGroup && (user.groups || []).some((g) => g.toLowerCase() === entry.ownerGroup!.toLowerCase())
+  );
+  const matchesOwner = Boolean(
+    entry.owner &&
+      (norm(entry.owner) === norm(user.name) || norm(entry.owner) === norm(user.email))
+  );
+  const userServices = (user.services || []).map((s) => s.toLowerCase());
+  const entryServices = [...(entry.services || []), ...(entry.service ? [entry.service] : []), ...(entry.resourceName ? [entry.resourceName] : [])];
+  const matchesService = entryServices.some((s) => userServices.includes(s.toLowerCase()));
+
+  return matchesOwnerGroup || matchesOwner || matchesService;
 }

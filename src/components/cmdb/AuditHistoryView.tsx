@@ -46,7 +46,10 @@ import {
 } from "@/components/shared";
 import { logAuditEvent } from "@/lib/governance/dataQuality";
 import { usePermission } from "@/components/rbac/usePermission";
+import { AccessDenied } from "@/components/rbac/AccessDenied";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
+import { resolveEffectiveRoles } from "@/lib/rbac/policy";
+import { isAuditEntryVisibleToUser, AuditCategory } from "@/lib/rbac/scope";
 import { checkCMDBIntegrity } from "@/lib/cmdb/integrity";
 import { resolveTenantId } from "@/lib/attestation/selectors";
 import { safeGetJson, safeSetJson } from "@/lib/storage";
@@ -298,6 +301,7 @@ export function AuditHistoryView() {
     activeTenant,
     showToast,
     session,
+    userRole,
     auditHistory,
     cis,
     relationships,
@@ -442,8 +446,38 @@ export function AuditHistoryView() {
         };
       });
 
-    return [...runtimeEntries, ...baseCanonical];
-  }, [auditHistory, session?.role, isZenDevTenant, cis]);
+    const rawCombined = [...runtimeEntries, ...baseCanonical];
+    const currentUserCtx = {
+      id: session?.userId || "USR-DEMO",
+      name: session?.name || "Demo User",
+      email: session?.email || "demo@zenops.local",
+      role: userRole || session?.role || "CMDB Administrator",
+      tenantId: resolveTenantId(activeTenant || session?.tenantId || "CMP_1001_ZENDEV"),
+      groups: session?.groups || [],
+      services: session?.services || [],
+    };
+    const effectiveRoleKeys = resolveEffectiveRoles(currentUserCtx).map((r) => r.key);
+
+    return rawCombined.filter((ev) => {
+      const targetCi = cis.find((c) => c.id === ev.ciId);
+      const category: AuditCategory =
+        ev.sourceType === "Discovery Run"
+          ? "discovery"
+          : ev.fieldChanged === "relationship" || ev.changeType === "Reconcile" || Boolean(ev.changeRecord)
+          ? "change"
+          : "ci";
+      return isAuditEntryVisibleToUser(currentUserCtx, effectiveRoleKeys, {
+        tenantId: currentUserCtx.tenantId,
+        category,
+        auditFlag: ev.changeType,
+        resourceId: ev.ciId,
+        resourceName: ev.ciName,
+        owner: targetCi?.owner,
+        ownerGroup: targetCi?.supportGroup,
+        service: targetCi?.ciClass === "Business Service" ? targetCi.name : undefined,
+      });
+    });
+  }, [auditHistory, session, userRole, activeTenant, isZenDevTenant, cis]);
 
   // Risky Events Pre-computed Counts (scoped to active tenant audit stream)
   const riskyMetrics = useMemo(() => {
@@ -761,6 +795,15 @@ export function AuditHistoryView() {
   }
   if (dateFilter !== "all") {
     activeChips.push({ key: "date", label: `Window: ${dateFilter}`, onRemove: () => setDateFilter("all") });
+  }
+
+  if (!canViewAudit) {
+    return (
+      <AccessDenied
+        requiredPermission={PERMISSIONS.AUDIT_VIEW}
+        reason="Your current role does not have permission to view Configuration Audit History."
+      />
+    );
   }
 
   return (

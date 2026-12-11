@@ -19,7 +19,6 @@ const PUBLIC_AUTH_PATHS = [
 
 // Auth entry paths from which an already logged-in user is redirected to /dashboard (or safe ?next=)
 const REDIRECT_IF_AUTHENTICATED_PATHS = [
-  "/login",
   "/register",
   "/forgot-password",
 ];
@@ -80,11 +79,9 @@ export function middleware(request: NextRequest) {
     (path) => pathname === path || pathname.startsWith(path + "/")
   );
 
-  // 3. Root "/" redirects cleanly based on authentication state
+  // 3. Root "/" always redirects to /login first
   if (pathname === "/") {
-    return NextResponse.redirect(
-      buildRedirectUrl(request, isAuthenticated ? "/dashboard" : "/login")
-    );
+    return NextResponse.redirect(buildRedirectUrl(request, "/login"));
   }
 
   // 4. User is NOT authenticated:

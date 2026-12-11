@@ -58,8 +58,12 @@ import {
 } from "@/lib/governance/dataQuality";
 import { useDataQualityCounts } from "@/lib/governance/useDataQualityCounts";
 import { DataQualityTask } from "@/types/cmdb";
+import { usePermission } from "@/components/rbac/usePermission";
+import { AccessDenied } from "@/components/rbac/AccessDenied";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
 
 export function DataQualityView() {
+  const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
   const {
     dismissDQTask,
     applyDQTask,
@@ -442,6 +446,15 @@ export function DataQualityView() {
     if (days === 1) return "1d ago";
     return `${days}d ago`;
   };
+
+  if (!canViewCI) {
+    return (
+      <AccessDenied
+        requiredPermission={PERMISSIONS.CI_VIEW}
+        reason={denyReason || "Your current role does not have permission to view Data Quality Tasks."}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6 pb-16 text-text-default">

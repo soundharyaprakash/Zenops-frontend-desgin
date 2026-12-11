@@ -55,6 +55,7 @@ import {
 import { useCMDB } from "@/context/cmdb-context";
 import { LocationPicker } from "@/components/cmdb/LocationPicker";
 import { normalizeCILocation } from "@/lib/cmdb/locations";
+import { normalizeRoleKey, SERVICE_OWNER_EDITABLE_FIELDS } from "@/lib/rbac/roles";
 import { cn } from "@/lib/utils";
 
 interface CIFormProps {
@@ -64,7 +65,12 @@ interface CIFormProps {
 
 export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
   const router = useRouter();
-  const { addCI, updateCI, showToast, activeTenant, canEdit } = useCMDB();
+  const { addCI, updateCI, showToast, activeTenant, canEdit, userRole } = useCMDB();
+  const isServiceOwnerOnly = normalizeRoleKey(String(userRole || "")) === "service_owner";
+  const isFieldLocked = (fieldName: string) =>
+    isEdit && isServiceOwnerOnly && !SERVICE_OWNER_EDITABLE_FIELDS.includes(fieldName);
+  const lockTooltip =
+    "Locked for Service Owner: only service metadata fields (criticality, support group, description) can be modified.";
 
   // Section 1: Identity & Classification
   const [name, setName] = useState(initialCI?.name || "");
@@ -406,6 +412,18 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
         </div>
       </div>
 
+      {/* Service Owner field-level allow-list notice */}
+      {isServiceOwnerOnly && isEdit && (
+        <div className="p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+          <span className="font-semibold">
+            Service Owner Field Policy:
+          </span>
+          <span>
+            Only service-level attributes (Business Criticality, Support Group, Architectural Description) are editable. Infrastructure &amp; core identity fields are locked.
+          </span>
+        </div>
+      )}
+
       {/* Warning Alert if Live CI lacks Owner or Support Group */}
       {missingOwnerWarning && (
         <div className="p-4 rounded-lg bg-danger/10 border border-danger/30 flex items-start gap-3 animate-in fade-in duration-200">
@@ -440,6 +458,8 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
                 label="Configuration Item Name *"
                 placeholder="e.g. prod-api-gateway-01 / payments-db"
                 value={name}
+                disabled={isFieldLocked("name")}
+                title={isFieldLocked("name") ? lockTooltip : undefined}
                 onChange={(e) => {
                   setName(e.target.value);
                   if (errors.name) setErrors((prev) => ({ ...prev, name: "" }));
@@ -452,6 +472,8 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
               <Select
                 label="CI Class *"
                 value={ciClass}
+                disabled={isFieldLocked("ciClass")}
+                title={isFieldLocked("ciClass") ? lockTooltip : undefined}
                 onChange={(e) => setCiClass(e.target.value as CIClass)}
               >
                 {CI_CLASSES.map((cls) => (
@@ -486,6 +508,8 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
             <Select
               label="Environment"
               value={environment}
+              disabled={isFieldLocked("environment")}
+              title={isFieldLocked("environment") ? lockTooltip : undefined}
               onChange={(e) => setEnvironment(e.target.value as Environment)}
             >
               {ENVIRONMENTS.map((env) => (
@@ -510,6 +534,8 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
             <Select
               label="Operational Status"
               value={operationalStatus}
+              disabled={isFieldLocked("operationalStatus")}
+              title={isFieldLocked("operationalStatus") ? lockTooltip : undefined}
               onChange={(e) => setOperationalStatus(e.target.value as OperationalStatus)}
             >
               {OPERATIONAL_STATUSES.map((status) => (
@@ -522,6 +548,8 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
             <Select
               label="Lifecycle Status"
               value={lifecycleStatus}
+              disabled={isFieldLocked("lifecycleStatus")}
+              title={isFieldLocked("lifecycleStatus") ? lockTooltip : undefined}
               onChange={(e) => setLifecycleStatus(e.target.value as LifecycleStatus)}
             >
               {LIFECYCLE_STATUSES.map((life) => (

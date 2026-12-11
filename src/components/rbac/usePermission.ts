@@ -32,7 +32,7 @@ export function usePermission(permission: PermissionKey, resource?: ResourceCont
       connectorId: activeSession?.connectorId,
     };
 
-    return can(userCtx, permission, resource);
+    return can(userCtx, permission, resource, { audit: false });
     // Re-evaluate cleanly whenever user identity, active tenant, role, permission, or resource attributes change
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [

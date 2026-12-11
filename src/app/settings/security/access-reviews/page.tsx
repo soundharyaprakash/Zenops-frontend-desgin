@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
-import { RoleHoldersService, RoleHolder, AccessAuditService, PERMISSIONS } from "@/lib/rbac";
+import { RoleHoldersService, RoleHolder, AccessAuditService, PERMISSIONS, getAllRoles, isRoleReviewOverdue } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
 
 interface ReviewDecision {
@@ -221,6 +221,37 @@ export default function AccessReviewsPage() {
                     </div>
                   )}
                 </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Role Governance Review Dates (Item 12) */}
+      <div className="bg-surface border border-border rounded-xl p-5 space-y-3 shadow-xs">
+        <h3 className="text-sm font-bold text-default uppercase tracking-wider">
+          Role Definition Periodic Review Schedule
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {Object.values(getAllRoles()).map((role) => {
+            const overdue = isRoleReviewOverdue(role);
+            return (
+              <div
+                key={role.key}
+                className={cn(
+                  "p-3 rounded-lg border text-xs flex items-center justify-between gap-2",
+                  overdue ? "bg-rose-500/5 border-rose-500/30" : "bg-sunken/30 border-border"
+                )}
+              >
+                <div className="min-w-0">
+                  <p className="font-bold text-default truncate">{role.name}</p>
+                  <p className="text-[11px] text-muted truncate">
+                    Owner: {role.owner} &bull; Due: {role.nextReviewDue || role.reviewDate}
+                  </p>
+                </div>
+                <Lozenge variant={overdue ? "danger" : "success"} size="xs">
+                  {overdue ? "Review Overdue" : "Current"}
+                </Lozenge>
               </div>
             );
           })}

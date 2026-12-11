@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { AuthService } from "@/services/auth-service";
+import { isDemoAuthEnabled } from "@/lib/auth/sso";
 import { sanitizeNextPath } from "@/lib/auth/redirects";
 import { cn } from "@/lib/utils";
 
@@ -77,23 +78,31 @@ export function LoginForm() {
     setIsSubmitting(true);
 
     try {
-      const targetEmail = email.trim() || "admin@gmail.com";
-      const targetPassword = password || "Password@123";
+      const demoAllowed = isDemoAuthEnabled();
+      const targetEmail = email.trim() || (demoAllowed ? "admin@gmail.com" : "");
+      const targetPassword = password || (demoAllowed ? "Password@123" : "");
 
-      await AuthService.login({
+      if (!targetEmail || !targetPassword) {
+        setErrorMessage("Email and password are required.");
+        return;
+      }
+
+      const res = await AuthService.login({
         email: targetEmail,
         password: targetPassword,
         rememberMe,
       });
 
-      // Pure frontend design demo: always go inside directly to nextUrl or dashboard
+      if (!res.success) {
+        setErrorMessage(res.error || "Sign in failed.");
+        return;
+      }
+
       const targetDestination =
         nextUrl && nextUrl !== "/" && nextUrl !== "/login" ? nextUrl : "/dashboard";
       window.location.href = targetDestination;
     } catch {
-      const targetDestination =
-        nextUrl && nextUrl !== "/" && nextUrl !== "/login" ? nextUrl : "/dashboard";
-      window.location.href = targetDestination;
+      setErrorMessage("Unable to complete sign-in. Please try again.");
     } finally {
       setIsSubmitting(false);
     }

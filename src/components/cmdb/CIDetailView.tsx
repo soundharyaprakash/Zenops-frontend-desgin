@@ -57,6 +57,7 @@ import {
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Tabs, TabItem } from "@/components/ui/Tabs";
 import { Can } from "@/components/rbac/Can";
+import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac";
 import { Avatar } from "@/components/ui/Avatar";
 import { InlineEdit } from "@/components/ui/InlineEdit";
@@ -82,11 +83,16 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
     userRole,
     activeTenant,
     showToast,
+    requestCiOwnerAction,
   } = useCMDB();
 
   const [ci, setCi] = useState<CIItem>(initialCI);
   const [activeTab, setActiveTab] = useState("config");
   const [retireModalOpen, setRetireModalOpen] = useState(false);
+  const [ownerRequestOpen, setOwnerRequestOpen] = useState(false);
+  const [ownerReqType, setOwnerReqType] = useState<"ci_retire" | "ci_merge">("ci_retire");
+  const [ownerReqReason, setOwnerReqReason] = useState("");
+  const [ownerReqChangeId, setOwnerReqChangeId] = useState("CHG-OWNER-101");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [editingLocation, setEditingLocation] = useState(false);
   const [draftLocationId, setDraftLocationId] = useState<string | null>(
@@ -112,6 +118,16 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
   const matchingRules = reconciliationRules.filter((r) => r.ciClass === ci.ciClass);
 
   const isRetired = ci.lifecycleStatus === "Retired" || ci.lifecycleStatus === "Disposed";
+  const { allowed: canEditThisCI, reason: editDenyReason } = usePermission(PERMISSIONS.CI_EDIT, {
+    id: ci.id,
+    name: ci.name,
+    environment: ci.environment,
+    ciClass: ci.ciClass,
+    ownerGroup: ci.supportGroup || ci.owner,
+    owner: ci.owner,
+    service: (ci as any).businessService || (ci as any).service,
+    services: (ci as any).services,
+  });
 
   const handleCopy = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
@@ -213,7 +229,7 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
                 <InlineEdit
                   value={ci.name}
                   onSave={(val) => handleInlineSave("name", val)}
-                  disabled={userRole === "Viewer"}
+                  disabled={!canEditThisCI || userRole === "Viewer"}
                   className="hover:bg-sunken px-1 rounded"
                 />
               </h1>
@@ -230,25 +246,23 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
 
             {userRole !== "Viewer" && (
               <div className="flex items-center gap-2">
-                <Can
-                  permission={PERMISSIONS.CI_EDIT}
-                  resource={{
-                    id: ci.id,
-                    name: ci.name,
-                    environment: ci.environment,
-                    ciClass: ci.ciClass,
-                    ownerGroup: ci.supportGroup || ci.owner,
-                    owner: ci.owner,
-                  }}
-                  disableOnly
-                  tooltipText="Editing this CI is restricted by role or ownership scope."
-                >
+                {canEditThisCI ? (
                   <Link href={`/cis/${ci.id}/edit`}>
                     <Button variant="outline" size="sm" leftIcon={<Edit2 className="w-3.5 h-3.5" />}>
                       Edit CI
                     </Button>
                   </Link>
-                </Can>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled
+                    leftIcon={<Edit2 className="w-3.5 h-3.5" />}
+                    title={editDenyReason || "Editing this CI is restricted by role or ownership scope."}
+                  >
+                    Edit CI
+                  </Button>
+                )}
 
                 {!isRetired && (
                   <Can
@@ -260,8 +274,16 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
                       ciClass: ci.ciClass,
                       ownerGroup: ci.supportGroup || ci.owner,
                     }}
-                    disableOnly
-                    tooltipText="Retiring CIs requires CMDB Manager / Admin authority."
+                    fallback={
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        leftIcon={<AlertOctagon className="w-3.5 h-3.5 text-amber-600" />}
+                        onClick={() => setOwnerRequestOpen(true)}
+                      >
+                        Request Retire / Merge
+                      </Button>
+                    }
                   >
                     <Button
                       variant="danger"
@@ -1007,6 +1029,77 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
         isOpen={retireModalOpen}
         onClose={() => setRetireModalOpen(false)}
       />
+
+      {/* CI Owner Steward Request Dialog (Item 13) */}
+      {ownerRequestOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-surface border border-border rounded-xl max-w-md w-full p-5 space-y-4 shadow-xl">
+            <h3 className="text-base font-bold text-text-default">
+              Request Steward Review ({ci.name})
+            </h3>
+            <p className="text-xs text-text-secondary">
+              CI Owners cannot execute direct merge or retire mutations. Submit a task into the Data Steward queue (Four-Eyes enforced on Production).
+            </p>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="font-semibold block mb-1">Request Action</label>
+                <select
+                  value={ownerReqType}
+                  onChange={(e) => setOwnerReqType(e.target.value as "ci_retire" | "ci_merge")}
+                  className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default"
+                >
+                  <option value="ci_retire">Request Retire CI</option>
+                  <option value="ci_merge">Request Merge CI</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Change Ticket Reference</label>
+                <input
+                  type="text"
+                  value={ownerReqChangeId}
+                  onChange={(e) => setOwnerReqChangeId(e.target.value)}
+                  className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default"
+                />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Business Justification *</label>
+                <textarea
+                  rows={3}
+                  value={ownerReqReason}
+                  onChange={(e) => setOwnerReqReason(e.target.value)}
+                  placeholder="Describe why this CI should be retired or merged..."
+                  className="w-full bg-surface border border-border rounded-md px-2.5 py-1.5 text-xs text-text-default"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="ghost" size="sm" onClick={() => setOwnerRequestOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  const res = requestCiOwnerAction({
+                    actionType: ownerReqType,
+                    ci,
+                    reason: ownerReqReason,
+                    changeRecord: ownerReqChangeId,
+                  });
+                  if (res.success) {
+                    setOwnerReqReason("");
+                    setOwnerRequestOpen(false);
+                  } else if (res.error) {
+                    showToast("error", "Validation Required", res.error);
+                  }
+                }}
+              >
+                Submit to Steward Queue
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -758,10 +758,11 @@ console.log("===================================================================
     tenantId: "CMP_1001_ZENDEV",
     groups: ["CMDB-Admins"],
   };
+  // Under D1, CMDB Admin lacks ci.attest on CIs they do not own and must use audited Override (attestation.manage)
   const adminFallbackNonOverride = authorizeAttestationAction({
     session: adminSession,
     permission: PERMISSIONS.CI_ATTEST,
-    resource: { tenantId: "CMP_1001_ZENDEV", owner: "Sarah Jenkins", ownerGroup: "CMDB-Admins" },
+    resource: { tenantId: "CMP_1001_ZENDEV", owner: "Liam Tanaka", ownerGroup: "Network-Ops" },
     targetId: "ATC-001",
     targetName: "Admin Direct Attest Attempt",
   });

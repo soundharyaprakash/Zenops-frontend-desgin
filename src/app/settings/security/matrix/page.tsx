@@ -112,27 +112,36 @@ export default function PermissionMatrixPage() {
       </div>
 
       {/* Legend */}
-      <div className="p-4 bg-surface border border-border rounded-xl text-xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4 flex-wrap">
-          <div className="flex items-center gap-1.5">
-            <span className="w-4 h-4 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
-              <Check className="w-3 h-3" />
-            </span>
-            <span className="text-secondary">Explicitly Granted</span>
+      <div className="p-4 bg-surface border border-border rounded-xl text-xs space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              <span className="w-4 h-4 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
+                <Check className="w-3 h-3" />
+              </span>
+              <span className="text-secondary">Explicitly Granted</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-500/10 text-rose-600 border border-rose-500/20">
+                SoD
+              </span>
+              <span className="text-secondary">Forbidden by Separation of Duties (SoD)</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-neutral-400 font-bold">&mdash;</span>
+              <span className="text-secondary">Not Granted (Least Privilege)</span>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-500/10 text-rose-600 border border-rose-500/20">
-              SoD
-            </span>
-            <span className="text-secondary">Forbidden by Separation of Duties (SoD)</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-neutral-400 font-bold">&mdash;</span>
-            <span className="text-secondary">Not Granted (Least Privilege)</span>
-          </div>
+          <p className="text-[11px] text-muted">
+            Separation of Duties (SoD) overrides explicit grants (e.g. CMDB Administrator is denied task.approve).
+          </p>
         </div>
-        <p className="text-[11px] text-muted">
-          Separation of Duties (SoD) policies override explicit grants (e.g. CMDB Administrator is strictly denied task.approve).
+        <p className="text-[11px] text-secondary border-t border-border/60 pt-2">
+          <strong>Admin vs Manager Role Administration Split (D4):</strong>{" "}
+          <span className="font-mono text-primary">CMDB Administrator</span> holds{" "}
+          <span className="font-mono">roles.define</span> (defines role blueprints &amp; policies) while{" "}
+          <span className="font-mono text-primary">CMDB Manager</span> holds{" "}
+          <span className="font-mono">roles.assign</span> (grants roles to users) — intentionally separated so no single role can both define and self-assign privileges.
         </p>
       </div>
     </div>

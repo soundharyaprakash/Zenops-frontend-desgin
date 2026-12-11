@@ -50,7 +50,7 @@ import {
   type LocationDeleteImpact,
   type LocationMigrationSummary,
 } from "@/lib/cmdb/locations";
-import { can } from "@/lib/rbac/policy";
+import { can, validateFourEyesApprover } from "@/lib/rbac/policy";
 import { mergeTest2Relationships } from "@/lib/cmdb/seed-test2-relationships";
 import {
   INITIAL_CIS,
@@ -233,6 +233,13 @@ interface CMDBContextType {
     requestId: string,
     reason?: string
   ) => { success: boolean; error?: string };
+  requestCiOwnerAction: (params: {
+    actionType: "ci_retire" | "ci_merge";
+    ci: CIItem;
+    reason: string;
+    changeRecord?: string;
+    mergeTargetName?: string;
+  }) => { success: boolean; request?: FourEyesApprovalRequest; error?: string };
 
   // Relationships
   addRelationship: (rel: Omit<CIRelationship, "id" | "createdAt">) => void;
@@ -2137,18 +2144,33 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     const approverId = session?.userId || "USR-DEMO";
     const approverName = session?.name || "Demo User";
+    const approverEmail = session?.email || "approver@zenops.local";
     const approverRole = String(userRole || session?.role || "CMDB Administrator");
+    const currentTenantId = resolveTenantId(activeTenant);
 
-    // Enforce Four-Eyes: same user with same role cannot approve their own request
-    const sameIdentity =
-      approverId === req.requesterId &&
-      approverName.toLowerCase() === req.requesterName.toLowerCase() &&
-      approverRole.toLowerCase() === req.requesterRole.toLowerCase();
-    if (sameIdentity) {
-      const msg =
-        "Four-eyes violation: the requester cannot approve their own request. Switch user or role first.";
-      showToast("error", "Dual Custody Blocked", msg);
-      return { success: false, error: msg };
+    // Item 8: Validate second approver via RBAC policy engine (must hold task.approve,
+    // belong to the same tenant, must NOT be the requester, and CMDB Admin is blocked by SoD).
+    const approverValidation = validateFourEyesApprover({
+      approver: {
+        id: approverId,
+        name: approverName,
+        email: approverEmail,
+        role: approverRole,
+        tenantId: resolveTenantId(session?.tenantId || currentTenantId),
+        groups: session?.groups || [],
+        services: session?.services || [],
+      },
+      requesterId: req.requesterId,
+      requesterName: req.requesterName,
+      requesterRole: req.requesterRole,
+      tenantId: currentTenantId,
+      targetName: req.targetName,
+      actionType: req.actionType,
+    });
+
+    if (!approverValidation.allowed) {
+      showToast("error", "Dual Custody Blocked", approverValidation.reason);
+      return { success: false, error: approverValidation.reason };
     }
 
     const nowIso = new Date().toISOString();
@@ -2342,6 +2364,53 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       `${req.actionLabel} for ${req.targetName} was rejected.`
     );
     return { success: true };
+  };
+
+  const requestCiOwnerAction = (params: {
+    actionType: "ci_retire" | "ci_merge";
+    ci: CIItem;
+    reason: string;
+    changeRecord?: string;
+    mergeTargetName?: string;
+  }): { success: boolean; request?: FourEyesApprovalRequest; error?: string } => {
+    const { actionType, ci, reason, changeRecord, mergeTargetName } = params;
+    if (!reason.trim()) {
+      return { success: false, error: "Justification reason is required." };
+    }
+
+    const actionLabel =
+      actionType === "ci_retire"
+        ? ci.environment === "Production"
+          ? "Production CI Retire Request (Steward + Four-Eyes)"
+          : "CI Retire Request (Data Steward Queue)"
+        : ci.environment === "Production"
+        ? "Production CI Merge Request (Steward + Four-Eyes)"
+        : "CI Merge Request (Data Steward Queue)";
+
+    const created = createApprovalRequest({
+      actionType,
+      actionLabel,
+      targetId: ci.id,
+      targetName: ci.name,
+      environment: ci.environment,
+      reason: reason.trim(),
+      changeRecord: changeRecord?.trim() || "CHG-OWNER-REQ",
+      payload: {
+        ciId: ci.id,
+        changeRecord: changeRecord?.trim() || "CHG-OWNER-REQ",
+        reason: reason.trim(),
+        mergeTargetName,
+        requestedByRole: "ci_owner",
+        stewardQueue: true,
+      },
+    });
+
+    showToast(
+      "info",
+      "Submitted to Steward Queue",
+      `${actionLabel} for ${ci.name} added to Pending Approvals.`
+    );
+    return { success: true, request: created };
   };
 
   const deleteCI = (id: string, actor = "Enterprise Admin") => {
@@ -5066,6 +5135,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         createApprovalRequest,
         approveFourEyesRequest,
         rejectFourEyesRequest,
+        requestCiOwnerAction,
         addRelationship,
         deleteRelationship,
         approveRelationship,

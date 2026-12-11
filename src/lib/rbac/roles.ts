@@ -23,11 +23,29 @@ export interface RoleDefinition {
   nextReviewDue?: string;
   isOverdue?: boolean;
   isSystem: boolean;
+  isDeprecated?: boolean;
+  deprecatedMessage?: string;
+  editableFields?: string[];
   version?: number;
   category: "CMDB Core" | "Ownership" | "ITIL Operations" | "Governance & Audit" | "Automated" | "Security & Admin";
   badgeColor?: string;
   autoGrantRule?: "ci_ownership" | "service_ownership" | null;
 }
+
+export const SERVICE_OWNER_EDITABLE_FIELDS: string[] = [
+  "serviceTier",
+  "businessCriticality",
+  "supportGroup",
+  "dependencies",
+  "relationships",
+  "description",
+  "businessOwner",
+  "technicalOwner",
+  "slaCommitment",
+  "revenuePerHour",
+  "rtoMinutes",
+  "rpoMinutes",
+];
 
 export const SYSTEM_ROLES: Record<string, RoleDefinition> = {
   cmdb_manager: {
@@ -192,6 +210,7 @@ export const SYSTEM_ROLES: Record<string, RoleDefinition> = {
       PERMISSIONS.SERVICE_REVENUE_VIEW,
       PERMISSIONS.LOCATION_VIEW,
     ],
+    editableFields: SERVICE_OWNER_EDITABLE_FIELDS,
     scopeRule: SCOPE_POLICIES.SERVICE_OWNED,
     owner: "Priya Sharma",
     ownerBackup: "Enterprise Architect Lead",
@@ -329,7 +348,6 @@ export const SYSTEM_ROLES: Record<string, RoleDefinition> = {
     permissions: [
       PERMISSIONS.DASHBOARD_VIEW,
       PERMISSIONS.SERVICE_REVENUE_VIEW,
-      PERMISSIONS.LOCATION_VIEW,
     ],
     scopeRule: SCOPE_POLICIES.WHOLE_TENANT,
     owner: "Robert Langdon",
@@ -348,10 +366,9 @@ export const SYSTEM_ROLES: Record<string, RoleDefinition> = {
   integration_service_account: {
     key: "integration_service_account",
     name: "Integration Service Account",
-    description: "Non-human connector credential. Writes discovery payloads to staging only. Banned from UI interactive login.",
+    description: "Non-human connector writer credential. Writes discovery payloads to staging only (connector-scoped). Banned from UI interactive login and live CI access.",
     permissions: [
       PERMISSIONS.STAGING_WRITE,
-      PERMISSIONS.CI_VIEW, // Read-only for deduplication check
     ],
     scopeRule: SCOPE_POLICIES.CONNECTOR_STAGING,
     owner: "Devon Brooks",
@@ -364,6 +381,52 @@ export const SYSTEM_ROLES: Record<string, RoleDefinition> = {
     isSystem: true,
     category: "Automated",
     badgeColor: "bg-neutral-500/10 text-neutral-600 border-neutral-500/20",
+    autoGrantRule: null,
+  },
+
+  integration_reader_service_account: {
+    key: "integration_reader_service_account",
+    name: "Integration Reader Service Account",
+    description: "Non-human read-only credential for Incident & Change ITSM integrations. Permits CI lookup (ci.view) only with IP allow-list and 90-day rotation.",
+    permissions: [
+      PERMISSIONS.CI_VIEW,
+    ],
+    scopeRule: SCOPE_POLICIES.WHOLE_TENANT,
+    owner: "ITSM Integrations Lead",
+    ownerBackup: "Platform Security Lead",
+    reviewDate: "90-day rotation",
+    reviewCadence: "Quarterly",
+    lastReviewed: "2026-10-15",
+    nextReviewDue: "2027-01-15",
+    isOverdue: false,
+    isSystem: true,
+    category: "Automated",
+    badgeColor: "bg-slate-500/10 text-slate-600 border-slate-500/20",
+    autoGrantRule: null,
+  },
+
+  legacy_editor: {
+    key: "legacy_editor",
+    name: "Legacy Editor (Deprecated)",
+    description: "Deprecated compatibility role for legacy 'Editor' accounts (ci.view, ci.edit, location.view; no merge/retire/approve). Migrate to Data Steward or CI Owner.",
+    permissions: [
+      PERMISSIONS.CI_VIEW,
+      PERMISSIONS.CI_EDIT,
+      PERMISSIONS.LOCATION_VIEW,
+    ],
+    scopeRule: SCOPE_POLICIES.WHOLE_TENANT,
+    owner: "David Chen",
+    ownerBackup: "Sarah Jenkins",
+    reviewDate: "2026-12-01",
+    reviewCadence: "Quarterly",
+    lastReviewed: "2026-09-01",
+    nextReviewDue: "2026-12-01",
+    isOverdue: true,
+    isSystem: true,
+    isDeprecated: true,
+    deprecatedMessage: "Deprecated, migrate to Data Steward or CI Owner",
+    category: "CMDB Core",
+    badgeColor: "bg-amber-500/10 text-amber-600 border-amber-500/20",
     autoGrantRule: null,
   },
 
@@ -428,7 +491,33 @@ export function getAllRoles(): Record<string, RoleDefinition> {
   return { ...SYSTEM_ROLES, ..._inMemoryCustomRoles };
 }
 
+export function assertRoleEditable(roleKey: string): void {
+  if (SYSTEM_ROLES[roleKey]) {
+    throw new Error(
+      `System role '${SYSTEM_ROLES[roleKey].name}' (${roleKey}) is immutable and cannot be edited directly. Clone it into a new custom role instead.`
+    );
+  }
+}
+
+export function isRoleReviewOverdue(role: Pick<RoleDefinition, "nextReviewDue" | "isOverdue">, nowMs = Date.now()): boolean {
+  if (role.isOverdue) return true;
+  if (!role.nextReviewDue) return false;
+  const due = new Date(role.nextReviewDue).getTime();
+  return !Number.isNaN(due) && due < nowMs;
+}
+
+export function findLegacyEditorUsers<T extends { role?: string; roles?: string[]; roleKey?: string }>(users: T[]): T[] {
+  return users.filter((u) => {
+    const candidates = [u.role, u.roleKey, ...(u.roles || [])].filter(Boolean) as string[];
+    return candidates.some((r) => {
+      const clean = r.trim().toLowerCase();
+      return clean === "editor" || clean === "legacy_editor" || clean.includes("legacy editor");
+    });
+  });
+}
+
 export function saveCustomRole(role: RoleDefinition): void {
+  assertRoleEditable(role.key);
   _inMemoryCustomRoles[role.key] = { ...role, isSystem: false };
   if (typeof window === "undefined") return;
   const existing = safeGetJson<Record<string, RoleDefinition>>(
@@ -464,8 +553,15 @@ export function normalizeRoleKey(roleString: string): string {
   if (clean.includes("auditor")) return "auditor";
   if (clean.includes("executive") || clean.includes("report")) return "executive";
   if (clean.includes("break")) return "break_glass_admin";
+  if (
+    clean.includes("integration_reader") ||
+    clean.includes("integration reader") ||
+    (clean.includes("reader") && clean.includes("service account"))
+  ) {
+    return "integration_reader_service_account";
+  }
   if (clean.includes("service account") || clean.includes("integration")) return "integration_service_account";
-  if (clean.includes("editor")) return "data_steward";
+  if (clean.includes("editor")) return "legacy_editor";
   if (clean.includes("viewer")) return "service_desk_agent";
 
   return clean;

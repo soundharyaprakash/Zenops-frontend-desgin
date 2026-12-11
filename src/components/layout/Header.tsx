@@ -30,6 +30,8 @@ import { useLocationFilter } from "@/lib/location/location-context";
 import { LocationPicker } from "@/components/locations/LocationPicker";
 import { CurrencySelector } from "@/components/currency/CurrencySelector";
 import { campaignStats, computeEffectiveCampaignStatus } from "@/lib/attestation/selectors";
+import { usePermission } from "@/components/rbac/usePermission";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { cn } from "@/lib/utils";
 
 interface HeaderProps {
@@ -83,6 +85,7 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
     selectedLocationIds,
     setSelectedLocationIds,
   } = useLocationFilter();
+  const { allowed: canViewLocations } = usePermission(PERMISSIONS.LOCATION_VIEW);
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [tenantOpen, setTenantOpen] = useState(false);
@@ -213,12 +216,14 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
           </div>
 
           {/* Global Location Switcher */}
-          <LocationPicker
-            variant="header"
-            tree={locationTree}
-            selectedIds={selectedLocationIds}
-            onChange={setSelectedLocationIds}
-          />
+          {canViewLocations && (
+            <LocationPicker
+              variant="header"
+              tree={locationTree}
+              selectedIds={selectedLocationIds}
+              onChange={setSelectedLocationIds}
+            />
+          )}
 
           {/* Global Display Currency Switcher */}
           <CurrencySelector compactTrigger />

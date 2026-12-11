@@ -30,13 +30,14 @@
  * 26. Every change to an administrator role raises a visible high/critical security alert
  */
 
-import { can, resolveEffectiveRoles, validateRoleAssignment, detectUserSodConflicts, RbacConfig } from "../lib/rbac/policy";
+import { can, resolveEffectiveRoles, validateRoleAssignment, detectUserSodConflicts, validateFourEyesApprover, RbacConfig } from "../lib/rbac/policy";
 import { PERMISSIONS } from "../lib/rbac/permissions";
-import { AccessAuditService } from "../lib/rbac/audit";
+import { AccessAuditService, isBreakGlassAlertOverdue } from "../lib/rbac/audit";
 import { TemporaryAccessService, TemporaryAccessException } from "../lib/rbac/temporary-access";
 import { GroupMappingService } from "../lib/rbac/group-mapping";
-import { UserContext, ResourceContext, ScopeRule, isResourceInScope, SCOPE_POLICIES } from "../lib/rbac/scope";
-import { saveCustomRole, getAllRoles } from "../lib/rbac/roles";
+import { UserContext, ResourceContext, ScopeRule, isResourceInScope, SCOPE_POLICIES, isAuditEntryVisibleToUser } from "../lib/rbac/scope";
+import { saveCustomRole, getAllRoles, normalizeRoleKey, findLegacyEditorUsers, SYSTEM_ROLES } from "../lib/rbac/roles";
+import { ServiceAccountService } from "../lib/rbac/service-accounts";
 import { RoleHoldersService } from "../lib/rbac/role-holders";
 import { canApproveRule } from "../lib/rbac-lite";
 
@@ -956,17 +957,11 @@ export function runRbacTests(): { total: number; passed: number; failed: number;
   );
 
   // -------------------------------------------------------------------------
-  // Scenario 30: Matrix vs runtime consistency — ci.attest never auto-granted
+  // Scenario 30: Decision D1 — Auto-granted owners KEEP ci.attest + SoD prevents self-approval
   // -------------------------------------------------------------------------
-  const allRolesMap = getAllRoles();
-  const nonOwnerAdminWithGroupAndService: UserContext = {
+  const autoOwnerUser: UserContext = {
     ...adminUser,
-    groups: ["CMDB-Admins", "DBA-Admins", "SRE-Team"],
-    services: ["Payment Processing"],
-  };
-  const nonOwnerStewardWithGroupAndService: UserContext = {
-    ...stewardUser,
-    groups: ["CMDB-Stewards", "DBA-Admins"],
+    groups: ["SRE-Team"],
     services: ["Payment Processing"],
   };
   const matchingOwnedCI: ResourceContext = {
@@ -975,28 +970,18 @@ export function runRbacTests(): { total: number; passed: number; failed: number;
     ownerGroup: "SRE-Team",
     service: "Payment Processing",
   };
-  const rolesWithoutMatrixAttest = [
-    nonOwnerAdminWithGroupAndService,
-    managerUser,
-    nonOwnerStewardWithGroupAndService,
-    auditorUser,
-  ];
-  const matrixAttestMismatch = rolesWithoutMatrixAttest.some((u) => {
-    const roleKey = Object.keys(allRolesMap).find(
-      (k) => allRolesMap[k].name === u.role || k === u.role
-    );
-    const inMatrix = roleKey ? allRolesMap[roleKey].permissions.includes(PERMISSIONS.CI_ATTEST) : false;
-    const runtimeNoRes = can(u, PERMISSIONS.CI_ATTEST).allowed;
-    const runtimeWithRes = can(u, PERMISSIONS.CI_ATTEST, matchingOwnedCI).allowed;
-    return inMatrix !== runtimeNoRes || inMatrix !== runtimeWithRes;
-  });
-  const nonAttestAutoGrantPreserved = can(nonOwnerAdminWithGroupAndService, PERMISSIONS.CI_EDIT, matchingOwnedCI).allowed;
+  const autoGrantAttestAllowed = can(autoOwnerUser, PERMISSIONS.CI_ATTEST, matchingOwnedCI).allowed;
+  const selfApproveAttestBlocked = !can(dbaCiOwner, PERMISSIONS.ATTESTATION_APPROVE, {
+    ...sampleCI,
+    submittedBy: dbaCiOwner.name,
+  }).allowed;
+  const nonAttestAutoGrantPreserved = can(autoOwnerUser, PERMISSIONS.CI_EDIT, matchingOwnedCI).allowed;
 
   record(
     30,
-    "Permission Matrix matches runtime for ci.attest across non-owner roles even with owner groups/services",
-    !matrixAttestMismatch && nonAttestAutoGrantPreserved,
-    `Mismatch: ${matrixAttestMismatch}, Non-attest auto-grant ci.edit preserved: ${nonAttestAutoGrantPreserved}`
+    "D1: Auto-granted CI/Service Owners keep ci.attest for owned CIs, while SoD blocks self-approval",
+    autoGrantAttestAllowed && selfApproveAttestBlocked && nonAttestAutoGrantPreserved,
+    `Auto-grant ci.attest=${autoGrantAttestAllowed}, Self-approve blocked=${selfApproveAttestBlocked}, ci.edit preserved=${nonAttestAutoGrantPreserved}`
   );
 
   // -------------------------------------------------------------------------
@@ -1035,6 +1020,7 @@ export function runRbacTests(): { total: number; passed: number; failed: number;
     tenantId: "tenant-acme",
     groups: ["Database Administration (DBA)"],
   };
+  const allRolesMap = getAllRoles();
   const sgmRoleDef = allRolesMap["support_group_manager"];
   const sgmInGroupCI: ResourceContext = {
     id: "ci-dba-sgm",
@@ -1108,6 +1094,283 @@ export function runRbacTests(): { total: number; passed: number; failed: number;
     "Scoped ci.attest enforces ownerGroup/owner/service boundaries and allows active delegate",
     s33Passed,
     `CI Owner foreign blocked: ${!can(dbaCiOwner, PERMISSIONS.CI_ATTEST, networkCI).allowed}, Delegate allowed: ${can(dbaCiOwner, PERMISSIONS.CI_ATTEST, delegatedCI).allowed}, Service match: ${can(svcOwnerUser, PERMISSIONS.CI_ATTEST, serviceMatchedCI).allowed}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 34: Decision D3 (Item 10) — Executive ONLY allows dashboard.view & service.revenue.view
+  // -------------------------------------------------------------------------
+  const execPermChecks = Object.values(PERMISSIONS).map((perm) => ({
+    perm,
+    allowed: can(executiveUser, perm, { tenantId: executiveUser.tenantId }).allowed,
+  }));
+  const execAllowedPerms = execPermChecks.filter((c) => c.allowed).map((c) => c.perm).sort();
+  const execExactMatch =
+    execAllowedPerms.length === 2 &&
+    execAllowedPerms[0] === PERMISSIONS.DASHBOARD_VIEW &&
+    execAllowedPerms[1] === PERMISSIONS.SERVICE_REVENUE_VIEW &&
+    !SYSTEM_ROLES.executive.permissions.includes(PERMISSIONS.LOCATION_VIEW);
+
+  record(
+    34,
+    "D3: Executive role is strictly allowed ONLY dashboard.view and service.revenue.view (no location.view)",
+    execExactMatch,
+    `Allowed perms: [${execAllowedPerms.join(", ")}]`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 35: Decision D2 (Item 9) — Legacy 'Editor' maps to deprecated legacy_editor
+  // -------------------------------------------------------------------------
+  const editorKey = normalizeRoleKey("Editor");
+  const legacyEditorUser: UserContext = {
+    id: "usr-leg-editor",
+    name: "Legacy Editor User",
+    email: "legacy.editor@zenops.local",
+    role: "Editor",
+    tenantId: "tenant-acme",
+  };
+  const legCanEdit = can(legacyEditorUser, PERMISSIONS.CI_EDIT, sampleCI).allowed;
+  const legNoMerge = !can(legacyEditorUser, PERMISSIONS.CI_MERGE, sampleCI).allowed;
+  const legNoApprove = !can(legacyEditorUser, PERMISSIONS.TASK_APPROVE, sampleCI).allowed;
+  const legacyFound = findLegacyEditorUsers([legacyEditorUser, serviceDeskUser]);
+
+  record(
+    35,
+    "D2: 'Editor' maps to deprecated legacy_editor (no merge/retire/approve) + migration helper",
+    editorKey === "legacy_editor" &&
+      Boolean(SYSTEM_ROLES.legacy_editor?.isDeprecated) &&
+      legCanEdit &&
+      legNoMerge &&
+      legNoApprove &&
+      legacyFound.length === 1,
+    `Mapped: ${editorKey}, legCanEdit=${legCanEdit}, noMerge=${legNoMerge}, noApprove=${legNoApprove}, found=${legacyFound.length}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 36: Item 5 — Service Owner field-level editableFields restriction
+  // -------------------------------------------------------------------------
+  const svcEditAllowedField = can(
+    svcOwnerUser,
+    PERMISSIONS.CI_EDIT,
+    { ...serviceMatchedCI, field: "businessCriticality" },
+    { field: "businessCriticality" }
+  ).allowed;
+  const svcEditBlockedField = !can(
+    svcOwnerUser,
+    PERMISSIONS.CI_EDIT,
+    { ...serviceMatchedCI, field: "ip_address" },
+    { field: "ip_address" }
+  ).allowed;
+
+  record(
+    36,
+    "Item 5: Service Owner ci.edit allows service fields (businessCriticality) & blocks infrastructure fields (ip_address)",
+    svcEditAllowedField && svcEditBlockedField,
+    `Allowed(businessCriticality)=${svcEditAllowedField}, Blocked(ip_address)=${svcEditBlockedField}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 37: Item 4 — Scope audit.view by role category & ownership
+  // -------------------------------------------------------------------------
+  const changeMgr: UserContext = {
+    id: "usr-chg-01",
+    name: "Rachel Torres",
+    email: "change.manager@zenops.local",
+    role: "Change Manager",
+    tenantId: "tenant-acme",
+  };
+  const discAdmin: UserContext = {
+    id: "usr-disc-01",
+    name: "Marcus Vance",
+    email: "discovery.admin@zenops.local",
+    role: "Discovery Admin",
+    tenantId: "tenant-acme",
+  };
+  const changeScopeOk =
+    isAuditEntryVisibleToUser(changeMgr, ["change_manager"], { tenantId: "tenant-acme", category: "change" }) &&
+    !isAuditEntryVisibleToUser(changeMgr, ["change_manager"], { tenantId: "tenant-acme", category: "discovery" });
+  const discoveryScopeOk =
+    isAuditEntryVisibleToUser(discAdmin, ["discovery_admin"], { tenantId: "tenant-acme", category: "discovery" }) &&
+    !isAuditEntryVisibleToUser(discAdmin, ["discovery_admin"], { tenantId: "tenant-acme", category: "rbac" });
+  const ownerScopeOk =
+    isAuditEntryVisibleToUser(dbaCiOwner, ["ci_owner"], {
+      tenantId: "tenant-acme",
+      category: "ci",
+      ownerGroup: "DBA-Team",
+    }) &&
+    !isAuditEntryVisibleToUser(dbaCiOwner, ["ci_owner"], {
+      tenantId: "tenant-acme",
+      category: "ci",
+      ownerGroup: "Network-Ops",
+    });
+
+  record(
+    37,
+    "Item 4: audit.view scopes Change Manager (change), Discovery Admin (discovery), and CI Owner (owned only)",
+    changeScopeOk && discoveryScopeOk && ownerScopeOk,
+    `change=${changeScopeOk}, discovery=${discoveryScopeOk}, owner=${ownerScopeOk}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 38: Item 6 — Split Integration Writer vs Reader Service Accounts + IP Allow-List
+  // -------------------------------------------------------------------------
+  const writerSa: UserContext = {
+    id: "SA-AWS-01",
+    name: "svc-discovery-aws",
+    email: "svc-discovery-aws@svc.zenops.local",
+    role: "integration_service_account",
+    tenantId: "CMP_1001_ZENDEV",
+    isServiceAccount: true,
+    connectorId: "SRC-101",
+  };
+  const readerSa: UserContext = {
+    id: "SA-ITSM-READ-05",
+    name: "svc-itsm-readonly",
+    email: "svc-itsm-readonly@svc.zenops.local",
+    role: "integration_reader_service_account",
+    tenantId: "CMP_1001_ZENDEV",
+    isServiceAccount: true,
+    connectorId: "SRC-ITSM-READ",
+  };
+  const writerOnlyStaging =
+    can(writerSa, PERMISSIONS.STAGING_WRITE, { tenantId: "CMP_1001_ZENDEV", connectorId: "SRC-101" }).allowed &&
+    !can(writerSa, PERMISSIONS.CI_VIEW, { tenantId: "CMP_1001_ZENDEV" }).allowed;
+  const readerOnlyCiView =
+    can(readerSa, PERMISSIONS.CI_VIEW, { tenantId: "CMP_1001_ZENDEV" }).allowed &&
+    !can(readerSa, PERMISSIONS.STAGING_WRITE, { tenantId: "CMP_1001_ZENDEV" }).allowed;
+  const allowedIpCheck = ServiceAccountService.enforceServiceAccountAccess("SA-AWS-01", "10.120.5.12").allowed;
+  const rogueIpCheck = !ServiceAccountService.enforceServiceAccountAccess("SA-AWS-01", "203.0.113.99").allowed;
+  const ipAlertRaised = AccessAuditService.getAlerts().some(
+    (a) => a.type === "service_account_anomaly" && a.actor === "svc-discovery-aws"
+  );
+
+  record(
+    38,
+    "Item 6: Split Integration Writer (staging.write) vs Reader (ci.view) + IP allow-list anomaly alert",
+    writerOnlyStaging && readerOnlyCiView && allowedIpCheck && rogueIpCheck && ipAlertRaised,
+    `writerOnly=${writerOnlyStaging}, readerOnly=${readerOnlyCiView}, okIP=${allowedIpCheck}, badIPBlocked=${rogueIpCheck}, alert=${ipAlertRaised}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 39: Item 8 — Four-Eyes second approver validation
+  // -------------------------------------------------------------------------
+  const selfApproveCheck = validateFourEyesApprover({
+    approver: stewardUser,
+    requesterId: stewardUser.id,
+    requesterName: stewardUser.name,
+    tenantId: stewardUser.tenantId,
+    targetName: "prod-api-01",
+  });
+  const adminApproveCheck = validateFourEyesApprover({
+    approver: adminUser,
+    requesterId: stewardUser.id,
+    requesterName: stewardUser.name,
+    tenantId: stewardUser.tenantId,
+    targetName: "prod-api-01",
+  });
+  const validSecondApprover = validateFourEyesApprover({
+    approver: managerUser,
+    requesterId: stewardUser.id,
+    requesterName: stewardUser.name,
+    tenantId: managerUser.tenantId,
+    targetName: "prod-api-01",
+  });
+
+  record(
+    39,
+    "Item 8: Four-Eyes rejects self-approver and CMDB Admin (SOD_VIOLATION_BLOCKED), accepts valid CMDB Manager",
+    !selfApproveCheck.allowed &&
+      selfApproveCheck.ruleId === "SOD_VIOLATION_BLOCKED" &&
+      !adminApproveCheck.allowed &&
+      adminApproveCheck.ruleId === "SOD_VIOLATION_BLOCKED" &&
+      validSecondApprover.allowed,
+    `self=${selfApproveCheck.ruleId}, admin=${adminApproveCheck.ruleId}, mgr=${validSecondApprover.allowed}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 40: Items 2 & 11 — Uncapped Audit Log, Render audit:false, Break-Glass 24h SLA + Bulk Alert
+  // -------------------------------------------------------------------------
+  const countBeforeRender = AccessAuditService.getLog().length;
+  can(serviceDeskUser, PERMISSIONS.CI_EDIT, sampleCI, { audit: false });
+  const countAfterRender = AccessAuditService.getLog().length;
+  for (let i = 0; i < 1015; i += 1) {
+    AccessAuditService.append({
+      actorId: "bulk-test",
+      actorEmail: "bulk-test@zenops.local",
+      actorName: "Bulk Test",
+      actorRole: "Auditor",
+      permission: PERMISSIONS.CI_VIEW,
+      tenantId: "tenant-acme",
+      allowed: true,
+      reason: `Uncapped log test entry ${i}`,
+    });
+  }
+  const uncappedCount = AccessAuditService.getLog().length;
+  const bulkAlert = AccessAuditService.recordBulkMutationAlert({
+    actor: "priya.sharma@gmail.com",
+    count: 15,
+    action: "retire",
+    tenantId: "tenant-acme",
+  });
+  const bgOverdueSample = AccessAuditService.getAlerts().find((a) => a.id === "ALT-9001");
+  const bgIsOverdue = bgOverdueSample ? isBreakGlassAlertOverdue(bgOverdueSample) : false;
+  const bgSelfResolveBlocked = !AccessAuditService.resolveAlert(
+    "ALT-9001",
+    "breakglass@zenops.io",
+    "Self-review"
+  ).success;
+
+  record(
+    40,
+    "Items 2 & 11: Uncapped audit log (>1000), render audit:false silent, bulk alert & Break-Glass 24h SLA",
+    countBeforeRender === countAfterRender &&
+      uncappedCount > 1000 &&
+      Boolean(bulkAlert) &&
+      bgIsOverdue &&
+      bgSelfResolveBlocked,
+    `renderSilent=${countBeforeRender === countAfterRender}, logCount=${uncappedCount}, bulkAlert=${Boolean(bulkAlert)}, bgOverdue=${bgIsOverdue}, bgSelfBlocked=${bgSelfResolveBlocked}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 41: Rollout Mode Safety (audit-only logs bypass while cross-tenant 404 remains enforced)
+  // -------------------------------------------------------------------------
+  RbacConfig.setMode("audit-only", {
+    reason: "Unit test audit-only rollout safety check",
+    secondApprover: "David Chen",
+    durationHours: 1,
+    actor: adminUser,
+  });
+  const auditOnlySameTenant = can(serviceDeskUser, PERMISSIONS.CI_EDIT, sampleCI, { audit: true });
+  const auditOnlyCrossTenant = can(serviceDeskUser, PERMISSIONS.CI_VIEW, {
+    ...sampleCI,
+    tenantId: "tenant-foreign",
+  });
+  RbacConfig.setMode("enforce");
+
+  record(
+    41,
+    "Rollout safety: audit-only allows same-tenant bypass with log while enforcing cross-tenant 404",
+    auditOnlySameTenant.allowed === true &&
+      auditOnlySameTenant.isAuditOnlyBypass === true &&
+      auditOnlyCrossTenant.allowed === false &&
+      auditOnlyCrossTenant.notFound === true,
+    `auditBypass=${auditOnlySameTenant.isAuditOnlyBypass}, crossTenantNotFound=${auditOnlyCrossTenant.notFound}`
+  );
+
+  // -------------------------------------------------------------------------
+  // Scenario 42: Frontend System Role Immutability (saveCustomRole rejects editing SYSTEM_ROLES)
+  // -------------------------------------------------------------------------
+  let sysRoleMutationBlocked = false;
+  try {
+    saveCustomRole({ ...SYSTEM_ROLES.cmdb_manager, isSystem: false });
+  } catch {
+    sysRoleMutationBlocked = true;
+  }
+
+  record(
+    42,
+    "System role immutability: saveCustomRole blocks direct modification of SYSTEM_ROLES",
+    sysRoleMutationBlocked,
+    `sysRoleMutationBlocked=${sysRoleMutationBlocked}`
   );
 
   const passed = results.filter((r) => r.passed).length;

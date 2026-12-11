@@ -14,7 +14,7 @@
  */
 
 import { PermissionKey, PERMISSIONS } from "./permissions";
-import { UserContext, ResourceContext, isResourceInScope } from "./scope";
+import { AuditCategory, UserContext, ResourceContext, isResourceInScope } from "./scope";
 import { getAllRoles, normalizeRoleKey, RoleDefinition } from "./roles";
 import { SOD_RULES } from "./rules";
 import { TemporaryAccessService } from "./temporary-access";
@@ -199,16 +199,13 @@ export function resolveEffectiveRoles(user: UserContext, resource?: ResourceCont
     });
   }
 
-  // 3. Auto-granted roles: CI Owner
-  // Never grant ci.attest via auto-grant: ci.attest must match explicit role assignments only
-  const grantAutoRoleWithoutAttest = (roleKey: string) => {
+  // 3. Auto-granted roles: CI Owner / Service Owner (D1: retains ci.attest for owned CIs/services)
+  // Separation of Duties `attestation_submitter_cannot_approve` prevents self-approval.
+  const grantAutoRole = (roleKey: string) => {
     if (effectiveRoleMap.has(roleKey)) return;
     const baseRole = allRoles[roleKey];
     if (!baseRole) return;
-    effectiveRoleMap.set(roleKey, {
-      ...baseRole,
-      permissions: baseRole.permissions.filter((p) => p !== PERMISSIONS.CI_ATTEST),
-    });
+    effectiveRoleMap.set(roleKey, baseRole);
   };
 
   // If the user's groups match the resource owner_group or user is assigned owner
@@ -225,7 +222,7 @@ export function resolveEffectiveRoles(user: UserContext, resource?: ResourceCont
       ));
 
     if (isCiOwner) {
-      grantAutoRoleWithoutAttest("ci_owner");
+      grantAutoRole("ci_owner");
     }
 
     // Auto-granted roles: Service Owner
@@ -235,7 +232,7 @@ export function resolveEffectiveRoles(user: UserContext, resource?: ResourceCont
       resourceService && userServices.some((s) => s.toLowerCase() === resourceService.toLowerCase());
 
     if (isServiceOwner) {
-      grantAutoRoleWithoutAttest("service_owner");
+      grantAutoRole("service_owner");
     }
   } else {
     // If no specific resource passed, check if user has any owner groups in their profile
@@ -244,10 +241,10 @@ export function resolveEffectiveRoles(user: UserContext, resource?: ResourceCont
       g.toLowerCase().includes("owner") || g.toLowerCase().includes("dba") || g.toLowerCase().includes("admin")
     );
     if (hasOwnerGroup) {
-      grantAutoRoleWithoutAttest("ci_owner");
+      grantAutoRole("ci_owner");
     }
     if (user.services && user.services.length > 0) {
-      grantAutoRoleWithoutAttest("service_owner");
+      grantAutoRole("service_owner");
     }
   }
 
@@ -266,22 +263,43 @@ export function resolveEffectiveRoles(user: UserContext, resource?: ResourceCont
   return Array.from(effectiveRoleMap.values());
 }
 
+export interface CanOptions {
+  /** Set false for UI render checks (usePermission / <Can>) so render cycles never pollute audit logs. */
+  audit?: boolean;
+  /** Optional field name being mutated (for Service Owner field-level allow-list enforcement). */
+  field?: string;
+  /** Optional client/connector IP for logging/anomaly attribution. */
+  ipAddress?: string;
+  /** Optional explicit audit category. */
+  category?: AuditCategory;
+  /** Optional before/after snapshots captured by mutations. */
+  oldValue?: unknown;
+  newValue?: unknown;
+}
+
 /**
  * Evaluates whether an action is permitted under the least-privilege policy layer
  */
 export function can(
   user: UserContext | null | undefined,
   permission: PermissionKey,
-  resource?: ResourceContext
+  resource?: ResourceContext,
+  options?: CanOptions
 ): PolicyDecision {
+  const shouldAudit = options?.audit !== false;
+  const targetField = options?.field ?? resource?.field;
+
   // If no user is logged in, deny immediately
   if (!user) {
     return logAndReturn({
       allowed: false,
       reason: "Unauthenticated request: Active user context is missing.",
+      ruleId: "UNAUTHENTICATED",
       user: { id: "anonymous", name: "Anonymous", email: "anonymous@zenops.local", role: "none", tenantId: "" },
       permission,
       resource,
+      audit: shouldAudit,
+      category: options?.category,
     });
   }
 
@@ -291,10 +309,13 @@ export function can(
       return logAndReturn({
         allowed: false,
         notFound: true,
+        ruleId: "TENANT_ISOLATION_404",
         reason: "Tenant boundary isolation: Target resource does not exist in your tenant.",
         user,
         permission,
         resource,
+        audit: shouldAudit,
+        category: options?.category,
       });
     }
 
@@ -302,10 +323,13 @@ export function can(
       return logAndReturn({
         allowed: false,
         notFound: true,
+        ruleId: "TENANT_ISOLATION_404",
         reason: "Tenant boundary isolation: Target resource does not exist in your tenant.",
         user,
         permission,
         resource,
+        audit: shouldAudit,
+        category: options?.category,
       });
     }
   }
@@ -322,10 +346,13 @@ export function can(
   ) {
     return logAndReturn({
       allowed: false,
+      ruleId: "EXECUTIVE_READ_ONLY",
       reason: "Executive role has visibility into high-level dashboard KPIs only; individual CI records and write actions are restricted.",
       user,
       permission,
       resource,
+      audit: shouldAudit,
+      category: options?.category,
     });
   }
 
@@ -339,34 +366,72 @@ export function can(
     const roleNames = effectiveRoles.map((r) => r.name).join(", ") || user.role;
     return logAndReturn({
       allowed: false,
+      ruleId: "PERMISSION_NOT_GRANTED",
       reason: `Permission '${permission}' is not granted to role(s) [${roleNames}].`,
       user,
       permission,
       resource,
+      audit: shouldAudit,
+      category: options?.category,
     });
   }
 
-  // STEP 5: Check Resource Scope for roles that possess the permission
+  // STEP 5: Check Resource Scope (and optional field-level allow-list) for roles that possess the permission
   let matchingRole: RoleDefinition | null = null;
   let scopeDenialReason = "";
+  let fieldRestrictedReason = "";
+
+  const primaryRoleKey = normalizeRoleKey(user.role);
+  const explicitRolesSet = new Set<string>([
+    primaryRoleKey,
+    ...(user.roles || []).map((r) => normalizeRoleKey(r)),
+  ]);
+  const isPureServiceOwner =
+    explicitRolesSet.has("service_owner") &&
+    !explicitRolesSet.has("cmdb_admin") &&
+    !explicitRolesSet.has("data_steward") &&
+    !explicitRolesSet.has("ci_owner") &&
+    !explicitRolesSet.has("break_glass_admin");
 
   for (const role of rolesWithPermission) {
     const scopeCheck = isResourceInScope(user, role.scopeRule, resource);
-    if (scopeCheck.inScope) {
-      matchingRole = role;
-      break;
-    } else {
+    if (!scopeCheck.inScope) {
       scopeDenialReason = scopeCheck.reason || "Out of scoped boundary.";
+      continue;
     }
+
+    const applicableEditableFields =
+      role.editableFields && role.editableFields.length > 0
+        ? role.editableFields
+        : isPureServiceOwner
+        ? getAllRoles()["service_owner"]?.editableFields
+        : undefined;
+
+    if (
+      permission === PERMISSIONS.CI_EDIT &&
+      targetField &&
+      applicableEditableFields &&
+      applicableEditableFields.length > 0 &&
+      !applicableEditableFields.includes(targetField)
+    ) {
+      fieldRestrictedReason = `Field '${targetField}' is locked for ${role.name}. Editable service fields: [${applicableEditableFields.join(", ")}].`;
+      continue;
+    }
+
+    matchingRole = role;
+    break;
   }
 
   if (!matchingRole) {
     return logAndReturn({
       allowed: false,
-      reason: `Action blocked by role scope constraints: ${scopeDenialReason}`,
+      ruleId: fieldRestrictedReason ? "FIELD_LEVEL_RESTRICTED" : "SCOPE_DENIED",
+      reason: fieldRestrictedReason || `Action blocked by role scope constraints: ${scopeDenialReason}`,
       user,
       permission,
       resource,
+      audit: shouldAudit,
+      category: options?.category,
     });
   }
 
@@ -380,22 +445,30 @@ export function can(
     if (sodResult.blocked) {
       return logAndReturn({
         allowed: false,
+        ruleId: sodRule.id,
         reason: sodResult.reason || `Blocked by Separation of Duties policy (${sodRule.name})`,
         auditFlag: sodResult.auditFlag || "SOD_BLOCKED",
         user,
         permission,
         resource,
+        audit: shouldAudit,
+        category: options?.category,
       });
     }
     if (sodResult.requiresSecondApprover) {
       return logAndReturn({
         allowed: true, // permitted, but flagged for dual-custody
+        ruleId: sodRule.id,
         requiresSecondApprover: true,
         reason: sodResult.reason || "Dual custody required for high-risk production action.",
         auditFlag: sodResult.auditFlag,
         user,
         permission,
         resource,
+        audit: shouldAudit,
+        category: options?.category,
+        oldValue: options?.oldValue,
+        newValue: options?.newValue,
       });
     }
   }
@@ -403,12 +476,17 @@ export function can(
   // STEP 7: Permission Granted
   return logAndReturn({
     allowed: true,
+    ruleId: "ALLOW_IN_SCOPE",
     reason: `Granted by role '${matchingRole.name}' within scope (${matchingRole.scopeRule.description})`,
     matchedRole: matchingRole.name,
     auditFlag: activeAuditFlag,
     user,
     permission,
     resource,
+    audit: shouldAudit,
+    category: options?.category,
+    oldValue: options?.oldValue,
+    newValue: options?.newValue,
   });
 }
 
@@ -425,6 +503,11 @@ function logAndReturn(params: {
   requiresSecondApprover?: boolean;
   auditFlag?: string;
   matchedRole?: string;
+  ruleId?: string;
+  audit?: boolean;
+  category?: AuditCategory;
+  oldValue?: unknown;
+  newValue?: unknown;
 }): PolicyDecision {
   const currentMode = RbacConfig.getMode();
   let finalAllowed = params.allowed;
@@ -437,28 +520,40 @@ function logAndReturn(params: {
     isAuditOnlyBypass = true;
   }
 
-  // Write immutable audit log record
-  AccessAuditService.append({
-    actorId: params.user.id,
-    actorEmail: params.user.email,
-    actorName: params.user.name,
-    actorRole: params.user.role,
-    permission: params.permission,
-    resourceId: params.resource?.id,
-    resourceName: params.resource?.name,
-    tenantId: params.user.tenantId,
-    allowed: finalAllowed,
-    reason: isAuditOnlyBypass
-      ? `[AUDIT-ONLY MODE BYPASS] Would be denied: ${params.reason}`
-      : params.reason,
-    auditFlag: params.auditFlag,
-    requiresSecondApprover: params.requiresSecondApprover,
-    metadata: {
-      mode: currentMode,
-      matchedRole: params.matchedRole,
-      resourceContext: params.resource,
-    },
-  });
+  // Write immutable audit log record only when audit !== false
+  if (params.audit !== false) {
+    AccessAuditService.append({
+      actorId: params.user.id,
+      actorEmail: params.user.email,
+      actorName: params.user.name,
+      actorRole: params.user.role,
+      permission: params.permission,
+      resourceId: params.resource?.id,
+      resourceName: params.resource?.name,
+      tenantId: params.user.tenantId,
+      allowed: finalAllowed,
+      decision: finalAllowed ? "allowed" : "denied",
+      ruleId: params.ruleId || params.auditFlag,
+      category: params.category || params.resource?.auditCategory,
+      oldValue: params.oldValue,
+      newValue: params.newValue,
+      owner: params.resource?.owner,
+      ownerGroup: params.resource?.ownerGroup || params.resource?.owner_group,
+      service: params.resource?.service,
+      services: params.resource?.services,
+      entityType: params.resource?.entityType,
+      reason: isAuditOnlyBypass
+        ? `[AUDIT-ONLY MODE BYPASS] Would be denied: ${params.reason}`
+        : params.reason,
+      auditFlag: params.auditFlag,
+      requiresSecondApprover: params.requiresSecondApprover,
+      metadata: {
+        mode: currentMode,
+        matchedRole: params.matchedRole,
+        resourceContext: params.resource,
+      },
+    });
+  }
 
   return {
     allowed: finalAllowed,
@@ -468,6 +563,112 @@ function logAndReturn(params: {
     auditFlag: params.auditFlag,
     matchedRole: params.matchedRole,
     isAuditOnlyBypass,
+  };
+}
+
+export interface FourEyesValidationParams {
+  approver: UserContext;
+  requesterId: string;
+  requesterName?: string;
+  requesterEmail?: string;
+  requesterRole?: string;
+  tenantId: string;
+  targetName?: string;
+  actionType?: string;
+}
+
+/**
+ * Validates the second approver in Four-Eyes dual-custody queues (`four_eyes_for_production`).
+ * Approver must hold `task.approve`, belong to the same tenant, and NOT be the requester or CMDB Admin.
+ */
+export function validateFourEyesApprover(params: FourEyesValidationParams): {
+  allowed: boolean;
+  ruleId?: string;
+  reason: string;
+} {
+  const { approver, requesterId, requesterName, requesterEmail, tenantId, targetName } = params;
+
+  if (approver.tenantId !== tenantId) {
+    AccessAuditService.append({
+      actorId: approver.id,
+      actorEmail: approver.email,
+      actorName: approver.name,
+      actorRole: approver.role,
+      permission: PERMISSIONS.TASK_APPROVE,
+      tenantId: approver.tenantId,
+      allowed: false,
+      ruleId: "TENANT_ISOLATION_404",
+      auditFlag: "TENANT_MISMATCH_BLOCKED",
+      category: "rbac",
+      resourceName: targetName,
+      reason: `Cross-tenant Four-Eyes approval blocked: Approver tenant '${approver.tenantId}' != request tenant '${tenantId}'.`,
+    });
+    return { allowed: false, ruleId: "TENANT_ISOLATION_404", reason: "Target approval request not found in your tenant." };
+  }
+
+  const sameUserId = Boolean(requesterId && approver.id && approver.id === requesterId);
+  const sameEmail = Boolean(requesterEmail && approver.email && approver.email.toLowerCase() === requesterEmail.toLowerCase());
+  const sameName = Boolean(
+    requesterName &&
+      approver.name &&
+      approver.name.toLowerCase() === requesterName.toLowerCase() &&
+      (!approver.id || !requesterId || approver.id === requesterId || approver.id === "USR-DEMO")
+  );
+
+  if (sameUserId || sameEmail || sameName) {
+    AccessAuditService.append({
+      actorId: approver.id,
+      actorEmail: approver.email,
+      actorName: approver.name,
+      actorRole: approver.role,
+      permission: PERMISSIONS.TASK_APPROVE,
+      tenantId,
+      allowed: false,
+      ruleId: "SOD_VIOLATION_BLOCKED",
+      auditFlag: "SOD_VIOLATION_BLOCKED",
+      category: "rbac",
+      resourceName: targetName,
+      reason: `Four-Eyes violation (SOD_VIOLATION_BLOCKED): Approver '${approver.name}' cannot approve their own submission.`,
+    });
+    return {
+      allowed: false,
+      ruleId: "SOD_VIOLATION_BLOCKED",
+      reason: "SOD_VIOLATION_BLOCKED: Second approver cannot be the same user who submitted the request.",
+    };
+  }
+
+  const approveDecision = can(
+    approver,
+    PERMISSIONS.TASK_APPROVE,
+    { tenantId, name: targetName || "Four-Eyes Approval", auditCategory: "rbac" },
+    { audit: true }
+  );
+
+  if (!approveDecision.allowed) {
+    AccessAuditService.append({
+      actorId: approver.id,
+      actorEmail: approver.email,
+      actorName: approver.name,
+      actorRole: approver.role,
+      permission: PERMISSIONS.TASK_APPROVE,
+      tenantId,
+      allowed: false,
+      ruleId: "SOD_VIOLATION_BLOCKED",
+      auditFlag: "SOD_VIOLATION_BLOCKED",
+      category: "rbac",
+      resourceName: targetName,
+      reason: `Four-Eyes approver rejected (SOD_VIOLATION_BLOCKED): ${approveDecision.reason}`,
+    });
+    return {
+      allowed: false,
+      ruleId: "SOD_VIOLATION_BLOCKED",
+      reason: `SOD_VIOLATION_BLOCKED: ${approveDecision.reason}`,
+    };
+  }
+
+  return {
+    allowed: true,
+    reason: `Four-Eyes second approver '${approver.name}' (${approver.role}) validated with task.approve.`,
   };
 }
 

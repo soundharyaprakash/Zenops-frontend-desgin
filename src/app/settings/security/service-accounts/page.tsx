@@ -12,10 +12,17 @@ import {
 export default function ServiceAccountsPage() {
   const [accounts, setAccounts] = useState<ServiceAccount[]>([]);
   const [rotatedMessage, setRotatedMessage] = useState<string | null>(null);
+  const [ipCheckMessage, setIpCheckMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     setAccounts(ServiceAccountService.getAccounts());
   }, []);
+
+  const handleTestIp = (id: string, ip: string) => {
+    const res = ServiceAccountService.enforceServiceAccountAccess(id, ip);
+    setIpCheckMessage({ ok: res.allowed, text: res.reason });
+    setTimeout(() => setIpCheckMessage(null), 5000);
+  };
 
   const handleRotate = (id: string, name: string) => {
     const updated = ServiceAccountService.rotateSecret(id);
@@ -42,6 +49,19 @@ export default function ServiceAccountsPage() {
         <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-lg text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-2 animate-in fade-in duration-150">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{rotatedMessage}</span>
+        </div>
+      )}
+
+      {ipCheckMessage && (
+        <div
+          className={`p-3 rounded-lg text-xs flex items-center gap-2 border ${
+            ipCheckMessage.ok
+              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600"
+              : "bg-danger/10 border-danger/30 text-danger"
+          }`}
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{ipCheckMessage.text}</span>
         </div>
       )}
 
@@ -97,8 +117,12 @@ export default function ServiceAccountsPage() {
                     {new Date(new Date(sa.lastRotated).getTime() + sa.rotationIntervalDays * 86400000).toLocaleDateString()}
                   </span>
                 </div>
+                <div>
+                  <span className="text-muted block text-[10px] uppercase font-semibold">Vault Secret Ref</span>
+                  <span className="font-mono text-default text-[10px] truncate block">{sa.vaultRef}</span>
+                </div>
                 <div className="col-span-2 pt-1 border-t border-border/50">
-                  <span className="text-muted block text-[10px] uppercase font-semibold">IP Allow-List</span>
+                  <span className="text-muted block text-[10px] uppercase font-semibold">IP Allow-List (Enforced)</span>
                   <span className="font-mono text-default text-[10px]">
                     {sa.ipAllowList.join(", ")}
                   </span>
@@ -106,22 +130,31 @@ export default function ServiceAccountsPage() {
               </div>
 
               {/* Scope & Permissions */}
-              <div className="flex items-center justify-between text-xs pt-1">
+              <div className="flex items-center justify-between text-xs pt-1 gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 font-mono text-[11px]">
                   <span className="text-muted">Scope:</span>
                   <span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded border border-primary/20">
-                    staging.write only
+                    {sa.permissions.join(", ")} only
                   </span>
                 </div>
 
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  leftIcon={<RefreshCw className="w-3 h-3" />}
-                  onClick={() => handleRotate(sa.id, sa.name)}
-                >
-                  Rotate Secret
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleTestIp(sa.id, "203.0.113.99")}
+                  >
+                    Simulate Rogue IP
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<RefreshCw className="w-3 h-3" />}
+                    onClick={() => handleRotate(sa.id, sa.name)}
+                  >
+                    Rotate Secret
+                  </Button>
+                </div>
               </div>
             </div>
           );

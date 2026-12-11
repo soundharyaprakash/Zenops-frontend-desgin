@@ -53,6 +53,8 @@ import {
   PERMISSIONS,
   UserContext,
   AccessAuditService,
+  findLegacyEditorUsers,
+  isRoleReviewOverdue,
 } from "@/lib/rbac";
 import { resolveTenantId } from "@/lib/attestation/selectors";
 import { usePermission } from "@/components/rbac/usePermission";
@@ -510,6 +512,17 @@ export default function RolesManagementPage() {
       </div>
 
       {/* Main Grid: Left List (Sticky) + Right Detail Drawer */}
+      {(() => {
+        const legacyUsers = findLegacyEditorUsers(RoleHoldersService.getAllHolders());
+        if (legacyUsers.length === 0) return null;
+        return (
+          <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
+            <span>
+              <strong>Legacy Editor Alias Migration (D2):</strong> {legacyUsers.length} user(s) still map to legacy &quot;Editor&quot; (`legacy_editor`). Migrate to Data Steward or CI Owner.
+            </span>
+          </div>
+        );
+      })()}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Role List */}
         <div className="lg:col-span-5 space-y-3 lg:sticky lg:top-4">
@@ -572,7 +585,12 @@ export default function RolesManagementPage() {
                           Custom
                         </span>
                       )}
-                      {role.isOverdue && (
+                      {role.isDeprecated && (
+                        <span className="text-[9px] uppercase font-bold text-amber-700 dark:text-amber-300 bg-amber-500/15 px-1.5 py-0.2 rounded border border-amber-500/30">
+                          Deprecated, migrate
+                        </span>
+                      )}
+                      {isRoleReviewOverdue(role) && (
                         <span className="text-[9px] uppercase font-bold text-rose-600 bg-rose-500/10 px-1.5 py-0.2 rounded border border-rose-500/20">
                           Overdue
                         </span>
@@ -636,7 +654,12 @@ export default function RolesManagementPage() {
                         Custom Role
                       </Lozenge>
                     )}
-                    {selectedRole.isOverdue ? (
+                    {selectedRole.isDeprecated && (
+                      <Lozenge variant="warning" size="xs">
+                        Deprecated, migrate
+                      </Lozenge>
+                    )}
+                    {isRoleReviewOverdue(selectedRole) ? (
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/10 text-rose-600 border border-rose-500/20">
                         REVIEW OVERDUE
                       </span>

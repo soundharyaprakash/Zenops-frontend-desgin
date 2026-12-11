@@ -479,7 +479,7 @@ export function DashboardCharts() {
                 </Link>
               </CardHeader>
 
-              <CardContent className="space-y-3.5">
+              <CardContent className="space-y-3 max-h-[340px] overflow-y-auto pr-1">
                 {dashboardData.servicesHealth.map((svc) => {
                   const belowTarget = isBelowTarget(svc.score);
                   const revDisplay =

@@ -15,6 +15,7 @@ import {
   getRates,
   isRatesStale,
   isSupportedCurrency,
+  resolveDisplayCurrency,
   type DisplayConversionSummary,
   type FormatMoneyOptions,
 } from "@/lib/currency";
@@ -53,7 +54,7 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const saved = safeGetItem(DISPLAY_CURRENCY_STORAGE_KEY);
     if (saved && isSupportedCurrency(saved)) {
-      setUserOverrideCurrency(saved);
+      setUserOverrideCurrency(saved.trim().toUpperCase() as CurrencyCode);
     }
     const savedCompact = safeGetItem(COMPACT_NUMBER_STORAGE_KEY);
     if (savedCompact === "true") {
@@ -62,15 +63,10 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
     setHydrated(true);
   }, []);
 
-  const displayCurrency: CurrencyCode = useMemo(() => {
-    if (userOverrideCurrency && isSupportedCurrency(userOverrideCurrency)) {
-      return userOverrideCurrency;
-    }
-    if (tenantDefaultCurrency && isSupportedCurrency(tenantDefaultCurrency)) {
-      return tenantDefaultCurrency;
-    }
-    return "USD";
-  }, [userOverrideCurrency, tenantDefaultCurrency]);
+  const displayCurrency: CurrencyCode = useMemo(
+    () => resolveDisplayCurrency(userOverrideCurrency, tenantDefaultCurrency),
+    [userOverrideCurrency, tenantDefaultCurrency]
+  );
 
   const setDisplayCurrency = (code: CurrencyCode) => {
     if (!isSupportedCurrency(code)) return;

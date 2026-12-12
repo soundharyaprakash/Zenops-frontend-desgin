@@ -56,6 +56,8 @@ function getClassIcon(ciClass: CIClass) {
       return <Database {...iconProps} className="w-6 h-6 text-emerald-400" />;
     case "Network Device":
       return <Radio {...iconProps} className="w-6 h-6 text-warning" />;
+    case "Security Devices":
+      return <Shield {...iconProps} className="w-6 h-6 text-warning" />;
     case "Cloud Resource":
       return <Cloud {...iconProps} className="w-6 h-6 text-amber-400" />;
     default:

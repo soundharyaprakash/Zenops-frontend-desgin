@@ -37,6 +37,7 @@ export function getTierFromClass(ciClass: CIClass): number {
     case "Database":
       return 3;
     case "Network Device":
+    case "Security Devices":
     case "Cloud Resource":
       return 4;
     default:

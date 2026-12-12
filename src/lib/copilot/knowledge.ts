@@ -126,7 +126,7 @@ export const CMDB_KNOWLEDGE_BASE: CMDBKnowledgeEntry[] = [
     answer:
       "Follow these steps to register a new Configuration Item in ZenOps:\n\n" +
       "1. Open **Configuration Items** (`/cis`) and click **Create CI** (or go directly to `/cis/new`), or switch to **Bulk Upload** for CSV/XLSX/JSON/YAML imports.\n" +
-      "2. Choose the **CI Class** (`Application`, `Database`, `Server/VM`, `Cloud Resource`, `Network Device`, `Container/Pod`, or `Business Service`).\n" +
+      "2. Choose the **CI Class** (`Application`, `Database`, `Server/VM`, `Cloud Resource`, `Network Device`, `Security Devices`, `Container/Pod`, or `Business Service`).\n" +
       "3. Enter **mandatory fields**: **CI Name** (always required), plus **Technical Owner** and **Support Group** (strictly required before saving any live `Operational` or `In Use` CI).\n" +
       "4. Set **Environment** (`Production`, `Staging`, `QA`, `Test`, `Development`, `DR`), **Business Criticality** (`Tier 1`–`Tier 4`), **Master Location**, and **Identification Keys** (`FQDN`, `IP`, `MAC`, `Serial`).\n" +
       "5. Click **Create CI** — ZenOps runs **IRE reconciliation** automatically, computes your Trust Score, and lets you map **Relationships** under `/relationships`.",
@@ -155,7 +155,7 @@ export const CMDB_KNOWLEDGE_BASE: CMDBKnowledgeEntry[] = [
       "- **Tier 1 Applications**: `Application`, `SaaS Subscription`\n" +
       "- **Tier 2 Compute**: `Server/VM`, `Container/Pod`, `Cloud Resource`\n" +
       "- **Tier 3 Data**: `Database` (plus storage/backup vaults)\n" +
-      "- **Tier 4 Network**: `Network Device` (switches, routers, firewalls, load balancers)",
+      "- **Tier 4 Network & Security**: `Network Device` (switches, routers, load balancers) and `Security Devices` (firewalls, WAFs, IDS/IPS)",
     followUps: [
       "How many CIs are in each class?",
       "What is CSDM service mapping?",
@@ -329,7 +329,7 @@ export const CMDB_KNOWLEDGE_BASE: CMDBKnowledgeEntry[] = [
       "- **Tier 1**: **Applications** & **SaaS Subscriptions**\n" +
       "- **Tier 2**: **Compute** (`Server/VM`, `Container/Pod`, `Cloud Resource`)\n" +
       "- **Tier 3**: **Data** (`Database`, storage vaults)\n" +
-      "- **Tier 4**: **Network & Security** (`Network Device` routers, switches, firewalls, load balancers)",
+      "- **Tier 4**: **Network & Security** (`Network Device`, `Security Devices` — routers, switches, firewalls, WAFs, load balancers)",
     followUps: [
       "Show business-critical CIs",
       "Show single points of failure",

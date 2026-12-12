@@ -78,6 +78,8 @@ export function CIClassIcon({
     case "Network Device":
     case "Network":
       return <Radio className={cn(base, "text-warning")} />;
+    case "Security Devices":
+      return <ShieldCheck className={cn(base, "text-warning")} />;
     case "Cloud Resource":
       return <Cloud className={cn(base, "text-brand-blue")} />;
     case "Application":

@@ -201,6 +201,8 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
         return "cmdb_ci > cmdb_ci_appl > cmdb_ci_service";
       case "Network Device":
         return "cmdb_ci > cmdb_ci_hardware > cmdb_ci_netgear";
+      case "Security Devices":
+        return "cmdb_ci > cmdb_ci_hardware > cmdb_ci_security_device";
       case "Cloud Resource":
         return "cmdb_ci > cmdb_ci_cloud > cmdb_ci_cloud_resource";
       case "SaaS Subscription":

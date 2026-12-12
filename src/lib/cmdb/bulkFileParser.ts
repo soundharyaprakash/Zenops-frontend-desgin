@@ -63,6 +63,9 @@ export function matchCIClass(raw: string): CIClass {
   if (cleaned.includes("app") || cleaned.includes("microservice") || cleaned.includes("api") || cleaned.includes("service")) {
     return "Application";
   }
+  if (cleaned.includes("security") || cleaned.includes("waf") || cleaned.includes("ids") || cleaned.includes("ips") || cleaned.includes("siem")) {
+    return "Security Devices";
+  }
   if (cleaned.includes("net") || cleaned.includes("router") || cleaned.includes("switch") || cleaned.includes("firewall") || cleaned.includes("lb")) {
     return "Network Device";
   }

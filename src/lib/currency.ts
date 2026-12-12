@@ -12,6 +12,11 @@ export const SUPPORTED_CURRENCIES = [
   "EUR",
   "GBP",
   "AED",
+  "SAR",
+  "QAR",
+  "OMR",
+  "KWD",
+  "BHD",
   "SGD",
   "AUD",
   "JPY",
@@ -19,23 +24,154 @@ export const SUPPORTED_CURRENCIES = [
 
 export type CurrencyCode = (typeof SUPPORTED_CURRENCIES)[number];
 
+export type CurrencyGroupId = "popular" | "middle-east" | "asia-pacific";
+
+export interface CurrencyGroup {
+  id: CurrencyGroupId;
+  label: string;
+}
+
+export const CURRENCY_GROUPS: readonly CurrencyGroup[] = [
+  { id: "popular", label: "Popular" },
+  { id: "middle-east", label: "Middle East" },
+  { id: "asia-pacific", label: "Asia-Pacific" },
+] as const;
+
 export interface CurrencyMetadata {
   code: CurrencyCode;
   symbol: string;
   name: string;
   locale: string;
   decimals: number;
+  group: CurrencyGroupId;
+  searchTerms: readonly string[];
+  rateDecimals?: number;
 }
 
 export const CURRENCY_METADATA: Record<CurrencyCode, CurrencyMetadata> = {
-  USD: { code: "USD", symbol: "$", name: "US Dollar", locale: "en-US", decimals: 2 },
-  INR: { code: "INR", symbol: "₹", name: "Indian Rupee", locale: "en-IN", decimals: 2 },
-  EUR: { code: "EUR", symbol: "€", name: "Euro", locale: "de-DE", decimals: 2 },
-  GBP: { code: "GBP", symbol: "£", name: "British Pound", locale: "en-GB", decimals: 2 },
-  AED: { code: "AED", symbol: "AED", name: "UAE Dirham", locale: "en-AE", decimals: 2 },
-  SGD: { code: "SGD", symbol: "S$", name: "Singapore Dollar", locale: "en-SG", decimals: 2 },
-  AUD: { code: "AUD", symbol: "A$", name: "Australian Dollar", locale: "en-AU", decimals: 2 },
-  JPY: { code: "JPY", symbol: "¥", name: "Japanese Yen", locale: "ja-JP", decimals: 0 },
+  USD: {
+    code: "USD",
+    symbol: "$",
+    name: "US Dollar",
+    locale: "en-US",
+    decimals: 2,
+    group: "popular",
+    searchTerms: ["united states", "america", "us", "usa", "dollar"],
+  },
+  INR: {
+    code: "INR",
+    symbol: "₹",
+    name: "Indian Rupee",
+    locale: "en-IN",
+    decimals: 2,
+    group: "popular",
+    searchTerms: ["india", "indian", "rupee"],
+  },
+  EUR: {
+    code: "EUR",
+    symbol: "€",
+    name: "Euro",
+    locale: "de-DE",
+    decimals: 2,
+    group: "popular",
+    searchTerms: ["europe", "eurozone", "eu", "euro"],
+  },
+  GBP: {
+    code: "GBP",
+    symbol: "£",
+    name: "British Pound",
+    locale: "en-GB",
+    decimals: 2,
+    group: "popular",
+    searchTerms: ["united kingdom", "uk", "britain", "british", "england", "pound", "sterling"],
+  },
+  AED: {
+    code: "AED",
+    symbol: "AED",
+    name: "UAE Dirham",
+    locale: "en-AE",
+    decimals: 2,
+    group: "middle-east",
+    searchTerms: ["uae", "united arab emirates", "dubai", "abu dhabi", "emirates", "dirham", "gulf", "gcc", "middle east"],
+    rateDecimals: 4,
+  },
+  SAR: {
+    code: "SAR",
+    symbol: "SR",
+    name: "Saudi Riyal",
+    locale: "en-SA",
+    decimals: 2,
+    group: "middle-east",
+    searchTerms: ["saudi", "saudi arabia", "ksa", "riyadh", "riyal", "gulf", "gcc", "middle east"],
+    rateDecimals: 4,
+  },
+  QAR: {
+    code: "QAR",
+    symbol: "QR",
+    name: "Qatari Riyal",
+    locale: "en-QA",
+    decimals: 2,
+    group: "middle-east",
+    searchTerms: ["qatar", "qatari", "doha", "riyal", "gulf", "gcc", "middle east"],
+    rateDecimals: 4,
+  },
+  OMR: {
+    code: "OMR",
+    symbol: "OMR",
+    name: "Omani Rial",
+    locale: "en-OM",
+    decimals: 3,
+    group: "middle-east",
+    searchTerms: ["oman", "omani", "muscat", "rial", "gulf", "gcc", "middle east"],
+    rateDecimals: 4,
+  },
+  KWD: {
+    code: "KWD",
+    symbol: "KD",
+    name: "Kuwaiti Dinar",
+    locale: "en-KW",
+    decimals: 3,
+    group: "middle-east",
+    searchTerms: ["kuwait", "kuwaiti", "dinar", "gulf", "gcc", "middle east"],
+    rateDecimals: 4,
+  },
+  BHD: {
+    code: "BHD",
+    symbol: "BD",
+    name: "Bahraini Dinar",
+    locale: "en-BH",
+    decimals: 3,
+    group: "middle-east",
+    searchTerms: ["bahrain", "bahraini", "manama", "dinar", "gulf", "gcc", "middle east"],
+    rateDecimals: 4,
+  },
+  SGD: {
+    code: "SGD",
+    symbol: "S$",
+    name: "Singapore Dollar",
+    locale: "en-SG",
+    decimals: 2,
+    group: "asia-pacific",
+    searchTerms: ["singapore", "singaporean", "dollar", "apac", "asia-pacific"],
+  },
+  AUD: {
+    code: "AUD",
+    symbol: "A$",
+    name: "Australian Dollar",
+    locale: "en-AU",
+    decimals: 2,
+    group: "asia-pacific",
+    searchTerms: ["australia", "australian", "dollar", "apac", "asia-pacific"],
+  },
+  JPY: {
+    code: "JPY",
+    symbol: "¥",
+    name: "Japanese Yen",
+    locale: "ja-JP",
+    decimals: 0,
+    group: "asia-pacific",
+    searchTerms: ["japan", "japanese", "yen", "apac", "asia-pacific"],
+  },
 };
 
 export interface FxRateTable {
@@ -49,7 +185,7 @@ export interface FxRatesProvider {
   getRates(): FxRateTable;
 }
 
-export const DEFAULT_FX_AS_OF = "2026-12-01T09:00:00Z";
+export const DEFAULT_FX_AS_OF = "2026-12-12T09:00:00Z";
 export const STALE_RATES_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
@@ -61,6 +197,11 @@ export const MOCK_FX_RATES: Record<CurrencyCode, number> = {
   EUR: 0.92,
   GBP: 0.79,
   AED: 3.6725,
+  SAR: 3.75,
+  QAR: 3.64,
+  OMR: 0.3845,
+  KWD: 0.307,
+  BHD: 0.376,
   SGD: 1.34,
   AUD: 1.54,
   JPY: 151.4,
@@ -101,7 +242,56 @@ export function getCurrencyMeta(code: string | undefined | null): CurrencyMetada
     name: upper,
     locale: "en-US",
     decimals: 2,
+    group: "popular",
+    searchTerms: [],
   };
+}
+
+export function resolveDisplayCurrency(
+  storedCode: string | null | undefined,
+  tenantDefault?: string | null
+): CurrencyCode {
+  if (storedCode && isSupportedCurrency(storedCode)) {
+    return storedCode.trim().toUpperCase() as CurrencyCode;
+  }
+  if (tenantDefault && isSupportedCurrency(tenantDefault)) {
+    return tenantDefault.trim().toUpperCase() as CurrencyCode;
+  }
+  return "USD";
+}
+
+export function filterCurrencies(query: string): CurrencyCode[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...SUPPORTED_CURRENCIES];
+  return SUPPORTED_CURRENCIES.filter((code) => {
+    const m = CURRENCY_METADATA[code];
+    return (
+      m.code.toLowerCase().includes(q) ||
+      m.name.toLowerCase().includes(q) ||
+      m.symbol.toLowerCase().includes(q) ||
+      m.searchTerms.some((term) => term.toLowerCase().includes(q))
+    );
+  });
+}
+
+export function getGroupedCurrencies(
+  query: string = ""
+): Array<{ id: CurrencyGroupId; label: string; currencies: CurrencyCode[] }> {
+  const matching = new Set(filterCurrencies(query));
+  return CURRENCY_GROUPS.map((group) => ({
+    id: group.id,
+    label: group.label,
+    currencies: SUPPORTED_CURRENCIES.filter(
+      (code) => CURRENCY_METADATA[code].group === group.id && matching.has(code)
+    ),
+  })).filter((g) => g.currencies.length > 0);
+}
+
+export function formatFxRateLabel(code: CurrencyCode, rate: number): string {
+  if (code === "USD") return "Base";
+  const decimals = CURRENCY_METADATA[code]?.rateDecimals;
+  const formatted = typeof decimals === "number" ? rate.toFixed(decimals) : String(rate);
+  return `${formatted}/$`;
 }
 
 export function isRatesStale(asOf: string, nowMs: number = Date.now()): boolean {
@@ -269,7 +459,7 @@ export function formatMoney(
         : formatCompactStandard(rounded, meta.symbol, meta.decimals);
   } else if (isSupportedCurrency(code)) {
     const isWhole = Math.abs(rounded - Math.round(rounded)) < 1e-6;
-    const minFrac = showDecimals ? meta.decimals : 0;
+    const minFrac = meta.decimals === 0 ? 0 : showDecimals || !isWhole ? meta.decimals : 0;
     const maxFrac = meta.decimals === 0 ? 0 : isWhole && !showDecimals ? 0 : meta.decimals;
     core = new Intl.NumberFormat(meta.locale, {
       style: "currency",

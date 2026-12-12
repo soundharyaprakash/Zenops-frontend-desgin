@@ -122,6 +122,7 @@ function getTierNumber(ciClass: CIClass): number {
     case "Database":
       return 3;
     case "Network Device":
+    case "Security Devices":
     case "Cloud Resource":
       return 4;
     default:
@@ -143,6 +144,7 @@ function getClassIcon(ciClass: CIClass) {
     case "Database":
       return <Database className="w-3.5 h-3.5 text-success shrink-0" />;
     case "Network Device":
+    case "Security Devices":
     case "Cloud Resource":
       return <Cloud className="w-3.5 h-3.5 text-warning shrink-0" />;
     default:
@@ -668,6 +670,7 @@ export function RelationshipGraph() {
         if (
           filterTier === "4" &&
           ci.ciClass !== "Network Device" &&
+          ci.ciClass !== "Security Devices" &&
           ci.ciClass !== "Cloud Resource" &&
           ci.ciClass !== "Network" &&
           ci.ciClass !== "Storage"
@@ -728,6 +731,7 @@ export function RelationshipGraph() {
       scopedCis.filter(
         (c) =>
           (c.ciClass === "Network Device" ||
+            c.ciClass === "Security Devices" ||
             (c.ciClass === "Cloud Resource" && c.id !== "CI-1006") ||
             c.ciClass === "Network" ||
             c.ciClass === "Storage") &&
@@ -1227,6 +1231,7 @@ export function RelationshipGraph() {
               <option value="Server/VM">Server/VM</option>
               <option value="Container/Pod">Container/Pod</option>
               <option value="Network Device">Network Device</option>
+              <option value="Security Devices">Security Devices</option>
               <option value="Cloud Resource">Cloud Resource</option>
             </select>
 

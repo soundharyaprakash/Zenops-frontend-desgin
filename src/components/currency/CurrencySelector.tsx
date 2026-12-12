@@ -7,9 +7,9 @@ import { cn } from "@/lib/utils";
 import {
   CURRENCY_METADATA,
   CurrencyCode,
-  SUPPORTED_CURRENCIES,
   useDisplayCurrency,
 } from "@/lib/currency/currency-context";
+import { formatFxRateLabel, getGroupedCurrencies } from "@/lib/currency";
 
 interface CurrencySelectorProps {
   className?: string;
@@ -41,18 +41,7 @@ export function CurrencySelector({
   const activeMeta = CURRENCY_METADATA[displayCurrency] || CURRENCY_METADATA.USD;
   const isOverridden = displayCurrency !== tenantDefaultCurrency;
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return [...SUPPORTED_CURRENCIES];
-    return SUPPORTED_CURRENCIES.filter((code) => {
-      const m = CURRENCY_METADATA[code];
-      return (
-        m.code.toLowerCase().includes(q) ||
-        m.name.toLowerCase().includes(q) ||
-        m.symbol.toLowerCase().includes(q)
-      );
-    });
-  }, [search]);
+  const grouped = useMemo(() => getGroupedCurrencies(search), [search]);
 
   return (
     <Popover.Root
@@ -125,59 +114,66 @@ export function CurrencySelector({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search currency (INR, USD, Euro)..."
+                placeholder="Search currency, country (SAR, Gulf)..."
                 aria-label="Search currencies"
                 className="w-full pl-8 pr-2.5 py-1.5 rounded-input bg-sunken border border-border text-xs text-default placeholder:text-muted focus:outline-none focus:border-primary"
               />
             </div>
           </div>
 
-          <div className="max-h-56 overflow-y-auto py-1 space-y-0.5" role="listbox">
-            {filtered.length === 0 ? (
+          <div className="max-h-64 overflow-y-auto py-1 space-y-2" role="listbox">
+            {grouped.length === 0 ? (
               <p className="text-xs text-muted text-center py-3">No matching currencies</p>
             ) : (
-              filtered.map((code) => {
-                const meta = CURRENCY_METADATA[code];
-                const isSelected = code === displayCurrency;
-                const rateVal = ratesTable.rates[code];
-                return (
-                  <button
-                    key={code}
-                    type="button"
-                    role="option"
-                    data-currency-option={code}
-                    aria-selected={isSelected}
-                    onClick={() => {
-                      setDisplayCurrency(code as CurrencyCode);
-                      setOpen(false);
-                    }}
-                    className={cn(
-                      "w-full px-2.5 py-1.5 rounded-md flex items-center justify-between text-xs transition-colors text-left tabular-nums",
-                      isSelected
-                        ? "bg-selected text-primary font-semibold"
-                        : "hover:bg-sunken text-default"
-                    )}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-7 text-center font-mono font-bold text-primary">
-                        {meta.symbol}
-                      </span>
-                      <div className="min-w-0 truncate">
-                        <span className="font-mono font-semibold">{meta.code}</span>
-                        <span className="text-muted ml-1">- {meta.name}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      {typeof rateVal === "number" && (
-                        <span className="text-[10px] font-mono text-muted">
-                          {code === "USD" ? "Base" : `${rateVal}/$`}
-                        </span>
-                      )}
-                      {isSelected && <Check className="w-3.5 h-3.5 text-primary" />}
-                    </div>
-                  </button>
-                );
-              })
+              grouped.map((group) => (
+                <div key={group.id} className="space-y-0.5" role="group" aria-label={group.label}>
+                  <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                    {group.label}
+                  </div>
+                  {group.currencies.map((code) => {
+                    const meta = CURRENCY_METADATA[code];
+                    const isSelected = code === displayCurrency;
+                    const rateVal = ratesTable.rates[code];
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        role="option"
+                        data-currency-option={code}
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          setDisplayCurrency(code as CurrencyCode);
+                          setOpen(false);
+                        }}
+                        className={cn(
+                          "w-full px-2.5 py-1.5 rounded-md flex items-center justify-between text-xs transition-colors text-left tabular-nums",
+                          isSelected
+                            ? "bg-selected text-primary font-semibold"
+                            : "hover:bg-sunken text-default"
+                        )}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-8 text-center font-mono font-bold text-primary flex-shrink-0">
+                            {meta.symbol}
+                          </span>
+                          <div className="min-w-0 truncate">
+                            <span className="font-mono font-semibold">{meta.code}</span>
+                            <span className="text-muted ml-1">- {meta.name}</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 flex-shrink-0">
+                          {typeof rateVal === "number" && (
+                            <span className="text-[10px] font-mono text-muted">
+                              {formatFxRateLabel(code, rateVal)}
+                            </span>
+                          )}
+                          {isSelected && <Check className="w-3.5 h-3.5 text-primary" />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))
             )}
           </div>
 

@@ -86,6 +86,14 @@ export const CLASS_STALE_THRESHOLDS: Record<string, StaleThresholdConfig> = {
     actionTaken: "Alert Network Operations Center (NOC) & raise high-priority connectivity task",
     actionType: "alert",
   },
+  "Security Devices": {
+    ciClass: "Network",
+    thresholdDays: 30,
+    thresholdHours: 720,
+    label: "30 days (security devices, firewalls & WAFs)",
+    actionTaken: "Alert Security Operations Center (SOC) & raise high-priority security posture task",
+    actionType: "alert",
+  },
 };
 
 export const DEFAULT_STALE_THRESHOLD: StaleThresholdConfig = {

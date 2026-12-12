@@ -65,6 +65,8 @@ function getClassIcon(ciClass: string) {
       return <Boxes className="w-5 h-5 text-brand-blue" />;
     case "Network Device":
       return <Radio className="w-5 h-5 text-warning" />;
+    case "Security Devices":
+      return <ShieldCheck className="w-5 h-5 text-warning" />;
     case "Business Service":
     case "Service Offering":
       return <Briefcase className="w-5 h-5 text-primary" />;

@@ -20,10 +20,14 @@ import fs from "fs";
 import path from "path";
 import {
   convert,
+  filterCurrencies,
   formatConvertedMoney,
+  formatFxRateLabel,
   formatMoney,
+  getGroupedCurrencies,
   getRates,
   isRatesStale,
+  resolveDisplayCurrency,
   roundForCurrency,
 } from "../lib/currency";
 import {
@@ -402,6 +406,79 @@ assert(
     filteredForCsv[0].id === "CI-1009",
   "12. URL query string preserves location + currency/revenue filters cleanly and filtered CSV matches exact rows",
   { serialized, csvIds: filteredForCsv.map((s) => s.id) }
+);
+
+// 13. Gulf/Middle East currency decimal precision (3 for KWD/BHD/OMR, 2 for SAR/QAR)
+const kwdSample = formatMoney(1234.5, "KWD");
+const bhdSample = formatMoney(1234.5, "BHD");
+const omrSample = formatMoney(1234.5, "OMR");
+const sarSample = formatMoney(1234.5, "SAR");
+const qarSample = formatMoney(1234.5, "QAR");
+assert(
+  kwdSample.includes("1,234.500") &&
+    bhdSample.includes("1,234.500") &&
+    omrSample.includes("1,234.500") &&
+    sarSample.includes("1,234.50") &&
+    qarSample.includes("1,234.50"),
+  "13. formatMoney(1234.5) renders 3 decimals for KWD/BHD/OMR and 2 decimals for SAR/QAR",
+  { kwdSample, bhdSample, omrSample, sarSample, qarSample }
+);
+
+// 14. Converting 100 USD to Gulf currencies + rate label formatting
+const convSar = formatConvertedMoney(100, "USD", "SAR");
+const convQar = formatConvertedMoney(100, "USD", "QAR");
+const convOmr = formatConvertedMoney(100, "USD", "OMR");
+const convKwd = formatConvertedMoney(100, "USD", "KWD");
+const convBhd = formatConvertedMoney(100, "USD", "BHD");
+const ratesNow = getRates().rates;
+assert(
+  convSar.displayAmount === 375 &&
+    convQar.displayAmount === 364 &&
+    convOmr.displayAmount === 38.45 &&
+    convOmr.formatted.includes("38.450") &&
+    convKwd.displayAmount === 30.7 &&
+    convKwd.formatted.includes("30.700") &&
+    convBhd.displayAmount === 37.6 &&
+    convBhd.formatted.includes("37.600") &&
+    formatFxRateLabel("SAR", ratesNow.SAR!) === "3.7500/$" &&
+    formatFxRateLabel("QAR", ratesNow.QAR!) === "3.6400/$" &&
+    formatFxRateLabel("OMR", ratesNow.OMR!) === "0.3845/$" &&
+    formatFxRateLabel("KWD", ratesNow.KWD!) === "0.3070/$" &&
+    formatFxRateLabel("BHD", ratesNow.BHD!) === "0.3760/$",
+  "14. Converting 100 USD yields 375 SAR, 364 QAR, 38.450 OMR, 30.700 KWD, 37.600 BHD and 4-decimal rate labels",
+  {
+    sar: convSar.formatted,
+    qar: convQar.formatted,
+    omr: convOmr.formatted,
+    kwd: convKwd.formatted,
+    bhd: convBhd.formatted,
+  }
+);
+
+// 15. Search & Grouping for Gulf/Middle East currencies
+const omanSearch = filterCurrencies("oman");
+const gulfSearch = filterCurrencies("gulf");
+const gccSearch = filterCurrencies("gcc");
+const groups = getGroupedCurrencies();
+const middleEastGroup = groups.find((g) => g.id === "middle-east");
+assert(
+  omanSearch.length === 1 &&
+    omanSearch[0] === "OMR" &&
+    gulfSearch.join(",") === "AED,SAR,QAR,OMR,KWD,BHD" &&
+    gccSearch.join(",") === "AED,SAR,QAR,OMR,KWD,BHD" &&
+    middleEastGroup?.currencies.join(",") === "AED,SAR,QAR,OMR,KWD,BHD",
+  "15. Search 'oman' returns only OMR; 'gulf'/'gcc' return all Middle East currencies; groups match",
+  { omanSearch, gulfSearch, middleEastGroup }
+);
+
+// 16. Unknown stored currency falls back to USD
+const unknownFallback = resolveDisplayCurrency("XYZ");
+const emptyFallback = resolveDisplayCurrency(null);
+const validStored = resolveDisplayCurrency("kwd");
+assert(
+  unknownFallback === "USD" && emptyFallback === "USD" && validStored === "KWD",
+  "16. Unknown or empty stored currency falls back to USD; valid lowercase normalizes",
+  { unknownFallback, emptyFallback, validStored }
 );
 
 console.log("================================================================================");

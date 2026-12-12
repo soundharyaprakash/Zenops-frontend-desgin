@@ -12,6 +12,7 @@ import {
   Radio,
   FileCode,
   Lock,
+  Shield,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
@@ -50,7 +51,7 @@ export function ClassHierarchyView() {
           label: "Hardware & Physical",
           path: "cmdb_ci > cmdb_ci_hardware",
           icon: Server,
-          ciCount: cis.filter((c) => c.ciClass === "Server/VM" || c.ciClass === "Network Device").length,
+          ciCount: cis.filter((c) => c.ciClass === "Server/VM" || c.ciClass === "Network Device" || c.ciClass === "Security Devices").length,
           attributes: ["serial_number", "asset_tag", "mac_address", "vendor", "model", "location", "warranty_expiration"],
           children: [
             {
@@ -70,6 +71,15 @@ export function ClassHierarchyView() {
               icon: Radio,
               ciCount: cis.filter((c) => c.ciClass === "Network Device").length,
               attributes: ["port_count", "ip_address", "firmware_version", "default_gateway"],
+            },
+            {
+              id: "cmdb_ci_security_device",
+              className: "cmdb_ci_security_device",
+              label: "Security Devices",
+              path: "cmdb_ci > cmdb_ci_hardware > cmdb_ci_security_device",
+              icon: Shield,
+              ciCount: cis.filter((c) => c.ciClass === "Security Devices").length,
+              attributes: ["ip_address", "firmware_version", "security_zone", "policy_profile"],
             },
           ],
         },

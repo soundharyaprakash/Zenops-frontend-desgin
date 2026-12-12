@@ -11,6 +11,7 @@ const CLASS_COLORS: Record<string, string> = {
   Application: "#8B5CF6",
   "Container/Pod": "#06B6D4",
   "Network Device": "#F59E0B",
+  "Security Devices": "#EF4444",
   Storage: "#EC4899",
   "Cloud Resource": "#0EA5E9",
   "Business Service": "#6366F1",

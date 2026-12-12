@@ -4,6 +4,7 @@ export type CIClass =
   | "Database"
   | "Application"
   | "Network Device"
+  | "Security Devices"
   | "Network"
   | "Cloud Resource"
   | "Storage"

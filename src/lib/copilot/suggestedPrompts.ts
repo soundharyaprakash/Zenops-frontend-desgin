@@ -150,9 +150,9 @@ export const PAGE_SUGGESTED_PROMPTS: Record<CopilotPageKey, PromptBuilder> = {
     const { topCI, criticalCIs } = getTenantStats(context);
     const focusName = topCI?.name || "PROD-DB-MUMBAI-01";
     return [
-      "Which CI has the most dependencies?",
+      "Explain this graph",
+      `What breaks if ${focusName} fails?`,
       "Show single points of failure",
-      `What is the blast radius if ${focusName} goes down?`,
       `Show business-critical CIs (${criticalCIs.length})`,
     ];
   },

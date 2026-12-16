@@ -146,7 +146,10 @@ export function extractVisibleSubgraph(
   return { subgraphCis, subgraphRelationships };
 }
 
+export type GraphLayoutMode = "tiered" | "hierarchical" | "force" | "radial";
+
 export interface DagreLayoutOptions {
+  layoutMode?: GraphLayoutMode;
   nodeWidth?: number;
   nodeHeight?: number;
   hubWidth?: number;
@@ -156,9 +159,55 @@ export interface DagreLayoutOptions {
 }
 
 /**
- * Layout helper using Dagre with Left-to-Right orientation.
- * Positions Upstream on Left -> Selected Hub in Center -> Downstream on Right.
- * "Hosted on / Runs on / Contains" under the hub fan out below.
+ * Shortest undirected/directed BFS path between two CIs for Path Finder.
+ */
+export function findShortestDependencyPath(
+  startId: string,
+  endId: string,
+  relationships: CIRelationship[]
+): { nodeIds: Set<string>; edgeIds: Set<string>; pathLength: number } | null {
+  if (!startId || !endId || startId === endId) return null;
+  const visited = new Set<string>([startId]);
+  const parentMap = new Map<string, { prevId: string; edgeId: string }>();
+  const queue: string[] = [startId];
+
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (curr === endId) {
+      const nodeIds = new Set<string>([endId]);
+      const edgeIds = new Set<string>();
+      let cursor = endId;
+      let len = 0;
+      while (cursor !== startId) {
+        const step = parentMap.get(cursor);
+        if (!step) break;
+        edgeIds.add(step.edgeId);
+        nodeIds.add(step.prevId);
+        cursor = step.prevId;
+        len += 1;
+      }
+      return { nodeIds, edgeIds, pathLength: len };
+    }
+
+    for (const rel of relationships) {
+      const nextId =
+        rel.parentCiId === curr
+          ? rel.childCiId
+          : rel.childCiId === curr
+          ? rel.parentCiId
+          : null;
+      if (nextId && !visited.has(nextId)) {
+        visited.add(nextId);
+        parentMap.set(nextId, { prevId: curr, edgeId: rel.id });
+        queue.push(nextId);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Layout helper supporting Tiered (LR Dagre), Hierarchical (TB Dagre), Radial, and Force-directed modes.
  */
 export function layoutElementsWithDagre(
   nodes: Node[],
@@ -167,6 +216,90 @@ export function layoutElementsWithDagre(
   options: DagreLayoutOptions = {}
 ): { nodes: Node[]; edges: Edge[] } {
   if (nodes.length === 0) return { nodes: [], edges: [] };
+
+  const mode: GraphLayoutMode = options.layoutMode ?? "tiered";
+
+  if (mode === "radial") {
+    const hub = selectedCiId && nodes.some((n) => n.id === selectedCiId) ? selectedCiId : nodes[0].id;
+    const distMap = new Map<string, number>([[hub, 0]]);
+    const q = [hub];
+    while (q.length > 0) {
+      const curr = q.shift()!;
+      const d = distMap.get(curr)!;
+      for (const e of edges) {
+        const nb = e.source === curr ? e.target : e.target === curr ? e.source : null;
+        if (nb && !distMap.has(nb)) {
+          distMap.set(nb, d + 1);
+          q.push(nb);
+        }
+      }
+    }
+    const rings = new Map<number, Node[]>();
+    nodes.forEach((n) => {
+      const d = distMap.get(n.id) ?? 2;
+      const arr = rings.get(d) ?? [];
+      arr.push(n);
+      rings.set(d, arr);
+    });
+    const layoutedNodes = nodes.map((n) => {
+      const d = distMap.get(n.id) ?? 2;
+      if (d === 0) return { ...n, position: { x: 0, y: 0 } };
+      const ring = rings.get(d) || [n];
+      const idx = ring.indexOf(n);
+      const radius = d * 210;
+      const angle = (idx / ring.length) * Math.PI * 2 - Math.PI / 2;
+      return {
+        ...n,
+        position: { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius },
+      };
+    });
+    return { nodes: layoutedNodes, edges };
+  }
+
+  if (mode === "force") {
+    const pos = new Map<string, { x: number; y: number }>();
+    nodes.forEach((n, idx) => {
+      const angle = (idx / Math.max(1, nodes.length)) * Math.PI * 2;
+      const r = 180 + (idx % 3) * 80;
+      pos.set(n.id, { x: Math.cos(angle) * r, y: Math.sin(angle) * r });
+    });
+    if (selectedCiId && pos.has(selectedCiId)) {
+      pos.set(selectedCiId, { x: 0, y: 0 });
+    }
+    for (let iter = 0; iter < 28; iter++) {
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          const pA = pos.get(nodes[i].id)!;
+          const pB = pos.get(nodes[j].id)!;
+          const dx = pB.x - pA.x || 1;
+          const dy = pB.y - pA.y || 1;
+          const dist = Math.max(40, Math.hypot(dx, dy));
+          const rep = 4500 / (dist * dist);
+          pA.x -= (dx / dist) * rep;
+          pA.y -= (dy / dist) * rep;
+          pB.x += (dx / dist) * rep;
+          pB.y += (dy / dist) * rep;
+        }
+      }
+      for (const e of edges) {
+        const pA = pos.get(e.source);
+        const pB = pos.get(e.target);
+        if (!pA || !pB) continue;
+        const dx = pB.x - pA.x;
+        const dy = pB.y - pA.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const pull = (dist - 190) * 0.04;
+        pA.x += (dx / dist) * pull;
+        pA.y += (dy / dist) * pull;
+        pB.x -= (dx / dist) * pull;
+        pB.y -= (dy / dist) * pull;
+      }
+    }
+    return {
+      nodes: nodes.map((n) => ({ ...n, position: pos.get(n.id) || { x: 0, y: 0 } })),
+      edges,
+    };
+  }
 
   const dagreGraph = new dagre.graphlib.Graph();
   dagreGraph.setDefaultEdgeLabel(() => ({}));
@@ -177,7 +310,7 @@ export function layoutElementsWithDagre(
   const hubHeight = options.hubHeight ?? nodeHeight;
 
   dagreGraph.setGraph({
-    rankdir: "LR",
+    rankdir: mode === "hierarchical" ? "TB" : "LR",
     nodesep: options.nodesep ?? 48,
     ranksep: options.ranksep ?? 110,
     marginx: 50,

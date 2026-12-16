@@ -60,6 +60,9 @@ import {
   Lightbulb,
   ArrowLeftRight,
   MoreHorizontal,
+  Share2,
+  Route,
+  Calendar,
 } from "lucide-react";
 import type { Connection } from "@xyflow/react";
 import {
@@ -96,7 +99,11 @@ import {
 import { formatMoney } from "@/lib/currency";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { N8nGraphCanvas } from "./graph/N8nGraphCanvas";
-import { computeHighestImpactCi } from "./graph/graph-layout";
+import {
+  computeHighestImpactCi,
+  findShortestDependencyPath,
+  type GraphLayoutMode,
+} from "./graph/graph-layout";
 import { cn } from "@/lib/utils";
 
 type GraphMode = "all" | "upstream" | "downstream";
@@ -245,7 +252,49 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
   const [focusMode, setFocusMode] = useState<boolean>(Boolean(initialFocusCiId));
   const [focusDepth, setFocusDepth] = useState<1 | 2 | "all">(1);
   const [hopDepth, setHopDepth] = useState<1 | 2 | 3 | 4 | 5>(3);
+  const [layoutMode, setLayoutMode] = useState<GraphLayoutMode>("tiered");
+  const [pathFromId, setPathFromId] = useState<string>("");
+  const [pathToId, setPathToId] = useState<string>("");
+  const [timeTravelDays, setTimeTravelDays] = useState<0 | 7 | 14 | 30>(0);
   const [showSpofsOnly, setShowSpofsOnly] = useState<boolean>(false);
+
+  // Restore hops, dir, layout from URL query params on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const h = Number(params.get("hops"));
+    if (h >= 1 && h <= 5) setHopDepth(h as 1 | 2 | 3 | 4 | 5);
+    const d = params.get("dir");
+    if (d === "upstream" || d === "downstream" || d === "all") setGraphMode(d);
+    const l = params.get("layout");
+    if (l === "tiered" || l === "hierarchical" || l === "force" || l === "radial") setLayoutMode(l);
+  }, []);
+
+  const shortestPathResult = useMemo(() => {
+    if (!pathFromId || !pathToId) return null;
+    return findShortestDependencyPath(pathFromId, pathToId, scopedRelationships);
+  }, [pathFromId, pathToId, scopedRelationships]);
+
+  const timeFilteredRelationships = useMemo(() => {
+    if (timeTravelDays === 0) return scopedRelationships;
+    const cutoff = Date.now() - timeTravelDays * 24 * 60 * 60 * 1000;
+    return scopedRelationships.filter((r) => {
+      if (!r.createdAt) return true;
+      const t = new Date(r.createdAt).getTime();
+      return Number.isNaN(t) || t <= cutoff;
+    });
+  }, [scopedRelationships, timeTravelDays]);
+
+  const handleCopyShareLink = () => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("focus", selectedCiId);
+    url.searchParams.set("hops", String(hopDepth));
+    url.searchParams.set("dir", graphMode);
+    url.searchParams.set("layout", layoutMode);
+    navigator.clipboard?.writeText(url.toString());
+    showToast("success", "Share Link Copied", "Graph state URL copied to clipboard.");
+  };
 
   // Chaos Mode Simulation State (visual only; never mutates relationships or localStorage)
   const [chaosPlan, setChaosPlan] = useState<ChaosSimulationPlan | null>(null);
@@ -1509,6 +1558,121 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
             ))}
           </div>
 
+          {/* Layout Switcher, Path Finder, Time Travel, Share Link */}
+          <select
+            value={layoutMode}
+            onChange={(e) => setLayoutMode(e.target.value as GraphLayoutMode)}
+            aria-label="Graph layout mode"
+            title="Switch graph layout"
+            className="py-1 px-2 rounded-input text-xs bg-sunken border border-border text-text-default focus:border-primary focus:outline-none cursor-pointer"
+          >
+            <option value="tiered">Layout: Tiered</option>
+            <option value="hierarchical">Layout: Hierarchical</option>
+            <option value="force">Layout: Force</option>
+            <option value="radial">Layout: Radial</option>
+          </select>
+
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-input text-xs font-semibold border transition-colors",
+                  shortestPathResult
+                    ? "bg-primary/15 border-primary/40 text-primary"
+                    : "bg-sunken border-border text-text-secondary hover:text-text-default"
+                )}
+                title="Find shortest dependency path between two CIs"
+              >
+                <Route className="w-3.5 h-3.5" />
+                <span>Path Finder</span>
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                align="end"
+                sideOffset={6}
+                className="z-50 w-72 rounded-xl border border-border bg-surface p-3 shadow-dropdown text-xs space-y-2.5"
+              >
+                <div className="flex items-center justify-between border-b border-border pb-1.5">
+                  <span className="font-bold text-text-default">Shortest Path Finder</span>
+                  {(pathFromId || pathToId) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPathFromId("");
+                        setPathToId("");
+                      }}
+                      className="text-[11px] text-primary hover:underline"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-text-muted mb-1">CI A (Start)</label>
+                  <select
+                    value={pathFromId}
+                    onChange={(e) => setPathFromId(e.target.value)}
+                    className="w-full py-1 px-2 rounded-input bg-sunken border border-border text-text-default"
+                  >
+                    <option value="">Select CI A...</option>
+                    {scopedCis.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-text-muted mb-1">CI B (Target)</label>
+                  <select
+                    value={pathToId}
+                    onChange={(e) => setPathToId(e.target.value)}
+                    className="w-full py-1 px-2 rounded-input bg-sunken border border-border text-text-default"
+                  >
+                    <option value="">Select CI B...</option>
+                    {scopedCis.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {pathFromId && pathToId && (
+                  <p className="text-[11px] font-mono text-primary">
+                    {shortestPathResult
+                      ? `Shortest path: ${shortestPathResult.pathLength} hops (${shortestPathResult.nodeIds.size} CIs)`
+                      : "No connecting path found in current scope."}
+                  </p>
+                )}
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+
+          <select
+            value={timeTravelDays}
+            onChange={(e) => setTimeTravelDays(Number(e.target.value) as 0 | 7 | 14 | 30)}
+            aria-label="Time travel snapshot"
+            title="View relationships as of a past date (mock snapshot)"
+            className="hidden xl:block py-1 px-2 rounded-input text-xs bg-sunken border border-border text-text-default focus:border-primary focus:outline-none cursor-pointer"
+          >
+            <option value={0}>As of: Live</option>
+            <option value={7}>As of: 7d ago</option>
+            <option value={14}>As of: 14d ago</option>
+            <option value={30}>As of: 30d ago</option>
+          </select>
+
+          <Button
+            size="sm"
+            variant="outline"
+            leftIcon={<Share2 className="w-3.5 h-3.5" />}
+            onClick={handleCopyShareLink}
+            title="Copy share link with current graph state"
+          >
+            Share
+          </Button>
+
           {/* Focus Toggle & Depth Controls */}
           <div className="flex items-center bg-sunken rounded-button p-0.5 border border-border">
             <button
@@ -1749,7 +1913,10 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
             <div className="text-xs">
               <p className="font-bold text-rose-700 dark:text-rose-300">
                 Simulating failure of {chaosPlan.sourceCiName}:{" "}
-                {chaosState.downServiceIds.size} services down,{" "}
+                {chaosState.failedNodeIds.size} CIs impacted,{" "}
+                {chaosState.downServiceIds.size} business services,{" "}
+                ~{(chaosState.downServiceIds.size * 450).toLocaleString()} affected users,{" "}
+                {Math.max(1, chaosState.downServiceIds.size)} SLA risks,{" "}
                 {formatMoney(chaosRevenueLost, displayCurrency, {
                   compact: false,
                   showDecimals: false,
@@ -1887,11 +2054,13 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
             selectedCiId={selectedCiId}
             selectedEdgeId={selectedEdgeId}
             cis={scopedCis}
-            relationships={scopedRelationships}
+            relationships={timeFilteredRelationships}
             graphMode={graphMode}
             focusMode={focusMode}
             focusDepth={focusDepth}
             hopDepth={hopDepth}
+            layoutMode={layoutMode}
+            pathHighlight={shortestPathResult}
             upstreamHopMap={upstreamNodeHopMap}
             downstreamHopMap={downstreamNodeHopMap}
             upstreamEdgeIds={upstreamEdgeIds}

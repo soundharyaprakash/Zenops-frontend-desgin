@@ -7,7 +7,7 @@ import { CustomCINode } from "./CustomCINode";
 import { CustomCIEdge } from "./CustomCIEdge";
 import { GraphLegend } from "./GraphLegend";
 import { DependencyCanvas } from "./DependencyCanvas";
-import { extractVisibleSubgraph } from "./graph-layout";
+import { extractVisibleSubgraph, type GraphLayoutMode } from "./graph-layout";
 import type { ChaosVisualState } from "@/lib/relationships/chaos-simulation";
 
 const nodeTypes = {
@@ -42,6 +42,8 @@ interface N8nGraphCanvasProps {
   onConnect?: (connection: Connection) => void;
   onPaneClick?: () => void;
   fitTriggerKey?: string | number;
+  layoutMode?: GraphLayoutMode;
+  pathHighlight?: { nodeIds: Set<string>; edgeIds: Set<string> } | null;
 }
 
 export function N8nGraphCanvas({
@@ -67,6 +69,8 @@ export function N8nGraphCanvas({
   onConnect,
   onPaneClick,
   fitTriggerKey,
+  layoutMode = "tiered",
+  pathHighlight = null,
 }: N8nGraphCanvasProps) {
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [expandedClasses, setExpandedClasses] = useState<Set<string>>(new Set());
@@ -167,13 +171,14 @@ export function N8nGraphCanvas({
       const isSelected = ci.id === selectedCiId;
       const isCluster = clusterCounts.has(ci.id);
       const isFaded =
-        activeHighlightId !== null &&
-        activeHighlightId !== ci.id &&
-        !visibleRels.some(
-          (r) =>
-            (r.parentCiId === activeHighlightId && r.childCiId === ci.id) ||
-            (r.childCiId === activeHighlightId && r.parentCiId === ci.id)
-        );
+        (pathHighlight !== null && !pathHighlight.nodeIds.has(ci.id)) ||
+        (activeHighlightId !== null &&
+          activeHighlightId !== ci.id &&
+          !visibleRels.some(
+            (r) =>
+              (r.parentCiId === activeHighlightId && r.childCiId === ci.id) ||
+              (r.childCiId === activeHighlightId && r.parentCiId === ci.id)
+          ));
 
       let hopBadge: { type: "upstream" | "downstream" | "hub"; label: string } | undefined;
       if (isSelected) {
@@ -230,6 +235,7 @@ export function N8nGraphCanvas({
     visibleCis,
     visibleRels,
     clusterCounts,
+    pathHighlight,
     selectedCiId,
     activeHighlightId,
     hoveredNodeId,
@@ -247,8 +253,12 @@ export function N8nGraphCanvas({
     return visibleRels.map((rel) => {
       const isUpstreamImpacted = upstreamEdgeIds.has(rel.id);
       const isDownstreamImpacted = downstreamEdgeIds.has(rel.id);
-      const isHighlighted = directEdgeIds ? directEdgeIds.has(rel.id) : false;
-      const isFaded = directEdgeIds ? !directEdgeIds.has(rel.id) : false;
+      const isHighlighted =
+        (pathHighlight ? pathHighlight.edgeIds.has(rel.id) : false) ||
+        (directEdgeIds ? directEdgeIds.has(rel.id) : false);
+      const isFaded =
+        (pathHighlight ? !pathHighlight.edgeIds.has(rel.id) : false) ||
+        (directEdgeIds ? !directEdgeIds.has(rel.id) : false);
 
       let sourceHandle = "right";
       const targetHandle = "left";
@@ -290,6 +300,7 @@ export function N8nGraphCanvas({
     upstreamEdgeIds,
     downstreamEdgeIds,
     directEdgeIds,
+    pathHighlight,
     selectedCiId,
     chaosState,
     graphMode,
@@ -328,6 +339,7 @@ export function N8nGraphCanvas({
       hubId={selectedCiId}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
+      layoutOptions={{ layoutMode }}
       headerStrip={headerStrip}
       legendSlot={<GraphLegend />}
       themeVariant="dark"
@@ -337,7 +349,7 @@ export function N8nGraphCanvas({
       showMiniMap={true}
       centerOnHub={true}
       defaultZoom={0.95}
-      fitTriggerKey={fitTriggerKey ?? `${selectedCiId}-${effectiveDepth}-${graphMode}-${focusMode}`}
+      fitTriggerKey={fitTriggerKey ?? `${selectedCiId}-${effectiveDepth}-${graphMode}-${focusMode}-${layoutMode}`}
       nodesConnectable={nodesConnectable}
       onConnect={onConnect}
       onPaneClick={onPaneClick}

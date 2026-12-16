@@ -615,6 +615,8 @@ const INTENT_RULES: IntentRule[] = [
       ["single point of failure", 9],
       ["single points of failure", 9],
       ["most dependencies", 8.5],
+      ["explain this graph", 9],
+      ["explain graph", 8],
     ],
   },
   {
@@ -627,6 +629,8 @@ const INTENT_RULES: IntentRule[] = [
       ["outage", 5],
       ["propagate", 4.5],
       ["mean", 2.5],
+      ["fails", 5],
+      ["breaks", 4.5],
     ],
     synonyms: [
       ["impact", 4],
@@ -636,6 +640,7 @@ const INTENT_RULES: IntentRule[] = [
       ["blast radius", 7.5],
       ["impact analysis", 7.5],
       ["goes down", 7],
+      ["what breaks", 8],
       ["what does blast radius mean", 8.5],
       ["what is blast radius", 8],
     ],

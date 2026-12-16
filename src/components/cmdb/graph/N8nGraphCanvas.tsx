@@ -40,6 +40,8 @@ interface N8nGraphCanvasProps {
   onEdgeClick: (rel: CIRelationship) => void;
   nodesConnectable?: boolean;
   onConnect?: (connection: Connection) => void;
+  onPaneClick?: () => void;
+  fitTriggerKey?: string | number;
 }
 
 export function N8nGraphCanvas({
@@ -63,8 +65,11 @@ export function N8nGraphCanvas({
   onEdgeClick,
   nodesConnectable = false,
   onConnect,
+  onPaneClick,
+  fitTriggerKey,
 }: N8nGraphCanvasProps) {
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [expandedClasses, setExpandedClasses] = useState<Set<string>>(new Set());
 
   // 1. Extract visible subgraph around selected CI (1 to 5 hops)
   const effectiveDepth = focusMode ? focusDepth : hopDepth;
@@ -90,31 +95,85 @@ export function N8nGraphCanvas({
     graphMode,
   ]);
 
-  // Direct edge IDs for hovered node highlight
-  const directEdgeIds = useMemo(() => {
-    if (!hoveredNodeId) return null;
-    const set = new Set<string>();
+  // Cluster collapse: if > 5 non-selected nodes share a ciClass, collapse into "+N <Class>s"
+  const { visibleCis, visibleRels, clusterCounts } = useMemo(() => {
+    const byClass = new Map<string, CIItem[]>();
+    subgraphCis.forEach((ci) => {
+      if (ci.id === selectedCiId) return;
+      const arr = byClass.get(ci.ciClass) ?? [];
+      arr.push(ci);
+      byClass.set(ci.ciClass, arr);
+    });
+
+    const collapsedClasses = new Set<string>();
+    const redirectMap = new Map<string, string>();
+    const clusterNodes: CIItem[] = [];
+    const counts = new Map<string, number>();
+
+    byClass.forEach((items, ciClass) => {
+      if (items.length > 5 && !expandedClasses.has(ciClass)) {
+        collapsedClasses.add(ciClass);
+        const clusterId = `cluster-${ciClass}`;
+        counts.set(clusterId, items.length);
+        items.forEach((it) => redirectMap.set(it.id, clusterId));
+        clusterNodes.push({
+          ...items[0],
+          id: clusterId,
+          name: `+${items.length} ${ciClass}s`,
+          description: `Click to expand ${items.length} ${ciClass} nodes`,
+        });
+      }
+    });
+
+    const keptCis = subgraphCis.filter((ci) => !collapsedClasses.has(ci.ciClass) || ci.id === selectedCiId);
+    const mergedCis = [...keptCis, ...clusterNodes];
+
+    const seenPairs = new Set<string>();
+    const mergedRels: CIRelationship[] = [];
     subgraphRelationships.forEach((r) => {
-      if (r.parentCiId === hoveredNodeId || r.childCiId === hoveredNodeId) {
+      const s = redirectMap.get(r.parentCiId) ?? r.parentCiId;
+      const t = redirectMap.get(r.childCiId) ?? r.childCiId;
+      if (s === t) return;
+      const key = `${s}->${t}`;
+      if (redirectMap.has(r.parentCiId) || redirectMap.has(r.childCiId)) {
+        if (seenPairs.has(key)) return;
+        seenPairs.add(key);
+        mergedRels.push({ ...r, id: `crel-${key}`, parentCiId: s, childCiId: t });
+      } else {
+        mergedRels.push(r);
+      }
+    });
+
+    return { visibleCis: mergedCis, visibleRels: mergedRels, clusterCounts: counts };
+  }, [subgraphCis, subgraphRelationships, selectedCiId, expandedClasses]);
+
+  const activeHighlightId = hoveredNodeId || (focusMode ? selectedCiId : null);
+
+  // Direct edge IDs for hovered/focused node highlight
+  const directEdgeIds = useMemo(() => {
+    if (!activeHighlightId) return null;
+    const set = new Set<string>();
+    visibleRels.forEach((r) => {
+      if (r.parentCiId === activeHighlightId || r.childCiId === activeHighlightId) {
         set.add(r.id);
       }
     });
     return set;
-  }, [hoveredNodeId, subgraphRelationships]);
+  }, [activeHighlightId, visibleRels]);
 
   // 2. Build React Flow Nodes
   const initialNodes = useMemo<Node[]>(() => {
-    return subgraphCis.map((ci) => {
+    return visibleCis.map((ci) => {
       const isSelected = ci.id === selectedCiId;
+      const isCluster = clusterCounts.has(ci.id);
       const isFaded =
-        (hoveredNodeId !== null &&
-          hoveredNodeId !== ci.id &&
-          !subgraphRelationships.some(
-            (r) =>
-              (r.parentCiId === hoveredNodeId && r.childCiId === ci.id) ||
-              (r.childCiId === hoveredNodeId && r.parentCiId === ci.id)
-          )) ||
-        false;
+        activeHighlightId !== null &&
+        activeHighlightId !== ci.id &&
+        !visibleRels.some(
+          (r) =>
+            (r.parentCiId === activeHighlightId && r.childCiId === ci.id) ||
+            (r.childCiId === activeHighlightId && r.parentCiId === ci.id)
+        );
 
       let hopBadge: { type: "upstream" | "downstream" | "hub"; label: string } | undefined;
       if (isSelected) {
@@ -154,17 +213,26 @@ export function N8nGraphCanvas({
           isChaosRipple,
           isChaosDownService,
           graphMode,
-          onNodeClick,
+          onNodeClick: isCluster
+            ? () =>
+                setExpandedClasses((prev) => {
+                  const next = new Set(prev);
+                  next.add(ci.ciClass);
+                  return next;
+                })
+            : onNodeClick,
           onNodeMouseEnter: (id: string) => setHoveredNodeId(id),
           onNodeMouseLeave: () => setHoveredNodeId(null),
         },
       };
     });
   }, [
-    subgraphCis,
+    visibleCis,
+    visibleRels,
+    clusterCounts,
     selectedCiId,
+    activeHighlightId,
     hoveredNodeId,
-    subgraphRelationships,
     graphMode,
     upstreamHopMap,
     downstreamHopMap,
@@ -176,7 +244,7 @@ export function N8nGraphCanvas({
 
   // 3. Build React Flow Edges
   const initialEdges = useMemo<Edge[]>(() => {
-    return subgraphRelationships.map((rel) => {
+    return visibleRels.map((rel) => {
       const isUpstreamImpacted = upstreamEdgeIds.has(rel.id);
       const isDownstreamImpacted = downstreamEdgeIds.has(rel.id);
       const isHighlighted = directEdgeIds ? directEdgeIds.has(rel.id) : false;
@@ -218,7 +286,7 @@ export function N8nGraphCanvas({
       };
     });
   }, [
-    subgraphRelationships,
+    visibleRels,
     upstreamEdgeIds,
     downstreamEdgeIds,
     directEdgeIds,
@@ -269,8 +337,10 @@ export function N8nGraphCanvas({
       showMiniMap={true}
       centerOnHub={true}
       defaultZoom={0.95}
+      fitTriggerKey={fitTriggerKey ?? `${selectedCiId}-${effectiveDepth}-${graphMode}-${focusMode}`}
       nodesConnectable={nodesConnectable}
       onConnect={onConnect}
+      onPaneClick={onPaneClick}
     />
   );
 }

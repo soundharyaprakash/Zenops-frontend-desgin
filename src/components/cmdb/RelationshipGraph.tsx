@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback, useLayoutEffect } from "react";
 import Link from "next/link";
+import * as Popover from "@radix-ui/react-popover";
 import {
   Network,
   Plus,
@@ -224,7 +225,11 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
   const [filterClass, setFilterClass] = useState<string>("");
   const [filterTier, setFilterTier] = useState<string>("");
   const [filterCriticality, setFilterCriticality] = useState<string>("");
+  const [filterStatus, setFilterStatus] = useState<string>("");
+  const [filterEnv, setFilterEnv] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState<boolean>(false);
+  const [searchPulseKey, setSearchPulseKey] = useState<number>(0);
   const [graphMode, setGraphMode] = useState<GraphMode>("all");
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -1221,57 +1226,175 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
             </button>
           </div>
 
-          {/* Jump to CI Search Input */}
-          <div className="relative min-w-[210px]">
+          {/* Search CI in Graph (with instant jump & center) */}
+          <div className="relative min-w-[220px]">
             <Search className="w-3.5 h-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Jump to CI (e.g. Postgres)..."
+              onFocus={() => setSearchDropdownOpen(true)}
+              onBlur={() => setTimeout(() => setSearchDropdownOpen(false), 150)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSearchDropdownOpen(true);
+              }}
+              placeholder="Search CI in graph..."
+              aria-label="Search CI in graph"
               className="w-full pl-8 pr-7 py-1 rounded-input text-xs bg-sunken border border-border focus:border-primary focus:outline-none text-text-default placeholder:text-text-muted"
             />
             {searchQuery && (
               <button
+                type="button"
                 onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-default"
               >
                 <X className="w-3 h-3" />
               </button>
             )}
+            {searchDropdownOpen && searchQuery.trim().length > 0 && (
+              <div className="absolute left-0 right-0 mt-1 max-h-56 overflow-y-auto rounded-xl bg-surface border border-border shadow-dropdown p-1 z-50 text-xs">
+                {scopedCis
+                  .filter(
+                    (c) =>
+                      c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                      c.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                      c.ciClass.toLowerCase().includes(searchQuery.toLowerCase())
+                  )
+                  .slice(0, 8)
+                  .map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setSelectedCiId(c.id);
+                        setSearchPulseKey((k) => k + 1);
+                        setSearchQuery("");
+                        setSearchDropdownOpen(false);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sunken flex items-center justify-between gap-2"
+                    >
+                      <span className="font-semibold text-text-default truncate">{c.name}</span>
+                      <span className="text-[10px] font-mono text-text-muted shrink-0">
+                        {c.id} &middot; {c.ciClass}
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            )}
           </div>
 
-          {/* Filters: Class, Tier, Edges */}
+          {/* Filters Popover (Class, Tier, Status, Environment, Edge Source) */}
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-input text-xs font-semibold border transition-colors",
+                  activeFilterCount > 0 || filterStatus || filterEnv
+                    ? "bg-primary/10 border-primary/40 text-primary"
+                    : "bg-sunken border-border text-text-secondary hover:text-text-default"
+                )}
+              >
+                <Filter className="w-3.5 h-3.5" />
+                <span>Filters</span>
+                {(activeFilterCount + (filterStatus ? 1 : 0) + (filterEnv ? 1 : 0)) > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-primary text-white text-[10px] font-mono">
+                    {activeFilterCount + (filterStatus ? 1 : 0) + (filterEnv ? 1 : 0)}
+                  </span>
+                )}
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                align="start"
+                sideOffset={6}
+                className="z-50 w-72 rounded-xl border border-border bg-surface p-3 shadow-dropdown text-xs space-y-2.5"
+              >
+                <div className="flex items-center justify-between border-b border-border pb-1.5">
+                  <span className="font-bold text-text-default">Graph Filters</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleClearAllFilters();
+                      setFilterStatus("");
+                      setFilterEnv("");
+                    }}
+                    className="text-[11px] text-primary hover:underline font-medium"
+                  >
+                    Clear all
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-text-muted mb-1">CI Type</label>
+                  <select
+                    value={filterClass}
+                    onChange={(e) => setFilterClass(e.target.value)}
+                    className="w-full py-1 px-2 rounded-input bg-sunken border border-border text-text-default"
+                  >
+                    <option value="">All Classes</option>
+                    <option value="Business Service">Business Service</option>
+                    <option value="Application">Application</option>
+                    <option value="Database">Database</option>
+                    <option value="Server/VM">Server/VM</option>
+                    <option value="Container/Pod">Container/Pod</option>
+                    <option value="Network Device">Network Device</option>
+                    <option value="Security Devices">Security Devices</option>
+                    <option value="Cloud Resource">Cloud Resource</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-text-muted mb-1">Tier</label>
+                  <select
+                    value={filterTier}
+                    onChange={(e) => setFilterTier(e.target.value)}
+                    className="w-full py-1 px-2 rounded-input bg-sunken border border-border text-text-default"
+                  >
+                    <option value="">All Tiers</option>
+                    <option value="0">Tier 0 (Business Services)</option>
+                    <option value="1">Tier 1 (Applications)</option>
+                    <option value="2">Tier 2 (Compute &amp; Pods)</option>
+                    <option value="3">Tier 3 (Databases &amp; Storage)</option>
+                    <option value="4">Tier 4 (Network &amp; Security)</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-muted mb-1">Status</label>
+                    <select
+                      value={filterStatus}
+                      onChange={(e) => setFilterStatus(e.target.value)}
+                      className="w-full py-1 px-2 rounded-input bg-sunken border border-border text-text-default"
+                    >
+                      <option value="">All</option>
+                      <option value="Operational">Operational</option>
+                      <option value="Degraded">Degraded</option>
+                      <option value="Non-operational">Non-operational</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-muted mb-1">Environment</label>
+                    <select
+                      value={filterEnv}
+                      onChange={(e) => setFilterEnv(e.target.value)}
+                      className="w-full py-1 px-2 rounded-input bg-sunken border border-border text-text-default"
+                    >
+                      <option value="">All</option>
+                      <option value="Production">Production</option>
+                      <option value="Staging">Staging</option>
+                      <option value="Development">Development</option>
+                    </select>
+                  </div>
+                </div>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+
           <div className="flex items-center gap-2">
-            <select
-              value={filterClass}
-              onChange={(e) => setFilterClass(e.target.value)}
-              className="py-1 px-2.5 rounded-input text-xs bg-sunken border border-border text-text-default focus:border-primary focus:outline-none cursor-pointer"
-            >
-              <option value="">All Classes</option>
-              <option value="Business Service">Business Service</option>
-              <option value="Application">Application</option>
-              <option value="Database">Database</option>
-              <option value="Server/VM">Server/VM</option>
-              <option value="Container/Pod">Container/Pod</option>
-              <option value="Network Device">Network Device</option>
-              <option value="Security Devices">Security Devices</option>
-              <option value="Cloud Resource">Cloud Resource</option>
-            </select>
-
-            <select
-              value={filterTier}
-              onChange={(e) => setFilterTier(e.target.value)}
-              className="py-1 px-2.5 rounded-input text-xs bg-sunken border border-border text-text-default focus:border-primary focus:outline-none cursor-pointer"
-            >
-              <option value="">All Tiers</option>
-              <option value="0">Tier 0 (Business Services)</option>
-              <option value="1">Tier 1 (Applications)</option>
-              <option value="2">Tier 2 (Compute & Pods)</option>
-              <option value="3">Tier 3 (Databases & Storage)</option>
-              <option value="4">Tier 4 (Network & Security)</option>
-            </select>
-
             <select
               value={filterType}
               onChange={(e) => setFilterType(e.target.value)}
@@ -1776,12 +1899,18 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
             spofIds={spofIds}
             chaosState={chaosState}
             hasSevereRisk={upstreamImpact?.riskLevel === "Severe"}
-            filterPredicate={matchesFilter}
+            filterPredicate={(ci) =>
+              matchesFilter(ci) &&
+              (!filterStatus || ci.operationalStatus === filterStatus) &&
+              (!filterEnv || ci.environment === filterEnv)
+            }
             edgeFilterPredicate={(r) =>
               filterType === "" || filteredRelationships.some((fr) => fr.id === r.id)
             }
             onNodeClick={handleNodeClick}
             onEdgeClick={handleEdgeClick}
+            onPaneClick={() => setFocusMode(false)}
+            fitTriggerKey={`${selectedCiId}-${hopDepth}-${graphMode}-${focusMode}-${searchPulseKey}`}
             nodesConnectable={canEdit && !chaosActive}
             onConnect={handleGraphConnect}
           />

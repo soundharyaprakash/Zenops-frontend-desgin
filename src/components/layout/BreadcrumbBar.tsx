@@ -3,6 +3,8 @@
 import React from "react";
 import { usePathname } from "next/navigation";
 import { Breadcrumbs, BreadcrumbItem } from "@/components/ui/Breadcrumbs";
+import { TimezoneClockPopover } from "@/components/layout/TimezoneClockPopover";
+import { findClassNode } from "@/lib/cmdb/classHierarchy";
 
 /**
  * Resolves the breadcrumb trail for CMDB workspace routes.
@@ -72,10 +74,23 @@ export function BreadcrumbBar() {
   const pathname = usePathname() || "";
   const items = getBreadcrumbsForPath(pathname);
 
+  if (pathname === "/cis" && typeof window !== "undefined") {
+    const params = new URLSearchParams(window.location.search);
+    const cls = params.get("class") || params.get("ciClass");
+    const node = findClassNode(cls);
+    if (node) {
+      items[items.length - 1] = { label: "Configuration Items", href: "/cis" };
+      items.push({ label: node.label });
+    }
+  }
+
   return (
-    <div className="sticky top-14 z-20 shrink-0 w-full h-10 bg-app/95 backdrop-blur-sm border-b border-border px-3.5 sm:px-5 lg:px-6 flex items-center overflow-hidden">
-      <div className="max-w-7xl 2xl:max-w-[1600px] mx-auto w-full min-w-0">
-        <Breadcrumbs items={items} />
+    <div className="sticky top-14 z-20 shrink-0 w-full h-10 bg-app/95 backdrop-blur-sm border-b border-border px-3.5 sm:px-5 lg:px-6 flex items-center">
+      <div className="max-w-7xl 2xl:max-w-[1600px] mx-auto w-full min-w-0 flex items-center justify-between gap-3">
+        <div className="min-w-0 overflow-hidden">
+          <Breadcrumbs items={items} />
+        </div>
+        <TimezoneClockPopover />
       </div>
     </div>
   );

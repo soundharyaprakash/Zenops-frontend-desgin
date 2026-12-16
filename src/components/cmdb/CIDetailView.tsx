@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
+import { computeScoreReasons } from "@/lib/cmdb-metrics/trust-score";
+import { formatLifecycleStatus } from "@/lib/constants";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -63,6 +65,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { InlineEdit } from "@/components/ui/InlineEdit";
 import { TrustScoreRing } from "@/components/ui/TrustScoreRing";
 import { CIRetireModal } from "@/components/cmdb/CIRetireModal";
+import { TopologyView } from "@/components/topology/TopologyView";
 import { useCMDB } from "@/context/cmdb-context";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { formatDateTime, formatDate, cn } from "@/lib/utils";
@@ -335,7 +338,7 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
                     <div className="p-3 rounded-md bg-sunken/60 border border-border/80">
                       <span className="text-text-muted text-xs block">Lifecycle Status</span>
-                      <p className="font-semibold text-text-default mt-1">{ci.lifecycleStatus}</p>
+                      <p className="font-semibold text-text-default mt-1">{formatLifecycleStatus(ci.lifecycleStatus)}</p>
                     </div>
 
                     <div className="p-3 rounded-md bg-sunken/60 border border-border/80">
@@ -371,19 +374,27 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
               </Card>
 
               {/* Dynamic Class Attributes */}
-              {ci.attributes && Object.keys(ci.attributes).length > 0 && (
+              {((ci.classAttributes && Object.keys(ci.classAttributes).length > 0) ||
+                (ci.attributes && Object.keys(ci.attributes).length > 0)) && (
                 <Card className="bg-surface border-border">
                   <CardHeader>
-                    <div>
-                      <CardTitle className="text-xs">Class-Specific Attributes ({ci.ciClass})</CardTitle>
-                      <CardDescription className="text-xs">
-                        Runtime parameters and class-specific metrics
-                      </CardDescription>
+                    <div className="flex items-center justify-between w-full">
+                      <div>
+                        <CardTitle className="text-xs">Class-Specific Attributes ({ci.ciClass})</CardTitle>
+                        <CardDescription className="text-xs">
+                          Runtime parameters and class-specific metrics
+                        </CardDescription>
+                      </div>
+                      {(ci.isManual || ci.discoverySource?.toLowerCase().includes("manual")) && (
+                        <Lozenge appearance="subtle" variant="neutral" size="xs">
+                          Manual
+                        </Lozenge>
+                      )}
                     </div>
                   </CardHeader>
                   <CardContent>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                      {Object.entries(ci.attributes).map(([key, val]) => (
+                      {Object.entries({ ...(ci.attributes || {}), ...(ci.classAttributes || {}) }).map(([key, val]) => (
                         <div
                           key={key}
                           className="flex items-center justify-between p-2 rounded bg-sunken/50 border border-border/60"
@@ -400,106 +411,39 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
                   </CardContent>
                 </Card>
               )}
+
+              {/* Trust Score Reasons */}
+              <Card className="bg-surface border-border">
+                <CardHeader>
+                  <div>
+                    <CardTitle className="text-xs">Trust Score Reasons ({ci.trustScore}%)</CardTitle>
+                    <CardDescription className="text-xs">
+                      Factors contributing to or lowering this CI&apos;s trust score
+                    </CardDescription>
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <ul className="space-y-1.5 text-xs text-text-secondary list-disc pl-4">
+                    {(ci.scoreReasons && ci.scoreReasons.length > 0
+                      ? ci.scoreReasons
+                      : computeScoreReasons(ci)
+                    ).map((reason, idx) => (
+                      <li key={idx}>{reason}</li>
+                    ))}
+                  </ul>
+                </CardContent>
+              </Card>
             </div>
           )}
 
-          {/* TAB 2: Dependency Map & Blast Radius */}
+          {/* TAB 2: Dependency Map & Blast Radius (CI-scoped) */}
           {activeTab === "topology" && (
-            <div className="space-y-4 animate-in fade-in duration-100">
-              {impact && (
-                <div className="p-4 rounded-lg bg-surface border border-border shadow-card space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Zap className="w-4 h-4 text-warning" />
-                      <h4 className="text-xs font-bold text-text-default">
-                        Topology Blast Radius Risk: {impact.riskLevel}
-                      </h4>
-                    </div>
-                    <Lozenge
-                      appearance="bold"
-                      variant={impact.riskLevel === "Severe" ? "danger" : "warning"}
-                    >
-                      Impact Score {impact.blastRadiusScore}/100
-                    </Lozenge>
-                  </div>
-                  <p className="text-xs text-text-secondary leading-relaxed">{impact.impactSummary}</p>
-
-                  <div className="pt-2 flex justify-end">
-                    <Link href={`/relationships?ci=${ci.id}`}>
-                      <Button size="xs" variant="primary" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
-                        Open Full Dependency Graph
-                      </Button>
-                    </Link>
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Parents (Depends On) */}
-                <Card className="bg-surface border-border">
-                  <CardHeader>
-                    <CardTitle className="text-xs">Upstream Dependencies ({parents.length})</CardTitle>
-                    <CardDescription className="text-xs">CIs that this node relies on (What could be root cause?)</CardDescription>
-                  </CardHeader>
-                  <CardContent className="p-0">
-                    {parents.length > 0 ? (
-                      <div className="divide-y divide-border/60">
-                        {parents.map((p) => (
-                          <div key={p.id} className="p-3 text-xs flex items-center justify-between">
-                            <div>
-                              <Link
-                                href={`/cis/${p.parentCiId}`}
-                                className="font-semibold text-text-default hover:text-primary transition-colors block"
-                              >
-                                {p.parentCiName}
-                              </Link>
-                              <span className="text-[10px] text-text-muted font-mono">{p.parentCiId}</span>
-                            </div>
-                            <Lozenge appearance="subtle" variant="neutral">
-                              {p.relationshipType}
-                            </Lozenge>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="p-4 text-xs text-text-muted text-center">No upstream parents mapped.</p>
-                    )}
-                  </CardContent>
-                </Card>
-
-                {/* Children (Depended Upon By) */}
-                <Card className="bg-surface border-border">
-                  <CardHeader>
-                    <CardTitle className="text-xs">Downstream Dependencies ({children.length})</CardTitle>
-                    <CardDescription className="text-xs">Nodes impacted if this CI fails (What will break?)</CardDescription>
-                  </CardHeader>
-                  <CardContent className="p-0">
-                    {children.length > 0 ? (
-                      <div className="divide-y divide-border/60">
-                        {children.map((c) => (
-                          <div key={c.id} className="p-3 text-xs flex items-center justify-between">
-                            <div>
-                              <Link
-                                href={`/cis/${c.childCiId}`}
-                                className="font-semibold text-text-default hover:text-primary transition-colors block"
-                              >
-                                {c.childCiName}
-                              </Link>
-                              <span className="text-[10px] text-text-muted font-mono">{c.childCiId}</span>
-                            </div>
-                            <Lozenge appearance="subtle" variant="info">
-                              {c.relationshipType}
-                            </Lozenge>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="p-4 text-xs text-text-muted text-center">No downstream dependents mapped.</p>
-                    )}
-                  </CardContent>
-                </Card>
-              </div>
-            </div>
+            <TopologyView
+              key={ci.id}
+              mode="ci"
+              focusCiId={ci.id}
+              depth={1}
+            />
           )}
 
           {/* TAB 3: Related ITSM Records */}

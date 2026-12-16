@@ -1,5 +1,9 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
+import {
+  formatDateTime as formatTimezoneDateTime,
+  type FormatDateTimeOptions,
+} from "../lib/timezone/timezone";
 
 /**
  * Merges Tailwind and conditional class names safely without style conflicts.
@@ -9,45 +13,23 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 /**
- * Formats an ISO date-time string into a human-readable format.
- * Example: "Nov 12, 2026, 04:30 PM"
+ * Formats an ISO date-time string into the active display timezone.
  */
-export function formatDateTime(isoString: string): string {
-  if (!isoString) return "—";
-  try {
-    const d = new Date(isoString);
-    if (isNaN(d.getTime())) return isoString;
-    return d.toLocaleString("en-US", {
-      timeZone: "UTC",
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return isoString;
-  }
+export function formatDateTime(
+  isoString: string | Date | number | null | undefined,
+  options?: FormatDateTimeOptions
+): string {
+  return formatTimezoneDateTime(isoString, options);
 }
 
 /**
- * Formats an ISO date string into a date format.
- * Example: "Nov 12, 2026"
+ * Formats an ISO date string into the active display timezone (date only).
  */
-export function formatDate(isoString: string): string {
-  if (!isoString) return "—";
-  try {
-    const d = new Date(isoString);
-    if (isNaN(d.getTime())) return isoString;
-    return d.toLocaleDateString("en-US", {
-      timeZone: "UTC",
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-  } catch {
-    return isoString;
-  }
+export function formatDate(
+  isoString: string | Date | number | null | undefined,
+  options?: FormatDateTimeOptions
+): string {
+  return formatTimezoneDateTime(isoString, { ...options, dateOnly: true });
 }
 
 /**

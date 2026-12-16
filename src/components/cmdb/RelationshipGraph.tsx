@@ -66,6 +66,8 @@ import {
   RelationshipType,
   DirectionType,
   CriticalityWeight,
+  RelationshipSource,
+  RelationshipStatus,
   CIClass,
 } from "@/types/cmdb";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
@@ -159,7 +161,11 @@ function isEdgeStale(rel: CIRelationship): boolean {
   return Date.now() - new Date(rel.lastSeen).getTime() > thirtyDaysMs;
 }
 
-export function RelationshipGraph() {
+export interface RelationshipGraphProps {
+  initialFocusCiId?: string;
+}
+
+export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps = {}) {
   const {
     cis,
     relationships,
@@ -194,16 +200,24 @@ export function RelationshipGraph() {
     return computeHighestImpactCi(scopedCis, getImpactAnalysis);
   }, [scopedCis, getImpactAnalysis]);
 
-  const [selectedCiId, setSelectedCiId] = useState<string>(initialComputedCiId || "CI-1002");
+  const [selectedCiId, setSelectedCiId] = useState<string>(
+    initialFocusCiId || initialComputedCiId || "CI-1002"
+  );
 
   useEffect(() => {
+    if (initialFocusCiId && scopedCis.some((c) => c.id === initialFocusCiId)) {
+      setSelectedCiId(initialFocusCiId);
+      setFocusMode(true);
+      return;
+    }
     if (
+      !initialFocusCiId &&
       initialComputedCiId &&
       (!selectedCiId || selectedCiId === "CI-1002" || !scopedCis.some((c) => c.id === selectedCiId))
     ) {
       setSelectedCiId(initialComputedCiId);
     }
-  }, [initialComputedCiId, scopedCis, selectedCiId]);
+  }, [initialFocusCiId, initialComputedCiId, scopedCis, selectedCiId]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [filterType, setFilterType] = useState<string>("");
   const [filterClass, setFilterClass] = useState<string>("");
@@ -221,7 +235,7 @@ export function RelationshipGraph() {
   const [collapsedTiers, setCollapsedTiers] = useState<Set<number>>(new Set());
 
   // Focus View State
-  const [focusMode, setFocusMode] = useState<boolean>(false);
+  const [focusMode, setFocusMode] = useState<boolean>(Boolean(initialFocusCiId));
   const [focusDepth, setFocusDepth] = useState<1 | 2 | "all">(1);
   const [showSpofsOnly, setShowSpofsOnly] = useState<boolean>(false);
 
@@ -275,6 +289,9 @@ export function RelationshipGraph() {
   const [relType, setRelType] = useState<RelationshipType>("Depends on");
   const [direction, setDirection] = useState<DirectionType>("Downstream");
   const [critWeight, setCritWeight] = useState<CriticalityWeight>("High");
+  const [numericWeight, setNumericWeight] = useState<number>(1);
+  const [edgeSource, setEdgeSource] = useState<RelationshipSource>("manual");
+  const [edgeStatus, setEdgeStatus] = useState<RelationshipStatus>("active");
   const [notes, setNotes] = useState("");
   const [addEdgeError, setAddEdgeError] = useState<string | null>(null);
 
@@ -470,6 +487,9 @@ export function RelationshipGraph() {
       setRelType("Depends on");
       setDirection("Downstream");
       setCritWeight("High");
+      setNumericWeight(1);
+      setEdgeSource("manual");
+      setEdgeStatus("active");
       setNotes("");
       setAddEdgeError(null);
       setIsAddModalOpen(true);
@@ -1111,9 +1131,10 @@ export function RelationshipGraph() {
       relationshipType: relType,
       direction: relType === "Connects to" ? "Bidirectional" : "Downstream",
       criticalityWeight: critWeight,
+      numericWeight: Number(numericWeight) || 1,
       notes: notes || "Manually provisioned architectural edge",
-      status: "active",
-      source: "manual",
+      status: edgeStatus,
+      source: edgeSource,
     });
 
     setIsAddModalOpen(false);
@@ -2097,12 +2118,33 @@ export function RelationshipGraph() {
                 )}
                 {selectedEdge.lastSeen && (
                   <div>
-                    <span className="text-[10px] text-text-muted block">Last Observed</span>
+                    <span className="text-[10px] text-text-muted block">Last confirmed</span>
                     <span className="font-mono text-[10px] text-text-default">
                       {new Date(selectedEdge.lastSeen).toLocaleDateString()}
                     </span>
                   </div>
                 )}
+                <div>
+                  <span className="text-[10px] text-text-muted block">Source &amp; Status</span>
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    <span className="font-medium text-text-default capitalize">
+                      {selectedEdge.source || "manual"}
+                    </span>
+                    <Lozenge
+                      appearance="subtle"
+                      variant={isEdgeStale(selectedEdge) ? "warning" : selectedEdge.status === "retired" ? "neutral" : "success"}
+                      size="xs"
+                    >
+                      {isEdgeStale(selectedEdge) ? "Stale" : selectedEdge.status || "active"}
+                    </Lozenge>
+                  </div>
+                </div>
+                <div>
+                  <span className="text-[10px] text-text-muted block">Weight</span>
+                  <span className="font-mono font-medium text-text-default">
+                    {selectedEdge.numericWeight ?? 1} ({selectedEdge.criticalityWeight})
+                  </span>
+                </div>
               </div>
 
               {/* Plain Language Explanation */}
@@ -2623,6 +2665,12 @@ export function RelationshipGraph() {
                     <option value="Runs on">Runs on</option>
                     <option value="Hosted on">Hosted on</option>
                     <option value="Connects to">Connects to</option>
+                    <option value="Contains">Contains</option>
+                    <option value="Backs up">Backs up</option>
+                    <option value="Used by">Used by</option>
+                    <option value="Owned by">Owned by</option>
+                    <option value="Provides to">Provides to</option>
+                    <option value="Managed by">Managed by</option>
                   </select>
                 </div>
 
@@ -2637,6 +2685,44 @@ export function RelationshipGraph() {
                     <option value="High">High</option>
                     <option value="Medium">Medium</option>
                     <option value="Low">Low</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-text-default mb-1">Weight (1–10)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={numericWeight}
+                    onChange={(e) => setNumericWeight(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-text-default mb-1">Source</label>
+                  <select
+                    value={edgeSource}
+                    onChange={(e) => setEdgeSource(e.target.value as RelationshipSource)}
+                    className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs"
+                  >
+                    <option value="manual">Manual</option>
+                    <option value="discovered">Discovery</option>
+                    <option value="imported">Imported</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-text-default mb-1">Status</label>
+                  <select
+                    value={edgeStatus}
+                    onChange={(e) => setEdgeStatus(e.target.value as RelationshipStatus)}
+                    className="w-full p-2 rounded-input bg-sunken border border-border text-text-default text-xs"
+                  >
+                    <option value="active">Active</option>
+                    <option value="stale">Stale</option>
+                    <option value="retired">Retired</option>
                   </select>
                 </div>
               </div>

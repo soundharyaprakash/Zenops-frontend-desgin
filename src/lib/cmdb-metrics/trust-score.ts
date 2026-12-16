@@ -232,7 +232,7 @@ export function calculateEstateTrustScore(
     },
     {
       id: "consistency",
-      label: "Consistency",
+      label: "Accuracy and consistency",
       weightPct: 20,
       weightLabel: "20%",
       score: pConsistency,
@@ -243,7 +243,7 @@ export function calculateEstateTrustScore(
     },
     {
       id: "topology",
-      label: "Topology",
+      label: "Relationship health",
       weightPct: 15,
       weightLabel: "15%",
       score: pTopology,
@@ -254,13 +254,13 @@ export function calculateEstateTrustScore(
     },
     {
       id: "ownership",
-      label: "Owner",
+      label: "Ownership and attestation",
       weightPct: 10,
       weightLabel: "10%",
       score: pOwnership,
       contribution: Number(cOwnership.toFixed(1)),
       color: "#EC4899",
-      description: "Assigned individual owner, technical owner, and active support group.",
+      description: "Assigned individual owner, support group, and active attestation.",
       status: pOwnership >= 80 ? "Healthy" : "Below target",
     },
   ];
@@ -301,11 +301,57 @@ export function isAttestationValid(
  * Recalculates an individual CI's trustScore and scoreComponents after attestation
  * or ownership updates without artificially forcing a 100% score.
  */
+export function computeScoreReasons(
+  ci: CIItem,
+  now: Date = new Date()
+): string[] {
+  const reasons: string[] = [];
+  const stale = isCIStale(ci.lastDiscovered, ci.ciClass).isStale;
+  const attestationValid = isAttestationValid(ci.lastVerified, now);
+  const owned = hasOwner(ci);
+  const hasSupport =
+    Boolean(ci.supportGroup) &&
+    ci.supportGroup.trim() !== "" &&
+    ci.supportGroup.toLowerCase() !== "unassigned";
+
+  if (stale) reasons.push("Discovery telemetry is stale");
+  if (!owned) reasons.push("Missing assigned owner");
+  if (!hasSupport) reasons.push("Missing support group");
+  if (!attestationValid) reasons.push("Attestation expired (>90 days) or unverified");
+  if (ci.qualityFlags?.includes("Orphan CI") || ci.qualityFlags?.includes("Orphan")) {
+    reasons.push("No active dependency relationships (Orphan CI)");
+  }
+  if (ci.qualityFlags?.includes("Duplicate Suspect") || ci.qualityFlags?.includes("Duplicate suspect")) {
+    reasons.push("Duplicate suspect identifier collision");
+  }
+  if (ci.qualityFlags?.includes("Attribute Conflict") || ci.qualityFlags?.includes("Conflict")) {
+    reasons.push("Attribute conflict across discovery sources");
+  }
+  if (
+    !ci.serialNumber &&
+    !ci.identificationKeys?.cloudResourceId &&
+    !ci.identificationKeys?.uuid &&
+    !ci.attributes?.ipAddress &&
+    !ci.ip_address
+  ) {
+    reasons.push("Missing primary identification keys");
+  }
+  if (reasons.length === 0) {
+    reasons.push("All 5 Trust Score pillars are healthy");
+  }
+  return reasons;
+}
+
 export function recalculateCITrustScore(
   ci: CIItem,
   now: Date = new Date(),
   weights: TrustScoreWeights = DEFAULT_TRUST_SCORE_WEIGHTS
-): { trustScore: number; scoreComponents: CIItem["scoreComponents"]; attestationExpired: boolean } {
+): {
+  trustScore: number;
+  scoreComponents: CIItem["scoreComponents"];
+  scoreReasons: string[];
+  attestationExpired: boolean;
+} {
   const stale = isCIStale(ci.lastDiscovered, ci.ciClass).isStale;
   const attestationValid = isAttestationValid(ci.lastVerified, now);
   const owned = hasOwner(ci);
@@ -363,6 +409,8 @@ export function recalculateCITrustScore(
       ownerScore * wOwn
   );
 
+  const scoreReasons = computeScoreReasons(ci, now);
+
   return {
     trustScore: Math.max(20, Math.min(98, weighted)),
     scoreComponents: {
@@ -371,6 +419,7 @@ export function recalculateCITrustScore(
       accuracy,
       reconciliation,
     },
+    scoreReasons,
     attestationExpired: !attestationValid,
   };
 }

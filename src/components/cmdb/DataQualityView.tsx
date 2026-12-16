@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ShieldCheck,
   AlertTriangle,
@@ -78,16 +78,20 @@ export function DataQualityView() {
   } = useCMDB();
 
   // Navigation & Category Tab state (Priority 4, Item 17)
+  const router = useRouter();
   const searchParams = useSearchParams();
   const [activeTab, setActiveTab] = useState<DQCategoryTab>("all");
   const [viewScope, setViewScope] = useState<"open" | "resolved">("open");
   const [isGroupedByCI, setIsGroupedByCI] = useState<boolean>(false);
   const [bulkThreshold, setBulkThreshold] = useState<number>(DEFAULT_BULK_CONFIDENCE_THRESHOLD);
+  const [ciFilterIds, setCiFilterIds] = useState<string[]>([]);
+  const [ciFilterPrimaryId, setCiFilterPrimaryId] = useState<string>("");
+  const [ciFilterLabel, setCiFilterLabel] = useState<string>("");
 
   const dqCounts = useDataQualityCounts({ viewScope, bulkThreshold });
   const scopedDataQualityTasks = dqCounts.scopedTasks;
 
-  // Sync with URL query parameters (?tab=stale, ?tab=missing-owner, ?type=...)
+  // Sync with URL query parameters (?tab=stale, ?tab=missing-owner, ?type=..., ?ci=..., ?cis=...)
   useEffect(() => {
     if (!searchParams) return;
     const tabParam = searchParams.get("tab") as DQCategoryTab;
@@ -97,6 +101,25 @@ export function DataQualityView() {
     const typeParam = searchParams.get("type");
     if (typeParam) {
       setSearchQuery(typeParam);
+    }
+
+    const ciParam = searchParams.get("ci")?.trim() || "";
+    const cisParam = searchParams.get("cis")?.trim() || "";
+    const serviceParam = searchParams.get("service")?.trim() || "";
+    if (ciParam || cisParam) {
+      const parsedIds = Array.from(
+        new Set([
+          ...(ciParam ? [ciParam] : []),
+          ...(cisParam ? cisParam.split(",").map((s) => s.trim()).filter(Boolean) : []),
+        ])
+      );
+      setCiFilterIds(parsedIds);
+      setCiFilterPrimaryId(ciParam || parsedIds[0] || "");
+      setCiFilterLabel(serviceParam || ciParam || parsedIds[0] || "");
+    } else {
+      setCiFilterIds([]);
+      setCiFilterPrimaryId("");
+      setCiFilterLabel("");
     }
   }, [searchParams]);
 
@@ -258,7 +281,13 @@ export function DataQualityView() {
   // ---------------------------------------------------------------------------
 
   const filteredTasks = useMemo(() => {
+    const ciFilterSet = ciFilterIds.length > 0 ? new Set(ciFilterIds) : null;
     return scopedDataQualityTasks.filter((task) => {
+      // 0. CI / Service scope filter (from ?ci= / ?cis=)
+      if (ciFilterSet && !ciFilterSet.has(task.ciId)) {
+        return false;
+      }
+
       // 1. View Scope: Open vs Resolved (mutually exclusive)
       const resolved = isResolvedDQStatus(task.status);
       if (viewScope === "open" ? resolved : !resolved) {
@@ -334,6 +363,7 @@ export function DataQualityView() {
     selectedSeverity,
     selectedEnvironment,
     searchQuery,
+    ciFilterIds,
     cis,
   ]);
 
@@ -705,6 +735,38 @@ export function DataQualityView() {
       {/* ----------------------------------------------------------------------- */}
       {/* SEARCH, SORT, AND MULTI-FILTERS BAR (Follow-up Item 2: Added Owner & Category) */}
       {/* ----------------------------------------------------------------------- */}
+      {ciFilterIds.length > 0 && (
+        <div className="px-3 py-2 rounded-lg bg-primary/10 border border-primary/25 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <Filter className="w-3.5 h-3.5 text-primary shrink-0" />
+            <span className="font-semibold text-text-default">
+              Filtered by CI: {ciFilterLabel}
+              {ciFilterPrimaryId && ciFilterLabel !== ciFilterPrimaryId ? ` (${ciFilterPrimaryId})` : ""}
+            </span>
+            {ciFilterIds.length > 1 && (
+              <span className="text-[11px] font-mono text-text-muted">
+                (+{ciFilterIds.length - 1} dependent CIs)
+              </span>
+            )}
+            <span className="text-[11px] font-mono text-primary font-semibold">
+              &middot; {filteredTasks.length} {filteredTasks.length === 1 ? "task" : "tasks"}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setCiFilterIds([]);
+              setCiFilterPrimaryId("");
+              setCiFilterLabel("");
+              router.replace("/data-quality");
+            }}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface border border-border text-[11px] font-semibold text-text-default hover:text-primary transition-colors"
+          >
+            <X className="w-3 h-3" /> Clear CI filter
+          </button>
+        </div>
+      )}
+
       <div className="p-3 bg-surface rounded-lg border border-border flex flex-col gap-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           {/* Search Bar */}

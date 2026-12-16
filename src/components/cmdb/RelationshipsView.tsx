@@ -1,10 +1,18 @@
 "use client";
 
-import React from "react";
-import { RelationshipGraph } from "@/components/cmdb/RelationshipGraph";
+import React, { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { TopologyView } from "@/components/topology/TopologyView";
 import { usePermission } from "@/components/rbac/usePermission";
 import { AccessDenied } from "@/components/rbac/AccessDenied";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
+
+function RelationshipsContent() {
+  const searchParams = useSearchParams();
+  const focusCiId = searchParams.get("focus") || searchParams.get("ci") || undefined;
+
+  return <TopologyView mode="global" focusCiId={focusCiId} />;
+}
 
 export function RelationshipsView() {
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
@@ -29,7 +37,9 @@ export function RelationshipsView() {
         </p>
       </div>
 
-      <RelationshipGraph />
+      <Suspense fallback={<div className="h-96 rounded-xl bg-sunken animate-pulse" />}>
+        <RelationshipsContent />
+      </Suspense>
     </div>
   );
 }

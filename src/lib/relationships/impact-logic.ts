@@ -39,9 +39,12 @@ export function getNormalizedDependencies(rel: CIRelationship): NormalizedDepend
     case "Hosted on":
     case "Runs on":
     case "Managed by":
+    case "Owned by":
       return [{ dependentId: rel.parentCiId, providerId: rel.childCiId, relationship: rel, isBidirectional: false }];
     case "Contains":
     case "Provides to":
+    case "Backs up":
+    case "Used by":
       return [{ dependentId: rel.childCiId, providerId: rel.parentCiId, relationship: rel, isBidirectional: false }];
     case "Connects to":
       return [
@@ -265,8 +268,11 @@ export function computeImpactAnalysis(
       d.ci.ciClass === "Server/VM"
   ).length;
 
-  // Blast Radius Score Formula: min(100, 34 * number of Tier 0 services reached)
-  const blastRadiusScore = Math.min(100, Math.round(34 * tier0Count));
+  // Blast Radius Score Formula: min(100, 34 * weighted Tier 0 services reached; default numericWeight = 1)
+  const weightedTier0Count = dependents
+    .filter((d) => d.ci.ciClass === "Business Service" || d.ci.ciClass === "Service Offering")
+    .reduce((sum, d) => sum + (typeof d.relationship.numericWeight === "number" && d.relationship.numericWeight > 0 ? d.relationship.numericWeight : 1), 0);
+  const blastRadiusScore = Math.min(100, Math.round(34 * weightedTier0Count));
 
   // Risk Level: >=75 SEVERE, >=40 HIGH, >0 MODERATE, 0 LOW
   let riskLevel: "Severe" | "High" | "Moderate" | "Low" = "Low";
@@ -418,16 +424,29 @@ export interface SPOFDetectionResult {
 /**
  * Checks whether a relationship edge is currently active (ignores pending, pending-review, and stale).
  */
+export function isRelationshipStale(
+  rel: CIRelationship,
+  thresholdDays: number = 30,
+  nowMs: number = Date.now()
+): boolean {
+  if (rel.status === "stale") return true;
+  if (!rel.lastSeen) return false;
+  const thresholdMs = thresholdDays * 24 * 60 * 60 * 1000;
+  const seenMs = new Date(rel.lastSeen).getTime();
+  return !isNaN(seenMs) && nowMs - seenMs > thresholdMs;
+}
+
 export function isActiveRelationshipEdge(rel: CIRelationship, nowMs: number = Date.now()): boolean {
-  if (rel.status === "pending-review" || rel.status === "pending" || rel.status === "stale") {
+  if (
+    rel.status === "pending-review" ||
+    rel.status === "pending" ||
+    rel.status === "stale" ||
+    rel.status === "retired"
+  ) {
     return false;
   }
-  if (rel.lastSeen) {
-    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
-    const seenMs = new Date(rel.lastSeen).getTime();
-    if (!isNaN(seenMs) && nowMs - seenMs > thirtyDaysMs) {
-      return false;
-    }
+  if (isRelationshipStale(rel, 30, nowMs)) {
+    return false;
   }
   return true;
 }

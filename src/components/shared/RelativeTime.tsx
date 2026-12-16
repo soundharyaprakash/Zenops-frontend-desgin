@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import { Clock } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 export interface RelativeTimeProps {
   isoString: string;
@@ -26,6 +27,7 @@ export const RelativeTime: React.FC<RelativeTimeProps> = ({
   className,
 }) => {
   const [showAbsolute, setShowAbsolute] = useState(false);
+  const { timezone } = useTimezone();
 
   const date = new Date(isoString);
   const isValid = !isNaN(date.getTime());
@@ -49,13 +51,12 @@ export const RelativeTime: React.FC<RelativeTimeProps> = ({
     relativeAge = `${diffMins}m ago`;
   }
 
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const absoluteFormatted =
-    statedTimeZone === "UTC"
-      ? `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(
-          date.getUTCHours()
-        )}:${pad(date.getUTCMinutes())} UTC`
-      : date.toLocaleString();
+  const targetTz = statedTimeZone === "UTC" ? timezone : statedTimeZone;
+  const absoluteFormatted = formatDateTime(isoString, {
+    timeZone: targetTz,
+    includeAbbreviation: true,
+    includeUtc: true,
+  });
 
   // Next run calculation
   let nextRunText = "";

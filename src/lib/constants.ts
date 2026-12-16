@@ -20,15 +20,36 @@ export const CI_CLASSES: CIClass[] = [
 ];
 
 export const LIFECYCLE_STATUSES: LifecycleStatus[] = [
+  "Requested",
   "Pipeline",
   "Ordered",
+  "Built/Installed",
   "In Stock",
   "In Test",
+  "Live",
   "In Use",
+  "In Maintenance",
   "Maintenance",
   "Retired",
   "Disposed",
 ];
+
+export const SPEC_LIFECYCLE_STATUSES: LifecycleStatus[] = [
+  "Requested",
+  "Ordered",
+  "Built/Installed",
+  "Live",
+  "In Maintenance",
+  "Retired",
+  "Disposed",
+];
+
+export function formatLifecycleStatus(status: string | undefined | null): string {
+  if (!status) return "Live";
+  if (status === "In Use") return "Live";
+  if (status === "Maintenance") return "In Maintenance";
+  return status;
+}
 
 export const OPERATIONAL_STATUSES: OperationalStatus[] = [
   "Operational",
@@ -36,6 +57,7 @@ export const OPERATIONAL_STATUSES: OperationalStatus[] = [
   "Maintenance",
   "Non-operational",
   "Offline",
+  "Unknown",
 ];
 
 export const ENVIRONMENTS: Environment[] = [
@@ -47,6 +69,7 @@ export const ENVIRONMENTS: Environment[] = [
 ];
 
 export const BUSINESS_CRITICALITIES: BusinessCriticality[] = [
+  "Tier 0 - Mission Critical",
   "Tier 1 - Mission Critical",
   "Tier 2 - Business Critical",
   "Tier 3 - Business Operational",

@@ -21,7 +21,13 @@ export type SourceType =
   | "Network Scanner"
   | "Kubernetes Operator"
   | "API Integration"
-  | "Import";
+  | "Import"
+  | "Agent"
+  | "Agentless scan"
+  | "Cloud API"
+  | "Kubernetes"
+  | "SaaS"
+  | "Import file";
 
 export type SourceRole = "discovery" | "import";
 

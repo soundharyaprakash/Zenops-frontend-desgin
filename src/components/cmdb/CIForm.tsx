@@ -44,6 +44,8 @@ import { CURRENCY_METADATA, SUPPORTED_CURRENCIES } from "@/lib/currency";
 import {
   CI_CLASSES,
   LIFECYCLE_STATUSES,
+  SPEC_LIFECYCLE_STATUSES,
+  formatLifecycleStatus,
   OPERATIONAL_STATUSES,
   ENVIRONMENTS,
   BUSINESS_CRITICALITIES,
@@ -171,7 +173,10 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Business Rule: Live CI needs Owner & Support Group
-  const isLive = operationalStatus === "Operational" || lifecycleStatus === "In Use";
+  const isLive =
+    operationalStatus === "Operational" ||
+    lifecycleStatus === "In Use" ||
+    lifecycleStatus === "Live";
   const hasOwner = owner && owner.trim() !== "" && owner !== "Unassigned";
   const hasSupport = supportGroup && supportGroup.trim() !== "" && supportGroup !== "Unassigned";
   const missingOwnerWarning = isLive && (!hasOwner || !hasSupport);
@@ -347,7 +352,10 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
       firstDiscovered: initialCI?.firstDiscovered || new Date().toISOString(),
       lastDiscovered: new Date().toISOString(),
       lastVerified: new Date().toISOString(),
-      sourceRanking: Number(sourceRanking),
+      sourceRanking: discoverySource.toLowerCase().includes("manual")
+        ? 1
+        : Number(sourceRanking),
+      isManual: true,
       trustScore: previewTrustScore,
       scoreComponents: initialCI?.scoreComponents || {
         completeness: hasOwner && hasSupport ? 95 : 65,
@@ -362,6 +370,10 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
       ],
       qualityFlags: missingOwnerWarning ? ["Missing Required Owner"] : [],
       attributes: {
+        ...dynamicAttrs,
+        managedByGroup,
+      },
+      classAttributes: {
         ...dynamicAttrs,
         managedByGroup,
       },
@@ -549,16 +561,27 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
 
             <Select
               label="Lifecycle Status"
-              value={lifecycleStatus}
+              value={
+                lifecycleStatus === "In Use"
+                  ? "Live"
+                  : lifecycleStatus === "Maintenance"
+                  ? "In Maintenance"
+                  : lifecycleStatus
+              }
               disabled={isFieldLocked("lifecycleStatus")}
               title={isFieldLocked("lifecycleStatus") ? lockTooltip : undefined}
               onChange={(e) => setLifecycleStatus(e.target.value as LifecycleStatus)}
             >
-              {LIFECYCLE_STATUSES.map((life) => (
+              {SPEC_LIFECYCLE_STATUSES.map((life) => (
                 <option key={life} value={life}>
                   {life}
                 </option>
               ))}
+              {!SPEC_LIFECYCLE_STATUSES.includes(lifecycleStatus) &&
+                lifecycleStatus !== "In Use" &&
+                lifecycleStatus !== "Maintenance" && (
+                  <option value={lifecycleStatus}>{formatLifecycleStatus(lifecycleStatus)}</option>
+                )}
             </Select>
           </div>
 
@@ -723,7 +746,13 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
           {ciClass === "Server/VM" && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <Input
-                label="OS Name"
+                label="Hostname"
+                placeholder="e.g. prod-app-01"
+                value={dynamicAttrs.hostname || ""}
+                onChange={(e) => handleDynamicChange("hostname", e.target.value)}
+              />
+              <Input
+                label="OS Name & Version"
                 placeholder="e.g. Amazon Linux 2023 / Ubuntu 22.04"
                 value={dynamicAttrs.osName || ""}
                 onChange={(e) => handleDynamicChange("osName", e.target.value)}
@@ -742,16 +771,41 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
                 value={dynamicAttrs.ramGb || ""}
                 onChange={(e) => handleDynamicChange("ramGb", Number(e.target.value))}
               />
+              <Input
+                label="Disk (GB)"
+                type="number"
+                placeholder="e.g. 500"
+                value={dynamicAttrs.diskGb || ""}
+                onChange={(e) => handleDynamicChange("diskGb", Number(e.target.value))}
+              />
+              <Input
+                label="Virtualization Platform"
+                placeholder="e.g. AWS EC2 / VMware ESXi"
+                value={dynamicAttrs.virtualizationType || ""}
+                onChange={(e) => handleDynamicChange("virtualizationType", e.target.value)}
+              />
+              <Input
+                label="Host / Cluster"
+                placeholder="e.g. esxi-cluster-01"
+                value={dynamicAttrs.clusterName || ""}
+                onChange={(e) => handleDynamicChange("clusterName", e.target.value)}
+              />
             </div>
           )}
 
           {ciClass === "Database" && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <Input
-                label="DB Engine"
+                label="DB Engine & Version"
                 placeholder="e.g. PostgreSQL 15.4"
                 value={dynamicAttrs.dbEngine || ""}
                 onChange={(e) => handleDynamicChange("dbEngine", e.target.value)}
+              />
+              <Input
+                label="Instance Name"
+                placeholder="e.g. ledger-prod-01"
+                value={dynamicAttrs.instanceName || ""}
+                onChange={(e) => handleDynamicChange("instanceName", e.target.value)}
               />
               <Input
                 label="Port Number"
@@ -767,16 +821,28 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
                 value={dynamicAttrs.storageGb || ""}
                 onChange={(e) => handleDynamicChange("storageGb", Number(e.target.value))}
               />
+              <Input
+                label="Backup Policy"
+                placeholder="e.g. Daily snapshots + 30d PITR"
+                value={dynamicAttrs.backupPolicy || ""}
+                onChange={(e) => handleDynamicChange("backupPolicy", e.target.value)}
+              />
+              <Input
+                label="Replication Role"
+                placeholder="e.g. Primary / Read Replica"
+                value={dynamicAttrs.replicationRole || ""}
+                onChange={(e) => handleDynamicChange("replicationRole", e.target.value)}
+              />
             </div>
           )}
 
           {ciClass === "Container/Pod" && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <Input
-                label="Container Image"
-                placeholder="e.g. registry.zenops.io/auth:v2.4"
-                value={dynamicAttrs.image || ""}
-                onChange={(e) => handleDynamicChange("image", e.target.value)}
+                label="Cluster"
+                placeholder="e.g. eks-prod-us-east-1"
+                value={dynamicAttrs.clusterName || ""}
+                onChange={(e) => handleDynamicChange("clusterName", e.target.value)}
               />
               <Input
                 label="Namespace"
@@ -785,16 +851,230 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
                 onChange={(e) => handleDynamicChange("namespace", e.target.value)}
               />
               <Input
+                label="Image & Tag"
+                placeholder="e.g. registry.zenops.io/auth:v2.4"
+                value={dynamicAttrs.image || dynamicAttrs.containerImage || ""}
+                onChange={(e) => handleDynamicChange("image", e.target.value)}
+              />
+              <Input
                 label="Replica Count"
                 type="number"
                 placeholder="e.g. 3"
-                value={dynamicAttrs.replicas || ""}
+                value={dynamicAttrs.replicas || dynamicAttrs.podReplicas || ""}
                 onChange={(e) => handleDynamicChange("replicas", Number(e.target.value))}
+              />
+              <Input
+                label="Orchestrator Version"
+                placeholder="e.g. Kubernetes v1.29"
+                value={dynamicAttrs.orchestratorVersion || ""}
+                onChange={(e) => handleDynamicChange("orchestratorVersion", e.target.value)}
               />
             </div>
           )}
 
-          {ciClass !== "Server/VM" && ciClass !== "Database" && ciClass !== "Container/Pod" && (
+          {ciClass === "Application" && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Input
+                label="Application Name"
+                placeholder="e.g. Checkout Gateway"
+                value={dynamicAttrs.appName || ""}
+                onChange={(e) => handleDynamicChange("appName", e.target.value)}
+              />
+              <Input
+                label="Version"
+                placeholder="e.g. v3.14.2"
+                value={dynamicAttrs.appVersion || ""}
+                onChange={(e) => handleDynamicChange("appVersion", e.target.value)}
+              />
+              <Input
+                label="Tech Stack"
+                placeholder="e.g. Node.js 20 / Next.js"
+                value={dynamicAttrs.runtimeStack || ""}
+                onChange={(e) => handleDynamicChange("runtimeStack", e.target.value)}
+              />
+              <Input
+                label="Repository URL"
+                placeholder="e.g. https://github.com/org/repo"
+                value={dynamicAttrs.repositoryUrl || ""}
+                onChange={(e) => handleDynamicChange("repositoryUrl", e.target.value)}
+              />
+              <Input
+                label="Deployment Type"
+                placeholder="e.g. Container / Serverless / VM"
+                value={dynamicAttrs.deploymentType || ""}
+                onChange={(e) => handleDynamicChange("deploymentType", e.target.value)}
+              />
+              <Input
+                label="Release Owner"
+                placeholder="e.g. Sarah Jenkins"
+                value={dynamicAttrs.releaseOwner || ""}
+                onChange={(e) => handleDynamicChange("releaseOwner", e.target.value)}
+              />
+            </div>
+          )}
+
+          {(ciClass === "Network Device" || ciClass === "Security Devices") && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Input
+                label="Device Type"
+                placeholder="e.g. Firewall / Switch / WAF"
+                value={dynamicAttrs.deviceType || ""}
+                onChange={(e) => handleDynamicChange("deviceType", e.target.value)}
+              />
+              <Input
+                label="Firmware Version"
+                placeholder="e.g. PAN-OS 11.1.2"
+                value={dynamicAttrs.firmwareVersion || ""}
+                onChange={(e) => handleDynamicChange("firmwareVersion", e.target.value)}
+              />
+              <Input
+                label="Management IP"
+                placeholder="e.g. 10.0.1.10"
+                value={dynamicAttrs.managementIp || ""}
+                onChange={(e) => handleDynamicChange("managementIp", e.target.value)}
+              />
+              <Input
+                label="Interfaces"
+                placeholder="e.g. eth0, eth1 (10GbE)"
+                value={dynamicAttrs.interfaces || ""}
+                onChange={(e) => handleDynamicChange("interfaces", e.target.value)}
+              />
+              <Input
+                label="VLANs"
+                placeholder="e.g. 10, 20, 100"
+                value={dynamicAttrs.vlans || ""}
+                onChange={(e) => handleDynamicChange("vlans", e.target.value)}
+              />
+              <Input
+                label="Redundancy Pair"
+                placeholder="e.g. fw-edge-02 (Active/Passive)"
+                value={dynamicAttrs.redundancyPair || ""}
+                onChange={(e) => handleDynamicChange("redundancyPair", e.target.value)}
+              />
+            </div>
+          )}
+
+          {ciClass === "Cloud Resource" && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Input
+                label="Provider"
+                placeholder="e.g. AWS / Azure / GCP"
+                value={dynamicAttrs.cloudProvider || ""}
+                onChange={(e) => handleDynamicChange("cloudProvider", e.target.value)}
+              />
+              <Input
+                label="Account / Subscription ID"
+                placeholder="e.g. 112233445566"
+                value={dynamicAttrs.accountId || ""}
+                onChange={(e) => handleDynamicChange("accountId", e.target.value)}
+              />
+              <Input
+                label="Region"
+                placeholder="e.g. us-east-1"
+                value={dynamicAttrs.region || ""}
+                onChange={(e) => handleDynamicChange("region", e.target.value)}
+              />
+              <Input
+                label="Resource Type"
+                placeholder="e.g. AWS::RDS::DBInstance"
+                value={dynamicAttrs.resourceType || ""}
+                onChange={(e) => handleDynamicChange("resourceType", e.target.value)}
+              />
+              <Input
+                label="Instance Type"
+                placeholder="e.g. r6g.xlarge"
+                value={dynamicAttrs.instanceType || ""}
+                onChange={(e) => handleDynamicChange("instanceType", e.target.value)}
+              />
+              <Input
+                label="Cloud Tags"
+                placeholder="e.g. env=prod, team=platform"
+                value={dynamicAttrs.tags || ""}
+                onChange={(e) => handleDynamicChange("tags", e.target.value)}
+              />
+            </div>
+          )}
+
+          {ciClass === "SaaS Subscription" && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Input
+                label="SaaS Vendor"
+                placeholder="e.g. Okta / Datadog / Snowflake"
+                value={dynamicAttrs.vendor || ""}
+                onChange={(e) => handleDynamicChange("vendor", e.target.value)}
+              />
+              <Input
+                label="Plan / License Type"
+                placeholder="e.g. Enterprise Annual"
+                value={dynamicAttrs.licenseType || ""}
+                onChange={(e) => handleDynamicChange("licenseType", e.target.value)}
+              />
+              <Input
+                label="Licence Count"
+                type="number"
+                placeholder="e.g. 500"
+                value={dynamicAttrs.totalSeats || ""}
+                onChange={(e) => handleDynamicChange("totalSeats", Number(e.target.value))}
+              />
+              <Input
+                label="Admin Contact"
+                placeholder="e.g. it-ops@zenops.io"
+                value={dynamicAttrs.adminContact || ""}
+                onChange={(e) => handleDynamicChange("adminContact", e.target.value)}
+              />
+              <Input
+                label="Renewal Date"
+                type="date"
+                value={dynamicAttrs.renewalDate || ""}
+                onChange={(e) => handleDynamicChange("renewalDate", e.target.value)}
+              />
+              <Input
+                label="SSO Provider / Enabled"
+                placeholder="e.g. Okta SAML (Enabled)"
+                value={dynamicAttrs.ssoProvider || ""}
+                onChange={(e) => handleDynamicChange("ssoProvider", e.target.value)}
+              />
+            </div>
+          )}
+
+          {ciClass === "Service Offering" && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Input
+                label="Parent Service"
+                placeholder="e.g. Enterprise Identity & Access"
+                value={dynamicAttrs.parentService || ""}
+                onChange={(e) => handleDynamicChange("parentService", e.target.value)}
+              />
+              <Input
+                label="Support Hours"
+                placeholder="e.g. 24x7x365"
+                value={dynamicAttrs.supportHours || dynamicAttrs.supportWindow || ""}
+                onChange={(e) => handleDynamicChange("supportHours", e.target.value)}
+              />
+              <Input
+                label="Price / Cost"
+                placeholder="e.g. $120 / user / mo"
+                value={dynamicAttrs.priceCost || dynamicAttrs.pricingModel || ""}
+                onChange={(e) => handleDynamicChange("priceCost", e.target.value)}
+              />
+              <Input
+                label="Request Catalog Item"
+                placeholder="e.g. CAT-IAM-001"
+                value={dynamicAttrs.requestCatalogItem || ""}
+                onChange={(e) => handleDynamicChange("requestCatalogItem", e.target.value)}
+              />
+            </div>
+          )}
+
+          {ciClass !== "Server/VM" &&
+            ciClass !== "Database" &&
+            ciClass !== "Container/Pod" &&
+            ciClass !== "Application" &&
+            ciClass !== "Network Device" &&
+            ciClass !== "Security Devices" &&
+            ciClass !== "Cloud Resource" &&
+            ciClass !== "SaaS Subscription" &&
+            ciClass !== "Service Offering" && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
                 label="Primary Provider / Hosting"
@@ -1008,13 +1288,32 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
               Compliance Frameworks
             </label>
             <div className="flex flex-wrap gap-2">
-              {["SOC2", "PCI-DSS", "HIPAA", "ISO27001", "GDPR", "FedRAMP"].map((flag) => {
-                const isSelected = complianceFlags.includes(flag);
+              {[
+                { value: "PCI-DSS", alt: "PCI", label: "PCI / PCI-DSS" },
+                { value: "PII", label: "PII" },
+                { value: "HIPAA", label: "HIPAA" },
+                { value: "SOX", label: "SOX" },
+                { value: "SOC2", label: "SOC2" },
+                { value: "ISO27001", label: "ISO27001" },
+                { value: "GDPR", label: "GDPR" },
+                { value: "FedRAMP", label: "FedRAMP" },
+              ].map((opt) => {
+                const isSelected =
+                  complianceFlags.includes(opt.value) ||
+                  (opt.alt ? complianceFlags.includes(opt.alt) : false);
                 return (
                   <button
-                    key={flag}
+                    key={opt.value}
                     type="button"
-                    onClick={() => handleComplianceToggle(flag)}
+                    onClick={() => {
+                      if (isSelected) {
+                        setComplianceFlags((prev) =>
+                          prev.filter((f) => f !== opt.value && f !== opt.alt)
+                        );
+                      } else {
+                        handleComplianceToggle(opt.value);
+                      }
+                    }}
                     className={cn(
                       "px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-semibold border transition-all",
                       isSelected
@@ -1022,7 +1321,7 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
                         : "bg-surface text-text-secondary border-border hover:border-primary/50"
                     )}
                   >
-                    {flag}
+                    {opt.label}
                   </button>
                 );
               })}

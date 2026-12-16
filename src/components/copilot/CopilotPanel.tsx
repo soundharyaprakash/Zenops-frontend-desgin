@@ -23,17 +23,10 @@ import { MarkdownText } from "./MarkdownText";
 import { CopilotCardRenderer } from "./CopilotCards";
 import { ReasoningSteps } from "./ReasoningSteps";
 import { SourceChips } from "./SourceChips";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
 
 function formatMsgTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return "";
-  }
+  return formatDateTime(iso, { includeAbbreviation: true });
 }
 
 export function CopilotPanel() {

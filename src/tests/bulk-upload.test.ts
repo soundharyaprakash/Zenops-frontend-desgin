@@ -14,7 +14,9 @@
 
 import * as XLSX from "xlsx";
 import { parseBulkCIContent } from "../lib/cmdb/bulkFileParser";
+import { executeBulkReconcileImport } from "../lib/cmdb/bulkReconcile";
 import { getSeedLocationsForTenant } from "../lib/cmdb/locations";
+import { INITIAL_DISCOVERY_SOURCES, INITIAL_RECONCILIATION_RULES } from "../services/mock-data";
 
 const locations = getSeedLocationsForTenant("ZenDev Software Technologies");
 
@@ -161,6 +163,146 @@ assert(
   resBin.rows.length === 0 && Boolean(resBin.error && resBin.error.includes("binary")),
   "8. Rejects unparseable binary image cleanly with friendly message",
   { error: resBin.error }
+);
+
+// 9. 10-row CSV with 7 unique CIs + 3 duplicate rows (fqdn/serial) reconciles intra-batch
+const dupCsv = [
+  "name,ciClass,environment,owner,ipAddress,fqdn,serialNumber",
+  "TEST-DQ-SRV-01,Server/VM,Production,Sarah Jenkins,10.10.1.1,srv-01.zenops.internal,SN-SRV-001",
+  "TEST-DQ-SRV-02,Server/VM,Production,Sarah Jenkins,10.10.1.2,srv-02.zenops.internal,SN-SRV-002",
+  "TEST-DQ-DB-01,Database,Production,Priya Sharma,10.10.1.3,db-01.zenops.internal,SN-DB-001",
+  "TEST-DQ-SRV-04,Server/VM,Staging,David Chen,10.10.1.4,srv-04.zenops.internal,SN-SRV-004",
+  "TEST-DQ-SRV-05,Server/VM,Staging,David Chen,10.10.1.5,srv-05.zenops.internal,SN-SRV-005",
+  "TEST-DQ-SRV-06,Server/VM,QA,Elena Rostova,10.10.1.6,srv-06.zenops.internal,SN-SRV-006",
+  "TEST-DQ-SRV-07,Server/VM,Development,Elena Rostova,10.10.1.7,srv-07.zenops.internal,SN-SRV-007",
+  "TEST-DQ-SRV-01-DUP1,Server/VM,Production,Sarah Jenkins,10.10.1.1,srv-01.zenops.internal,SN-SRV-001",
+  "TEST-DQ-SRV-01-DUP2,Server/VM,Production,Sarah Jenkins,10.10.1.1,srv-01.zenops.internal,SN-SRV-001",
+  "TEST-DQ-DB-01-DUP,Database,Production,Priya Sharma,10.10.1.3,db-01.zenops.internal,SN-DB-001",
+].join("\n");
+
+const parsedDup = parseBulkCIContent({ fileName: "ten-rows.csv", buffer: Buffer.from(dupCsv) }, locations);
+const payloadFromCsv = parsedDup.rows.map((r) => ({
+  name: r.data.name,
+  ciClass: r.data.ciClass,
+  description: r.data.description,
+  lifecycleStatus: r.data.lifecycleStatus,
+  operationalStatus: r.data.operationalStatus,
+  environment: r.data.environment,
+  businessCriticality: r.data.businessCriticality,
+  owner: r.data.owner,
+  supportGroup: r.data.supportGroup,
+  locationId: r.data.locationId ?? null,
+  dataClassification: "Internal" as const,
+  complianceFlags: ["SOC2"],
+  serialNumber: r.data.serialNumber,
+  ip_address: r.data.ipAddress,
+  fqdn: r.data.fqdn,
+  identificationKeys: {
+    ipAddress: r.data.ipAddress,
+    fqdn: r.data.fqdn,
+    serialNumber: r.data.serialNumber,
+  },
+  discoverySource: "CSV Bulk Import",
+  firstDiscovered: "2026-12-12T10:00:00Z",
+  lastDiscovered: "2026-12-12T10:00:00Z",
+  lastVerified: "2026-12-12T10:00:00Z",
+  sourceRanking: 4,
+  trustScore: 85,
+  scoreComponents: { completeness: 90, freshness: 100, accuracy: 90, reconciliation: 85 },
+  scoreReasons: [],
+  qualityFlags: [],
+  attributes: { ipAddress: r.data.ipAddress },
+}));
+
+const bulkRes = executeBulkReconcileImport({
+  newCIsList: payloadFromCsv,
+  existingCis: [],
+  reconciliationRules: INITIAL_RECONCILIATION_RULES,
+  discoverySources: INITIAL_DISCOVERY_SOURCES,
+  locations,
+  activeTenant: "ZenDev Software Technologies",
+  actor: "Enterprise Admin (CSV Bulk Upload)",
+  nowIso: "2026-12-12T10:00:00Z",
+});
+
+const dupTasks = bulkRes.newDQTasks.filter((t) => t.issueType === "Duplicate Suspect");
+assert(
+  parsedDup.rows.length === 10 &&
+    parsedDup.rows[0].data.fqdn === "srv-01.zenops.internal" &&
+    parsedDup.rows[0].data.serialNumber === "SN-SRV-001" &&
+    bulkRes.summary.rowsRead === 10 &&
+    bulkRes.summary.created === 8 &&
+    bulkRes.summary.mergedUpdated === 2 &&
+    bulkRes.summary.duplicateSuspect === 1 &&
+    dupTasks.length === 1 &&
+    bulkRes.auditEntries.every((a) => a.changedBy === "Enterprise Admin (CSV Bulk Upload)" && a.beforeValue !== undefined && a.afterValue !== undefined),
+  "9. 10-row CSV (7 unique + 3 duplicates): Server/VM Auto Merge merges 2 dups (7->5+2=8 created), Database Require Approval flags 1 Duplicate Suspect",
+  { summary: bulkRes.summary, dupTasks: dupTasks.length }
+);
+
+// 10. Blank Support Group defaults to "Unassigned", lowers Trust Score, and creates 1 Unassigned Support Group DQ task
+const sgCsv = [
+  "name,ciClass,environment,owner,supportGroup,ipAddress",
+  "live-blank-sg-01,Server/VM,Production,Sarah Jenkins,,10.20.1.1",
+  "live-with-sg-02,Server/VM,Production,Sarah Jenkins,Database Administration (DBA),10.20.1.2",
+].join("\n");
+const parsedSg = parseBulkCIContent({ fileName: "sg-check.csv", buffer: Buffer.from(sgCsv) }, locations);
+const sgPayload = parsedSg.rows.map((r) => ({
+  name: r.data.name,
+  ciClass: r.data.ciClass,
+  description: r.data.description,
+  lifecycleStatus: r.data.lifecycleStatus,
+  operationalStatus: r.data.operationalStatus,
+  environment: r.data.environment,
+  businessCriticality: r.data.businessCriticality,
+  owner: r.data.owner,
+  supportGroup: r.data.supportGroup,
+  locationId: r.data.locationId ?? null,
+  dataClassification: "Internal" as const,
+  complianceFlags: ["SOC2"],
+  ip_address: r.data.ipAddress,
+  identificationKeys: { ipAddress: r.data.ipAddress },
+  discoverySource: "CSV Bulk Import",
+  firstDiscovered: "2026-12-12T10:00:00Z",
+  lastDiscovered: "2026-12-12T10:00:00Z",
+  lastVerified: "2026-12-12T10:00:00Z",
+  sourceRanking: 4,
+  trustScore: 85,
+  scoreComponents: { completeness: 90, freshness: 100, accuracy: 90, reconciliation: 85 },
+  scoreReasons: [],
+  qualityFlags: [],
+  attributes: { ipAddress: r.data.ipAddress },
+}));
+const sgRes = executeBulkReconcileImport({
+  newCIsList: sgPayload,
+  existingCis: [],
+  reconciliationRules: INITIAL_RECONCILIATION_RULES,
+  discoverySources: INITIAL_DISCOVERY_SOURCES,
+  locations,
+  activeTenant: "ZenDev Software Technologies",
+  actor: "Enterprise Admin (CSV Bulk Upload)",
+  nowIso: "2026-12-12T10:00:00Z",
+});
+const blankSgCi = sgRes.createdItems.find((c) => c.name === "live-blank-sg-01");
+const withSgCi = sgRes.createdItems.find((c) => c.name === "live-with-sg-02");
+const blankSgTasks = sgRes.newDQTasks.filter(
+  (t) => t.ciId === blankSgCi?.id && t.issueType === "Unassigned Support Group"
+);
+const withSgTasks = sgRes.newDQTasks.filter(
+  (t) => t.ciId === withSgCi?.id && t.issueType === "Unassigned Support Group"
+);
+assert(
+  blankSgCi?.supportGroup === "Unassigned" &&
+    (blankSgCi?.trustScore ?? 100) < 85 &&
+    blankSgTasks.length === 1 &&
+    withSgCi?.supportGroup === "Database Administration (DBA)" &&
+    withSgCi?.trustScore === 85 &&
+    withSgTasks.length === 0,
+  "10. Blank Support Group defaults to 'Unassigned' with Trust Score penalty + 1 DQ task; provided Support Group stays unchanged",
+  {
+    blankSg: { sg: blankSgCi?.supportGroup, score: blankSgCi?.trustScore, tasks: blankSgTasks.length },
+    withSg: { sg: withSgCi?.supportGroup, score: withSgCi?.trustScore, tasks: withSgTasks.length },
+  }
 );
 
 console.log("================================================================================");

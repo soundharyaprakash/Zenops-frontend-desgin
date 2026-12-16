@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Lock, Coins, CheckCircle2, Info, RotateCcw } from "lucide-react";
+import { Lock, Coins, CheckCircle2, Info, RotateCcw, Globe } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
@@ -12,6 +12,8 @@ import {
   SUPPORTED_CURRENCIES,
   useDisplayCurrency,
 } from "@/lib/currency/currency-context";
+import { TIMEZONE_CATALOG } from "@/lib/timezone/timezone";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 export function GeneralSettingsView() {
   const {
@@ -20,8 +22,15 @@ export function GeneralSettingsView() {
     canAdmin,
     tenantDefaultCurrency,
     setTenantDefaultCurrency,
+    tenantDefaultTimezone,
+    setTenantDefaultTimezone,
     session,
   } = useCMDB();
+  const {
+    timezone: activeTimezone,
+    isAutoDetect,
+    useAutoTimezone,
+  } = useTimezone();
   const {
     displayCurrency,
     setDisplayCurrency,
@@ -31,11 +40,16 @@ export function GeneralSettingsView() {
   } = useDisplayCurrency();
 
   const [selectedCurrency, setSelectedCurrency] = useState<CurrencyCode>(tenantDefaultCurrency);
+  const [selectedTimezone, setSelectedTimezone] = useState<string>(tenantDefaultTimezone || "");
   const [applyToCurrentSession, setApplyToCurrentSession] = useState(true);
 
   useEffect(() => {
     setSelectedCurrency(tenantDefaultCurrency);
   }, [tenantDefaultCurrency]);
+
+  useEffect(() => {
+    setSelectedTimezone(tenantDefaultTimezone || "");
+  }, [tenantDefaultTimezone]);
 
   const roleStr = String(userRole || "");
   const isAdmin =
@@ -49,6 +63,13 @@ export function GeneralSettingsView() {
     if (res.success && applyToCurrentSession) {
       setDisplayCurrency(selectedCurrency);
     }
+  };
+
+  const handleSaveTimezone = () => {
+    setTenantDefaultTimezone(
+      selectedTimezone.trim() ? selectedTimezone : null,
+      session?.name || "CMDB Administrator"
+    );
   };
 
   return (
@@ -163,6 +184,83 @@ export function GeneralSettingsView() {
               leftIcon={<CheckCircle2 className="w-3.5 h-3.5" />}
             >
               Save Default Currency
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="bg-surface border-border shadow-card">
+        <CardHeader className="border-b border-border/60">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Globe className="w-4 h-4 text-primary" />
+              <div>
+                <CardTitle className="text-base font-bold text-default">Default Organization Timezone</CardTitle>
+                <CardDescription className="text-xs text-secondary">
+                  Tenant-wide default timezone applied when users have not set a personal timezone override.
+                </CardDescription>
+              </div>
+            </div>
+            <Lozenge appearance="subtle" variant={isAdmin ? "info" : "warning"} size="xs">
+              {isAdmin ? "Admin Editable" : "Admin Only"}
+            </Lozenge>
+          </div>
+        </CardHeader>
+
+        <CardContent className="p-5 space-y-4 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="tenant-default-timezone"
+                className="block font-semibold text-default mb-1.5"
+              >
+                Tenant Default Timezone
+              </label>
+              <select
+                id="tenant-default-timezone"
+                value={selectedTimezone}
+                disabled={!isAdmin}
+                onChange={(e) => setSelectedTimezone(e.target.value)}
+                className="w-full px-3 py-2 rounded-input bg-sunken border border-border text-xs text-default focus:outline-none focus:border-primary disabled:opacity-60"
+              >
+                <option value="">Auto-detect from user device</option>
+                {TIMEZONE_CATALOG.map((tz) => (
+                  <option key={tz.id} value={tz.id}>
+                    {tz.flag} {tz.country} — {tz.city} ({tz.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="p-3 rounded-md bg-sunken/70 border border-border/60 flex flex-col justify-center gap-1">
+              <span className="text-[11px] text-muted">Active Session Timezone</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono font-bold text-sm text-default truncate">
+                  {activeTimezone}
+                </span>
+                {!isAutoDetect && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    leftIcon={<RotateCcw className="w-3 h-3" />}
+                    onClick={useAutoTimezone}
+                  >
+                    Use Tenant/Device Default
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!isAdmin || (selectedTimezone || null) === tenantDefaultTimezone}
+              onClick={handleSaveTimezone}
+              leftIcon={<CheckCircle2 className="w-3.5 h-3.5" />}
+            >
+              Save Default Timezone
             </Button>
           </div>
         </CardContent>

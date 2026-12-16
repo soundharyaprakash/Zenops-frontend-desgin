@@ -1,4 +1,5 @@
 import { CIItem, CIRelationship, RevenueFigureSource } from "../../types/cmdb";
+import { formatLifecycleStatus } from "../constants";
 import businessServicesSeed from "../../data/business-services.json";
 import { isCIStale } from "../cmdb-metrics/stale-thresholds";
 import {
@@ -412,7 +413,7 @@ export function getCanonicalServiceRecords(
       businessUnit: deriveBusinessUnit(ci),
       businessCapability: deriveBusinessCapability(ci),
       supportGroup: ci.supportGroup || "Unassigned",
-      lifecycleStage: ci.lifecycleStatus || "In Use",
+      lifecycleStage: formatLifecycleStatus(ci.lifecycleStatus || "Live"),
       rtoMinutes,
       rpoMinutes,
       rtoFormatted: rtoMinutes !== null ? formatDurationMinutes(rtoMinutes) : "Not set",

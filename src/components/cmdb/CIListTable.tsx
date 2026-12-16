@@ -28,6 +28,8 @@ import { formatDate } from "@/utils";
 import { useCMDB } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
 import { cn } from "@/lib/utils";
+import { computeScoreReasons } from "@/lib/cmdb-metrics/trust-score";
+import { formatLifecycleStatus } from "@/lib/constants";
 import { CIHoverCard, CIClassIcon } from "@/components/cmdb/CIHoverCard";
 import { LocationPicker } from "@/components/cmdb/LocationPicker";
 import {
@@ -619,10 +621,17 @@ export function CIListTable({
                                 {ci.name}
                               </Link>
                             </CIHoverCard>
-                            {/* Quality Flags Chips */}
-                            {ci.qualityFlags && ci.qualityFlags.length > 0 && (
+                            {/* Quality Flags & Manual Chips */}
+                            {((ci.qualityFlags && ci.qualityFlags.length > 0) ||
+                              ci.isManual ||
+                              ci.discoverySource?.toLowerCase().includes("manual")) && (
                               <div className="flex flex-wrap gap-1 mt-0.5">
-                                {ci.qualityFlags.map((flag, idx) => (
+                                {(ci.isManual || ci.discoverySource?.toLowerCase().includes("manual")) && (
+                                  <span className="inline-flex items-center text-[11px] px-1.5 py-0.5 rounded bg-sunken text-text-secondary border border-border font-medium leading-none">
+                                    Manual
+                                  </span>
+                                )}
+                                {(ci.qualityFlags || []).map((flag, idx) => (
                                   <span
                                     key={idx}
                                     className="inline-flex items-center text-[11px] px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/30 font-medium leading-none"
@@ -658,7 +667,7 @@ export function CIListTable({
                       {/* 5. Lifecycle */}
                       {visibleColumns.lifecycleStatus && (
                         <td className="py-2.5 px-3.5 whitespace-nowrap text-text-secondary text-sm">
-                          {ci.lifecycleStatus}
+                          {formatLifecycleStatus(ci.lifecycleStatus)}
                         </td>
                       )}
 
@@ -737,7 +746,13 @@ export function CIListTable({
 
                       {/* 10. Trust Score */}
                       {visibleColumns.trustScore && (
-                        <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                        <td
+                          className="py-2.5 px-3.5 text-right whitespace-nowrap"
+                          title={(ci.scoreReasons && ci.scoreReasons.length > 0
+                            ? ci.scoreReasons
+                            : computeScoreReasons(ci)
+                          ).join(" • ")}
+                        >
                           <TrustScoreBadge score={ci.trustScore} showLabel={false} size="sm" />
                         </td>
                       )}

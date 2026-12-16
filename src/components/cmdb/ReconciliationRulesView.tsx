@@ -1981,6 +1981,10 @@ export function ReconciliationRulesView() {
               <option value="Require Approval">Require Approval (Human in Loop)</option>
               <option value="Overwrite">Overwrite (Always Take Discovered)</option>
               <option value="Create Alias">Create Alias (Keep Separate)</option>
+              <option value="Update">Update</option>
+              <option value="Merge duplicates">Merge duplicates</option>
+              <option value="Create new">Create new</option>
+              <option value="Send to review">Send to review</option>
             </Select>
           </div>
 

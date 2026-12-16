@@ -4,8 +4,6 @@ import React, { useState } from "react";
 import Link from "next/link";
 import {
   Layers,
-  ChevronRight,
-  ChevronDown,
   Server,
   Database,
   Cloud,
@@ -13,108 +11,50 @@ import {
   FileCode,
   Lock,
   Shield,
+  Briefcase,
+  type LucideIcon,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { useCMDB } from "@/context/cmdb-context";
+import { usePermission } from "@/components/rbac/usePermission";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
+import {
+  CLASS_HIERARCHY_TREE,
+  countCIsForClassNode,
+  type ClassSchemaNode,
+} from "@/lib/cmdb/classHierarchy";
 import { cn } from "@/lib/utils";
 
-interface ClassNode {
-  id: string;
-  className: string;
-  label: string;
-  path: string;
-  icon: any;
-  ciCount: number;
-  attributes: string[];
-  children?: ClassNode[];
+function getNodeIcon(nodeId: string): LucideIcon {
+  switch (nodeId) {
+    case "cmdb_ci_hardware":
+    case "cmdb_ci_server":
+      return Server;
+    case "cmdb_ci_network_switch":
+      return Radio;
+    case "cmdb_ci_security_device":
+      return Shield;
+    case "cmdb_ci_appl":
+      return FileCode;
+    case "cmdb_ci_database":
+      return Database;
+    case "cmdb_ci_cloud":
+      return Cloud;
+    case "cmdb_ci_service":
+      return Briefcase;
+    default:
+      return Layers;
+  }
 }
 
 export function ClassHierarchyView() {
   const { cis, activeTenant } = useCMDB();
-  const [selectedNode, setSelectedNode] = useState<ClassNode | null>(null);
+  const { allowed: canViewCIs, reason: ciViewDenyReason } = usePermission(PERMISSIONS.CI_VIEW);
+  const [selectedNode, setSelectedNode] = useState<ClassSchemaNode | null>(null);
 
-  const hierarchy: ClassNode[] = [
-    {
-      id: "cmdb_ci",
-      className: "cmdb_ci",
-      label: "Base Configuration Item",
-      path: "cmdb_ci",
-      icon: Layers,
-      ciCount: cis.length,
-      attributes: ["name", "sys_class_name", "operational_status", "lifecycle_status", "owner", "support_group", "environment", "business_criticality"],
-      children: [
-        {
-          id: "cmdb_ci_hardware",
-          className: "cmdb_ci_hardware",
-          label: "Hardware & Physical",
-          path: "cmdb_ci > cmdb_ci_hardware",
-          icon: Server,
-          ciCount: cis.filter((c) => c.ciClass === "Server/VM" || c.ciClass === "Network Device" || c.ciClass === "Security Devices").length,
-          attributes: ["serial_number", "asset_tag", "mac_address", "vendor", "model", "location", "warranty_expiration"],
-          children: [
-            {
-              id: "cmdb_ci_server",
-              className: "cmdb_ci_server",
-              label: "Server & Virtual Machine",
-              path: "cmdb_ci > cmdb_ci_hardware > cmdb_ci_server",
-              icon: Server,
-              ciCount: cis.filter((c) => c.ciClass === "Server/VM").length,
-              attributes: ["os", "os_version", "cpu_count", "ram", "disk_space", "fqdn"],
-            },
-            {
-              id: "cmdb_ci_network_switch",
-              className: "cmdb_ci_network_switch",
-              label: "Network Switch & Router",
-              path: "cmdb_ci > cmdb_ci_hardware > cmdb_ci_network_switch",
-              icon: Radio,
-              ciCount: cis.filter((c) => c.ciClass === "Network Device").length,
-              attributes: ["port_count", "ip_address", "firmware_version", "default_gateway"],
-            },
-            {
-              id: "cmdb_ci_security_device",
-              className: "cmdb_ci_security_device",
-              label: "Security Devices",
-              path: "cmdb_ci > cmdb_ci_hardware > cmdb_ci_security_device",
-              icon: Shield,
-              ciCount: cis.filter((c) => c.ciClass === "Security Devices").length,
-              attributes: ["ip_address", "firmware_version", "security_zone", "policy_profile"],
-            },
-          ],
-        },
-        {
-          id: "cmdb_ci_appl",
-          className: "cmdb_ci_appl",
-          label: "Application & Software",
-          path: "cmdb_ci > cmdb_ci_appl",
-          icon: FileCode,
-          ciCount: cis.filter((c) => c.ciClass === "Application" || c.ciClass === "Database").length,
-          attributes: ["application_type", "version", "install_directory"],
-          children: [
-            {
-              id: "cmdb_ci_database",
-              className: "cmdb_ci_database",
-              label: "Database Instance",
-              path: "cmdb_ci > cmdb_ci_appl > cmdb_ci_database",
-              icon: Database,
-              ciCount: cis.filter((c) => c.ciClass === "Database").length,
-              attributes: ["engine", "port", "storage_size_gb", "collation", "backup_schedule"],
-            },
-          ],
-        },
-        {
-          id: "cmdb_ci_cloud",
-          className: "cmdb_ci_cloud",
-          label: "Cloud & Virtual Infrastructure",
-          path: "cmdb_ci > cmdb_ci_cloud",
-          icon: Cloud,
-          ciCount: cis.filter((c) => c.ciClass === "Cloud Resource" || c.ciClass === "Container/Pod").length,
-          attributes: ["provider", "region", "arn", "account_id"],
-        },
-      ],
-    },
-  ];
+  const hierarchy = CLASS_HIERARCHY_TREE;
 
   return (
     <div className="space-y-6 pb-12 text-text-default">
@@ -163,14 +103,20 @@ export function ClassHierarchyView() {
                       <Layers className="w-4 h-4 text-primary" />
                       <span>{root.label}</span>
                     </div>
-                    <span className="font-mono text-xs text-text-muted">{root.ciCount} CIs</span>
+                    <span className="font-mono text-xs text-text-muted">
+                      {countCIsForClassNode(cis, root.className)} CIs
+                    </span>
                   </button>
 
                   {/* Children */}
                   <div className="pl-4 space-y-1.5 border-l-2 border-border/60 ml-2">
-                    {root.children?.map((child) => (
+                    {root.children?.map((child) => {
+                      const ChildIcon = getNodeIcon(child.id);
+                      const childCount = countCIsForClassNode(cis, child.className);
+                      return (
                       <div key={child.id} className="space-y-1">
                         <button
+                          type="button"
                           onClick={() => setSelectedNode(child)}
                           className={cn(
                             "w-full text-left p-2 rounded-md flex items-center justify-between border text-xs sm:text-sm transition-all",
@@ -180,18 +126,22 @@ export function ClassHierarchyView() {
                           )}
                         >
                           <div className="flex items-center gap-2">
-                            <child.icon className="w-3.5 h-3.5 text-text-secondary" />
+                            <ChildIcon className="w-3.5 h-3.5 text-text-secondary" />
                             <span>{child.label}</span>
                           </div>
-                          <span className="font-mono text-xs text-text-muted">{child.ciCount}</span>
+                          <span className="font-mono text-xs text-text-muted">{childCount}</span>
                         </button>
 
                         {/* Grandchildren */}
                         {child.children && (
                           <div className="pl-3.5 space-y-1 border-l border-border/40 ml-2">
-                            {child.children.map((grand) => (
+                            {child.children.map((grand) => {
+                              const GrandIcon = getNodeIcon(grand.id);
+                              const grandCount = countCIsForClassNode(cis, grand.className);
+                              return (
                               <button
                                 key={grand.id}
+                                type="button"
                                 onClick={() => setSelectedNode(grand)}
                                 className={cn(
                                   "w-full text-left p-1.5 rounded-md flex items-center justify-between border text-xs sm:text-sm transition-all",
@@ -201,16 +151,18 @@ export function ClassHierarchyView() {
                                 )}
                               >
                                 <div className="flex items-center gap-1.5">
-                                  <grand.icon className="w-3.5 h-3.5 text-text-muted" />
+                                  <GrandIcon className="w-3.5 h-3.5 text-text-muted" />
                                   <span>{grand.label}</span>
                                 </div>
-                                <span className="font-mono text-xs text-text-muted">{grand.ciCount}</span>
+                                <span className="font-mono text-xs text-text-muted">{grandCount}</span>
                               </button>
-                            ))}
+                              );
+                            })}
                           </div>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               ))}
@@ -265,16 +217,35 @@ export function ClassHierarchyView() {
                   </div>
 
                   <div className="pt-3 flex justify-end">
-                    <Link href={`/cis?class=${selectedNode.label}`}>
-                      <Button size="sm" variant="primary">
-                        Browse {selectedNode.label} CIs &rarr;
+                    {!canViewCIs ? (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled
+                        title={ciViewDenyReason || "You do not have permission to view Configuration Items"}
+                      >
+                        Browse {selectedNode.label} CIs ({countCIsForClassNode(cis, selectedNode.className)}) &rarr;
                       </Button>
-                    </Link>
+                    ) : (
+                      <Link href={`/cis?class=${encodeURIComponent(selectedNode.className)}`}>
+                        <Button size="sm" variant="primary">
+                          Browse {selectedNode.label} CIs ({countCIsForClassNode(cis, selectedNode.className)}) &rarr;
+                        </Button>
+                      </Link>
+                    )}
                   </div>
                 </>
               ) : (
-                <div className="p-10 text-center text-text-muted text-sm">
+                <div className="p-10 text-center text-text-muted text-sm space-y-4">
                   <p>Click on any class in the tree on the left to inspect its schema and attributes.</p>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled
+                    title="Select a class in the tree to browse its CIs"
+                  >
+                    Browse CIs &rarr;
+                  </Button>
                 </div>
               )}
             </CardContent>

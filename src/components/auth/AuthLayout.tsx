@@ -16,6 +16,7 @@ import {
   Check,
 } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
+import { TopologyGraphic } from "@/components/auth/TopologyGraphic";
 import { cn } from "@/lib/utils";
 
 interface AuthLayoutProps {
@@ -108,72 +109,9 @@ export function AuthLayout({ children }: AuthLayoutProps) {
             </div>
           </div>
 
-          {/* Low-contrast Subtle Dependency Graph Illustration (Pure SVG) */}
+          {/* Fluid Responsive Dependency Graph Illustration (Pure SVG) */}
           <div className="pt-2">
-            <div className="p-4 rounded-xl bg-sunken/60 border border-border/80">
-              <svg
-                viewBox="0 0 380 120"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-                className="w-full h-auto text-muted/40"
-              >
-                {/* Connecting Lines */}
-                <path
-                  d="M 60 60 L 140 35 L 240 35 L 320 60"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeDasharray="3 3"
-                />
-                <path
-                  d="M 60 60 L 140 85 L 240 85 L 320 60"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeDasharray="3 3"
-                />
-                <path d="M 140 35 L 240 85" stroke="currentColor" strokeWidth="1" strokeOpacity="0.4" />
-                <path d="M 140 85 L 240 35" stroke="currentColor" strokeWidth="1" strokeOpacity="0.4" />
-
-                {/* Node 1: Edge Ingress */}
-                <circle cx="60" cy="60" r="16" className="fill-surface stroke-primary" strokeWidth="2" />
-                <text x="60" y="64" textAnchor="middle" className="text-[9px] fill-current font-mono font-bold">
-                  INGRESS
-                </text>
-
-                {/* Node 2: API Gateway */}
-                <rect x="115" y="20" width="50" height="30" rx="6" className="fill-surface stroke-border" strokeWidth="1.5" />
-                <text x="140" y="38" textAnchor="middle" className="text-[9px] fill-current font-semibold">
-                  API-GW
-                </text>
-
-                {/* Node 3: Auth Service */}
-                <rect x="115" y="70" width="50" height="30" rx="6" className="fill-surface stroke-border" strokeWidth="1.5" />
-                <text x="140" y="88" textAnchor="middle" className="text-[9px] fill-current font-semibold">
-                  AUTH
-                </text>
-
-                {/* Node 4: Aurora Database */}
-                <rect x="215" y="20" width="50" height="30" rx="6" className="fill-surface stroke-border" strokeWidth="1.5" />
-                <text x="240" y="38" textAnchor="middle" className="text-[9px] fill-current font-semibold">
-                  AURORA
-                </text>
-
-                {/* Node 5: Redis Cache */}
-                <rect x="215" y="70" width="50" height="30" rx="6" className="fill-surface stroke-border" strokeWidth="1.5" />
-                <text x="240" y="88" textAnchor="middle" className="text-[9px] fill-current font-semibold">
-                  REDIS
-                </text>
-
-                {/* Node 6: Payments Core */}
-                <circle cx="320" cy="60" r="18" className="fill-primary/10 stroke-primary" strokeWidth="2" />
-                <text x="320" y="64" textAnchor="middle" className="text-[9px] fill-primary font-mono font-bold">
-                  PAYMENTS
-                </text>
-              </svg>
-              <div className="flex items-center justify-between mt-2 pt-2 border-t border-border/40 text-[11px] text-muted font-mono">
-                <span>Topology: LIVE</span>
-                <span className="text-emerald-500 font-semibold">Zero Critical Incidents</span>
-              </div>
-            </div>
+            <TopologyGraphic />
           </div>
         </div>
 
@@ -286,6 +224,11 @@ export function AuthLayout({ children }: AuthLayoutProps) {
         {/* Form Body Centered */}
         <div className="w-full max-w-[420px] mx-auto my-auto py-6">
           {children}
+        </div>
+
+        {/* Tablet & Mobile Hero Topology Card (stacked centered below form) */}
+        <div className="lg:hidden w-full max-w-[420px] mx-auto pb-4">
+          <TopologyGraphic />
         </div>
 
         {/* Mobile footer */}

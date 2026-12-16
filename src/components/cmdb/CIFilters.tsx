@@ -5,7 +5,7 @@ import { Search, RotateCcw } from "lucide-react";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
-import { CI_CLASSES, ENVIRONMENTS, OPERATIONAL_STATUSES, BUSINESS_CRITICALITIES } from "@/lib/constants";
+import { CI_CLASSES, SPEC_LIFECYCLE_STATUSES, ENVIRONMENTS, OPERATIONAL_STATUSES, BUSINESS_CRITICALITIES } from "@/lib/constants";
 import { MasterLocationTree } from "@/lib/cmdb/locations";
 import { LocationPicker } from "@/components/locations/LocationPicker";
 
@@ -14,8 +14,10 @@ export interface CIFilterState {
   ciClass: string;
   environment: string;
   operationalStatus: string;
+  lifecycleStatus?: string;
   criticality: string;
   trustScoreMin: string;
+  qualityFlag?: string;
 }
 
 interface CIFiltersProps {
@@ -48,8 +50,10 @@ export function CIFilters({
     filters.ciClass !== "" ||
     filters.environment !== "" ||
     filters.operationalStatus !== "" ||
+    Boolean(filters.lifecycleStatus) ||
     filters.criticality !== "" ||
     filters.trustScoreMin !== "" ||
+    Boolean(filters.qualityFlag) ||
     selectedLocations.length > 0;
 
   return (
@@ -122,6 +126,36 @@ export function CIFilters({
                 {crit.split(" - ")[0]}
               </option>
             ))}
+          </Select>
+        </div>
+
+        {/* Lifecycle Status Filter */}
+        <div>
+          <Select
+            value={filters.lifecycleStatus || ""}
+            onChange={(e) => handleChange("lifecycleStatus", e.target.value)}
+          >
+            <option value="">All Lifecycle Statuses</option>
+            {SPEC_LIFECYCLE_STATUSES.map((life) => (
+              <option key={life} value={life}>
+                {life}
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        {/* Quality Flag Filter */}
+        <div>
+          <Select
+            value={filters.qualityFlag || ""}
+            onChange={(e) => handleChange("qualityFlag", e.target.value)}
+          >
+            <option value="">All Quality Flags</option>
+            <option value="Stale">Stale</option>
+            <option value="Duplicate">Duplicate Suspect</option>
+            <option value="Conflict">Conflict</option>
+            <option value="Orphan">Orphan</option>
+            <option value="Missing">Missing Owner</option>
           </Select>
         </div>
 

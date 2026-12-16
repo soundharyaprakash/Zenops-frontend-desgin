@@ -2110,7 +2110,7 @@ export function BusinessServicesView() {
                           Score Drivers
                         </span>
                         <Link
-                          href="/data-quality"
+                          href={`/data-quality?ci=${encodeURIComponent(svc.id)}&cis=${encodeURIComponent([svc.id, ...svc.dependentCiIds].join(","))}&service=${encodeURIComponent(svc.canonicalName)}`}
                           className="text-primary font-semibold hover:underline"
                         >
                           Data Quality tasks &rarr;
@@ -2203,7 +2203,7 @@ export function BusinessServicesView() {
                   {/* Remediation Actions for Below-Target Services (Priority 4, Item 19) */}
                   {belowTarget && (
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <Link href="/data-quality">
+                      <Link href={`/data-quality?ci=${encodeURIComponent(svc.id)}&cis=${encodeURIComponent([svc.id, ...svc.dependentCiIds].join(","))}&service=${encodeURIComponent(svc.canonicalName)}`}>
                         <Button size="xs" variant="subtle" className="text-[11px] h-7 px-2">
                           Fix DQ tasks
                         </Button>
@@ -2690,7 +2690,10 @@ export function BusinessServicesView() {
                                   </Button>
                                 </Link>
                                 {belowTarget && (
-                                  <Link href="/data-quality" title="Review data quality tasks">
+                                  <Link
+                                    href={`/data-quality?ci=${encodeURIComponent(svc.id)}&cis=${encodeURIComponent([svc.id, ...svc.dependentCiIds].join(","))}&service=${encodeURIComponent(svc.canonicalName)}`}
+                                    title="Review data quality tasks"
+                                  >
                                     <Button size="xs" variant="primary">
                                       Fix
                                     </Button>

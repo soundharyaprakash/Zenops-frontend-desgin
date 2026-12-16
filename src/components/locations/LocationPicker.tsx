@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import * as Popover from "@radix-ui/react-popover";
 import { MapPin, Search, X } from "lucide-react";
 import { MasterLocationTree } from "@/lib/cmdb/locations";
 import {
+  buildLocationMapData,
   buildLocationPickerGroups,
   flattenPickerRows,
   formatLocationPickerTrigger,
@@ -16,6 +18,11 @@ import {
 import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { cn } from "@/lib/utils";
+
+const LocationMiniMap = dynamic(
+  () => import("@/components/location/LocationMiniMap").then((m) => m.LocationMiniMap),
+  { ssr: false }
+);
 
 export interface LocationPickerProps {
   tree: MasterLocationTree;
@@ -46,6 +53,7 @@ export function LocationPicker({
   const [searchQuery, setSearchQuery] = useState("");
   const [hideEmpty, setHideEmpty] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
+  const [hoveredLocationId, setHoveredLocationId] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -71,6 +79,39 @@ export function LocationPicker({
   );
 
   const flatRows = useMemo(() => flattenPickerRows(groups), [groups]);
+
+  const mapData = useMemo(
+    () =>
+      isHeader
+        ? buildLocationMapData(tree, {
+            tab: activeTab,
+            searchQuery,
+            hideEmpty: activeTab === "sites" ? hideEmpty : false,
+          })
+        : null,
+    [isHeader, tree, activeTab, searchQuery, hideEmpty]
+  );
+
+  const handleMapHover = (id: string | null) => {
+    setHoveredLocationId(id);
+    if (id && listContainerRef.current) {
+      const targetEl = listContainerRef.current.querySelector(
+        `[data-location-id="${CSS.escape(id)}"]`
+      );
+      if (targetEl && "scrollIntoView" in targetEl) {
+        (targetEl as HTMLElement).scrollIntoView({ block: "nearest" });
+      }
+    }
+  };
+
+  const handleMapSelect = (id: string) => {
+    if (selectedIdSet.has(id)) {
+      onChange([]);
+    } else {
+      onChange([id]);
+    }
+    setOpen(false);
+  };
 
   const q = searchQuery.trim().toLowerCase();
   const showAllRow = !q || "all locations".includes(q);
@@ -195,11 +236,14 @@ export function LocationPicker({
         aria-selected={isSelected}
         data-location-id={row.id}
         onFocus={() => setFocusedIndex(idx)}
+        onMouseEnter={() => isHeader && setHoveredLocationId(row.id)}
+        onMouseLeave={() => isHeader && setHoveredLocationId((prev) => (prev === row.id ? null : prev))}
         onClick={() => handleSelectRow(row.id)}
         className={cn(
           "w-full flex items-center justify-between gap-3 text-left transition-colors",
           "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#1F6BFF]",
           "hover:bg-slate-100/80 dark:hover:bg-white/[0.05]",
+          isHeader && hoveredLocationId === row.id && "bg-slate-100/90 dark:bg-white/[0.08]",
           !isLastInSection && "border-b border-slate-100 dark:border-[#1E293B]",
           row.indentLevel === 0 && "pl-5 pr-3 py-2 text-[13px]",
           row.indentLevel === 1 && "pl-8 pr-3 py-1.5 text-[12px]",
@@ -415,12 +459,26 @@ export function LocationPicker({
             </div>
           )}
 
+          {/* Compact Mini Map (Header Variant Only, Lazy-Loaded) */}
+          {isHeader && mapData && (
+            <LocationMiniMap
+              tab={activeTab}
+              markers={mapData.markers}
+              unmappedChips={mapData.unmappedChips}
+              selectedIds={selectedIds}
+              hoveredLocationId={hoveredLocationId}
+              searchQuery={searchQuery}
+              onSelectLocation={handleMapSelect}
+              onHoverLocation={handleMapHover}
+            />
+          )}
+
           {/* Scrollable List Area */}
           <div
             ref={listContainerRef}
             role="listbox"
             aria-label={activeTab === "cloud" ? "Cloud Regions" : "Sites"}
-            className="flex-1 min-h-0 overflow-y-auto aws-location-scrollbar"
+            className="flex-1 min-h-[140px] overflow-y-auto aws-location-scrollbar"
           >
             {/* First row: All locations */}
             {showAllRow && (

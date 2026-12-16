@@ -327,7 +327,7 @@ export function DiscoverySourcesView() {
       id: newId,
       name: wizardData.name.trim(),
       type: wizardData.type,
-      role: wizardData.type === "Import" ? "import" : "discovery",
+      role: wizardData.type === "Import" || wizardData.type === "Import file" ? "import" : "discovery",
       scope: {
         summary: wizardData.scopeSummary.trim() || "Configured telemetry boundary",
         count: items.length,
@@ -655,6 +655,12 @@ export function DiscoverySourcesView() {
               <option value="Agent-based">Agent-based</option>
               <option value="Kubernetes Operator">Kubernetes Operator</option>
               <option value="Import">Import Connectors</option>
+              <option value="Agent">Agent</option>
+              <option value="Agentless scan">Agentless scan</option>
+              <option value="Cloud API">Cloud API</option>
+              <option value="Kubernetes">Kubernetes</option>
+              <option value="SaaS">SaaS</option>
+              <option value="Import file">Import file</option>
             </select>
 
             {/* Sort Dropdown */}
@@ -1589,6 +1595,12 @@ export function DiscoverySourcesView() {
                     { type: "Kubernetes Operator", desc: "In-cluster CRD and pod watch operator" },
                     { type: "API Integration", desc: "Terraform Cloud, Ansible Automation Platform" },
                     { type: "Import", desc: "Scheduled legacy CMDB bridge (ServiceNow, CSV)" },
+                    { type: "Agent", desc: "Host telemetry agent" },
+                    { type: "Agentless scan", desc: "Network / SSH / WMI agentless scan" },
+                    { type: "Cloud API", desc: "Direct cloud provider API connector" },
+                    { type: "Kubernetes", desc: "Cluster & namespace discovery" },
+                    { type: "SaaS", desc: "SaaS directory / IdP connector" },
+                    { type: "Import file", desc: "Manual or scheduled CSV / XLSX / JSON file" },
                   ].map((t) => (
                     <div
                       key={t.type}

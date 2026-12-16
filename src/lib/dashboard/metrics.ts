@@ -38,6 +38,7 @@ import {
   dashboardAttestationMetrics,
   type DashboardAttestationMetrics,
 } from "../attestation/selectors";
+import { formatLifecycleStatus } from "../constants";
 
 export {
   TRUST_TARGET,
@@ -177,6 +178,11 @@ export interface DashboardMetricsResult {
   attestationCompletionPct: number;
   attestationMetrics: DashboardAttestationMetrics;
   teamOwnerCoverage: TeamOwnerCoverage[];
+  ciCountByClass: Array<{ label: string; count: number }>;
+  ciCountByLifecycle: Array<{ label: string; count: number }>;
+  servicesCompleteDependencyPct: number;
+  servicesCompleteDependencyCount: number;
+  totalBusinessServicesCount: number;
 
   // Architecture breakdown (Sums to 100% with Uncategorized)
   architectureSegments: ArchitectureSegment[];
@@ -792,6 +798,39 @@ export function getDashboardMetrics(
       pct: Math.round((entry.count / safeTotal) * 100),
     }));
 
+  const classMap = new Map<string, number>();
+  const lifecycleMap = new Map<string, number>();
+  filteredCIs.forEach((c) => {
+    classMap.set(c.ciClass, (classMap.get(c.ciClass) || 0) + 1);
+    const normalizedLife = formatLifecycleStatus(c.lifecycleStatus);
+    lifecycleMap.set(normalizedLife, (lifecycleMap.get(normalizedLife) || 0) + 1);
+  });
+  const ciCountByClass = Array.from(classMap.entries())
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count);
+  const ciCountByLifecycle = Array.from(lifecycleMap.entries())
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count);
+
+  const serviceCIs = filteredCIs.filter(
+    (c) => c.ciClass === "Business Service" || c.ciClass === "Service Offering"
+  );
+  const totalBusinessServicesCount = serviceCIs.length;
+  const activeLinkedCiIds = new Set<string>();
+  relationships.forEach((r) => {
+    if (r.status !== "stale" && r.status !== "retired" && r.status !== "pending" && r.status !== "pending-review") {
+      activeLinkedCiIds.add(r.parentCiId);
+      activeLinkedCiIds.add(r.childCiId);
+    }
+  });
+  const servicesCompleteDependencyCount = serviceCIs.filter((s) =>
+    activeLinkedCiIds.has(s.id)
+  ).length;
+  const servicesCompleteDependencyPct =
+    totalBusinessServicesCount > 0
+      ? Math.round((servicesCompleteDependencyCount / totalBusinessServicesCount) * 100)
+      : 0;
+
   return {
     totalCIs: total,
     operationalCIs,
@@ -814,6 +853,11 @@ export function getDashboardMetrics(
     attestationCompletionPct,
     attestationMetrics,
     teamOwnerCoverage,
+    ciCountByClass,
+    ciCountByLifecycle,
+    servicesCompleteDependencyPct,
+    servicesCompleteDependencyCount,
+    totalBusinessServicesCount,
 
     architectureSegments,
     locationBreakdown,

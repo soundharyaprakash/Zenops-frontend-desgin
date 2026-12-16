@@ -13,11 +13,15 @@ export type CIClass =
   | "Service Offering";
 
 export type LifecycleStatus =
+  | "Requested"
   | "Pipeline"
   | "Ordered"
+  | "Built/Installed"
   | "In Stock"
   | "In Test"
+  | "Live"
   | "In Use"
+  | "In Maintenance"
   | "Maintenance"
   | "Decommissioning"
   | "Retire Requested"
@@ -29,7 +33,8 @@ export type OperationalStatus =
   | "Degraded"
   | "Maintenance"
   | "Non-operational"
-  | "Offline";
+  | "Offline"
+  | "Unknown";
 
 export type Environment =
   | "Production"
@@ -39,6 +44,7 @@ export type Environment =
   | "DR / Disaster Recovery";
 
 export type BusinessCriticality =
+  | "Tier 0 - Mission Critical"
   | "Tier 1 - Mission Critical"
   | "Tier 2 - Business Critical"
   | "Tier 2 - Business Operational"
@@ -80,6 +86,7 @@ export interface ScoreComponents {
 
 export interface DynamicAttributes {
   // Server / VM
+  hostname?: string;
   osName?: string;
   osVersion?: string;
   cpuCores?: number;
@@ -99,22 +106,29 @@ export interface DynamicAttributes {
   restartCount?: number;
   cpuLimit?: string;
   memLimit?: string;
+  orchestratorVersion?: string;
 
   // Database
   dbEngine?: string;
   dbVersion?: string;
+  instanceName?: string;
   port?: number;
   dbInstanceCount?: number;
   backupPolicy?: string;
+  replicationRole?: string;
   storageGb?: number;
   connectionString?: string;
   encryptionEnabled?: boolean;
 
   // Application
+  appName?: string;
   appVersion?: string;
   runtimeStack?: string;
   architectureType?: string;
   apiEndpoint?: string;
+  repositoryUrl?: string;
+  deploymentType?: string;
+  releaseOwner?: string;
   slaTier?: string;
   activeUsers?: number;
   releaseCycle?: string;
@@ -124,7 +138,10 @@ export interface DynamicAttributes {
   firmwareVersion?: string;
   portCount?: number;
   managementIp?: string;
+  interfaces?: string;
+  vlans?: string;
   vlanCount?: number;
+  redundancyPair?: string;
   highAvailability?: boolean;
 
   // Cloud Resource
@@ -132,35 +149,48 @@ export interface DynamicAttributes {
   region?: string;
   zone?: string;
   accountId?: string;
+  resourceType?: string;
   arn?: string;
   instanceType?: string;
   vpcId?: string;
+  tags?: string;
 
   // SaaS Subscription
+  vendor?: string;
   vendorPortalUrl?: string;
   licenseType?: string;
   totalSeats?: number;
   assignedSeats?: number;
+  adminContact?: string;
   renewalDate?: string;
+  ssoEnabled?: boolean;
   ssoProvider?: string;
   billingCycle?: "Monthly" | "Annual" | "Multi-Year";
 
   // Business Service
   serviceTier?: "Gold" | "Silver" | "Bronze" | "Platinum";
+  serviceOwner?: string;
   businessOwner?: string;
   technicalOwner?: string;
   businessHours?: string;
   rto?: string;
   rpo?: string;
+  revenuePerHour?: number;
+  userCount?: number;
+  slaReference?: string;
   disasterRecoveryPlan?: string;
 
   // Service Offering
+  parentService?: string;
   targetAudience?: string;
   pricingModel?: string;
+  priceCost?: string;
   slaCommitment?: string;
   availabilityTarget?: string;
+  supportHours?: string;
   supportWindow?: string;
   provisioningTime?: string;
+  requestCatalogItem?: string;
 
   // Catch-all for extra attributes
   [key: string]: any;
@@ -412,6 +442,8 @@ export interface CIItem {
 
   // Dynamic Attributes
   attributes: DynamicAttributes;
+  classAttributes?: Record<string, any>;
+  isManual?: boolean;
   field_sources?: Record<string, { source: string; timestamp: string; conflict?: boolean }>;
   related_records?: RelatedITSMRecord[];
 
@@ -427,13 +459,16 @@ export type RelationshipType =
   | "Runs on"
   | "Connects to"
   | "Contains"
+  | "Backs up"
+  | "Used by"
+  | "Owned by"
   | "Provides to"
   | "Managed by";
 
 export type DirectionType = "Upstream" | "Downstream" | "Bidirectional";
 export type CriticalityWeight = "Critical" | "High" | "Medium" | "Low";
-export type RelationshipSource = "manual" | "discovered";
-export type RelationshipStatus = "active" | "stale" | "pending-review" | "pending";
+export type RelationshipSource = "manual" | "discovered" | "imported";
+export type RelationshipStatus = "active" | "stale" | "retired" | "pending-review" | "pending";
 
 export interface CIRelationship {
   id: string;
@@ -452,6 +487,9 @@ export interface CIRelationship {
   source?: RelationshipSource;
   confidence?: number;
   lastSeen?: string;
+  /** `lastSeen` is the source of truth for staleness; `lastConfirmed` is reserved for future backend persistence. */
+  lastConfirmed?: string;
+  numericWeight?: number;
   status?: RelationshipStatus;
 }
 
@@ -525,7 +563,15 @@ export interface ReconciliationRule {
   ciClass: CIClass;
   identifierAttributes: string[];
   sourcePriority: string[];
-  mergeAction: "Auto Merge" | "Require Approval" | "Overwrite" | "Create Alias";
+  mergeAction:
+    | "Auto Merge"
+    | "Require Approval"
+    | "Overwrite"
+    | "Create Alias"
+    | "Update"
+    | "Merge duplicates"
+    | "Create new"
+    | "Send to review";
   staleThreshold: number; // in days
   active: boolean;
   matchCount?: number;
@@ -536,6 +582,7 @@ export interface ReconciliationRule {
 }
 
 export type DataQualityStatus =
+  | "Open"
   | "Pending"
   | "Approved"
   | "Rejected"

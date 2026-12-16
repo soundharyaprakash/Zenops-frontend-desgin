@@ -3,6 +3,7 @@ import "./globals.css";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { CMDBProvider } from "@/context/cmdb-context";
 import { CurrencyProvider } from "@/lib/currency/currency-context";
+import { TimezoneProvider } from "@/lib/timezone/timezone-context";
 import { LocationProvider } from "@/lib/location/location-context";
 import { CopilotProvider } from "@/components/copilot/CopilotProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -35,13 +36,15 @@ export default function RootLayout({
       <body className="bg-app text-default antialiased min-h-screen" suppressHydrationWarning>
         <ThemeProvider>
           <CMDBProvider>
-            <CurrencyProvider>
-              <LocationProvider>
-                <CopilotProvider>
-                  <AppLayout>{children}</AppLayout>
-                </CopilotProvider>
-              </LocationProvider>
-            </CurrencyProvider>
+            <TimezoneProvider>
+              <CurrencyProvider>
+                <LocationProvider>
+                  <CopilotProvider>
+                    <AppLayout>{children}</AppLayout>
+                  </CopilotProvider>
+                </LocationProvider>
+              </CurrencyProvider>
+            </TimezoneProvider>
           </CMDBProvider>
         </ThemeProvider>
       </body>

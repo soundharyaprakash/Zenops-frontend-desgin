@@ -689,6 +689,7 @@ export function AuditHistoryView() {
         const headers = [
           "Event ID",
           "Timestamp (UTC)",
+          "Timestamp (Local)",
           "CI ID",
           "CI Name",
           "CI Class",
@@ -708,6 +709,7 @@ export function AuditHistoryView() {
         const rows = filteredAudits.map((e) => [
           `"${e.id}"`,
           `"${e.timestamp}"`,
+          `"${formatDateTime(e.timestamp, { includeAbbreviation: true })}"`,
           `"${e.ciId}"`,
           `"${e.ciName}"`,
           `"${e.ciClass}"`,
@@ -935,7 +937,7 @@ export function AuditHistoryView() {
               {riskyMetrics.chainStatus}
             </span>
             <span className="text-[10px] text-text-muted block mt-0.5">
-              Verified: {new Date(lastVerifiedTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} UTC
+              Verified: {formatDateTime(lastVerifiedTime, { includeAbbreviation: true, includeUtc: true })}
             </span>
           </div>
           <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />

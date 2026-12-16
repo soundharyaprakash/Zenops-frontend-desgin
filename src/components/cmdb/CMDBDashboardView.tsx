@@ -46,6 +46,7 @@ import {
   InfoHint,
 } from "@/components/ui";
 import { useCMDB } from "@/context/cmdb-context";
+import { formatLifecycleStatus } from "@/lib/constants";
 import { useLocationFilter } from "@/lib/location/location-context";
 import { getLocationDisplayName } from "@/lib/cmdb/locations";
 import { formatDateTime } from "@/utils";
@@ -168,7 +169,7 @@ export function CMDBDashboardView() {
           escapeCSV(c.name),
           escapeCSV(c.ciClass),
           escapeCSV(c.environment),
-          escapeCSV(c.lifecycleStatus),
+          escapeCSV(formatLifecycleStatus(c.lifecycleStatus)),
           escapeCSV(c.operationalStatus),
           escapeCSV(c.businessCriticality),
           escapeCSV(c.owner),
@@ -520,6 +521,50 @@ export function CMDBDashboardView() {
                 concept: "Proportion of active CIs assigned to recognized support groups and engineers.",
                 whyItMatters: "Prevents critical alerts being routed to unmonitored queues.",
                 target: "95%+ ownership coverage",
+              }}
+            />
+
+            {/* New Metric 5: Services with complete dependency maps */}
+            <KpiCard
+              title="Service Dependency Maps"
+              value={`${dashboardData.servicesCompleteDependencyPct}%`}
+              subtitle={`${dashboardData.servicesCompleteDependencyCount} of ${dashboardData.totalBusinessServicesCount} services mapped`}
+              icon={Network}
+              target="100%"
+              accentColor="teal"
+              progressPercent={dashboardData.servicesCompleteDependencyPct}
+              onClick={() => router.push("/services")}
+              infoHint={{
+                concept: "Percentage of Business Services and Service Offerings with active dependency relationships.",
+                whyItMatters: "Complete service maps are required for accurate outage blast-radius and revenue-at-risk analysis.",
+                target: "100% mapped services",
+              }}
+            />
+
+            {/* New Metric 6: CI Count by Class & Lifecycle */}
+            <KpiCard
+              title="CIs by Class & Lifecycle"
+              value={dashboardData.ciCountByClass.length}
+              subtitle={
+                dashboardData.ciCountByClass
+                  .slice(0, 2)
+                  .map((c) => `${c.label}: ${c.count}`)
+                  .join(" • ") || "No CIs"
+              }
+              icon={Boxes}
+              accentColor="primary"
+              trend={{
+                value:
+                  dashboardData.ciCountByLifecycle[0]
+                    ? `${dashboardData.ciCountByLifecycle[0].label}: ${dashboardData.ciCountByLifecycle[0].count}`
+                    : "0",
+                direction: "neutral",
+                sentiment: "positive",
+              }}
+              onClick={() => router.push("/cis")}
+              infoHint={{
+                concept: `Class distribution (${dashboardData.ciCountByClass.map((c) => `${c.label}: ${c.count}`).join(", ")}) and lifecycle breakdown (${dashboardData.ciCountByLifecycle.map((l) => `${l.label}: ${l.count}`).join(", ")}).`,
+                whyItMatters: "Tracks estate composition across hardware, cloud, applications, and lifecycle stages.",
               }}
             />
           </div>

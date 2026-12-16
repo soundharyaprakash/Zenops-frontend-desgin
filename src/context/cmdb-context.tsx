@@ -35,6 +35,10 @@ import {
   type ReconcileInputRecord,
 } from "@/lib/cmdb/reconcileEngine";
 import {
+  executeBulkReconcileImport,
+  type BulkImportSummary,
+} from "@/lib/cmdb/bulkReconcile";
+import {
   backfillTenantLocations,
   deleteLocationWithReassignPure,
   getLocationDisplayName,
@@ -116,6 +120,7 @@ import {
   type TrustScoreWeights,
 } from "@/lib/cmdb-metrics/trust-score";
 import { CurrencyCode, isSupportedCurrency } from "@/lib/currency";
+import { isValidTimeZone } from "@/lib/timezone/timezone";
 
 export interface ToastMessage {
   id: string;
@@ -176,7 +181,12 @@ interface CMDBContextType {
 
   // Actions
   addCI: (ci: Omit<CIItem, "id" | "createdAt" | "updatedAt">, actor?: string) => { success: boolean; ci?: CIItem; error?: string };
-  bulkAddCIs: (newCIs: Omit<CIItem, "id" | "createdAt" | "updatedAt">[], actor?: string) => { success: boolean; count: number; items: CIItem[] };
+  bulkAddCIs: (newCIs: Omit<CIItem, "id" | "createdAt" | "updatedAt">[], actor?: string) => {
+    success: boolean;
+    count: number;
+    items: CIItem[];
+    summary?: BulkImportSummary;
+  };
   updateCI: (
     id: string,
     updates: Partial<CIItem>,
@@ -442,6 +452,11 @@ interface CMDBContextType {
     code: CurrencyCode,
     actor?: string
   ) => { success: boolean; error?: string };
+  tenantDefaultTimezone: string | null;
+  setTenantDefaultTimezone: (
+    tz: string | null,
+    actor?: string
+  ) => { success: boolean; error?: string };
   trustScoreWeights: TrustScoreWeights;
   updateTrustScoreWeights: (
     weights: TrustScoreWeights,
@@ -583,6 +598,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
   };
   const [selectedEnvironment, setSelectedEnvironment] = useState<string>("All");
   const [tenantDefaultCurrency, setTenantDefaultCurrencyState] = useState<CurrencyCode>("USD");
+  const [tenantDefaultTimezone, setTenantDefaultTimezoneState] = useState<string | null>(null);
 
   const getFallbackTenantCurrency = (tenant: string): CurrencyCode =>
     tenant.includes("Choose") ? "GBP" : "USD";
@@ -593,9 +609,17 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const saved = safeGetItem(key);
     if (saved && isSupportedCurrency(saved)) {
       setTenantDefaultCurrencyState(saved);
-      return;
+    } else {
+      setTenantDefaultCurrencyState(getFallbackTenantCurrency(activeTenant));
     }
-    setTenantDefaultCurrencyState(getFallbackTenantCurrency(activeTenant));
+
+    const tzKey = `zenops_tenant_timezone_${tenantSlug}`;
+    const savedTz = safeGetItem(tzKey);
+    if (savedTz && isValidTimeZone(savedTz)) {
+      setTenantDefaultTimezoneState(savedTz);
+    } else {
+      setTenantDefaultTimezoneState(null);
+    }
   }, [activeTenant]);
 
   // Show one non-blocking toast if localStorage hits browser quota limits
@@ -1458,7 +1482,9 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       newCI.supportGroup && newCI.supportGroup.trim() !== "" && newCI.supportGroup !== "Unassigned"
     );
     const isLive =
-      newCI.operationalStatus === "Operational" || newCI.lifecycleStatus === "In Use";
+      newCI.operationalStatus === "Operational" ||
+      newCI.lifecycleStatus === "In Use" ||
+      newCI.lifecycleStatus === "Live";
 
     const proposed = reconcileResult.toCreate[0]?.proposedCI;
     const qualityFlags = [...(proposed?.qualityFlags || newCI.qualityFlags || [])];
@@ -1529,6 +1555,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       ...baseItem,
       trustScore: calculatedTrustScore,
       scoreComponents: recalc.scoreComponents,
+      scoreReasons: scoreReasons.length > 0 ? scoreReasons : recalc.scoreReasons,
     };
 
     setCis((prev) => [createdItem, ...prev]);
@@ -1586,7 +1613,7 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     return { success: true, ci: createdItem };
   };
 
-  // Bulk Add CIs (from CSV or external ingestion)
+  // Bulk Add CIs (from CSV or external ingestion — routed through reconcileRecords)
   const bulkAddCIs = (
     newCIsList: Omit<CIItem, "id" | "createdAt" | "updatedAt">[],
     actor = "Enterprise Admin (CSV Import)"
@@ -1596,133 +1623,48 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       return { success: false, count: 0, items: [] };
     }
 
-    const now = new Date().toISOString();
-    let currentIdNum = 1000 + cis.length;
-    const createdItems: CIItem[] = [];
-    const newDQTasks: DataQualityTask[] = [];
-
-    newCIsList.forEach((newCI) => {
-      currentIdNum += 1;
-      const id = `CI-${currentIdNum}`;
-
-      const isLive =
-        newCI.operationalStatus === "Operational" || newCI.lifecycleStatus === "In Use";
-      const hasOwner = newCI.owner && newCI.owner.trim() !== "" && newCI.owner !== "Unassigned";
-      const hasSupport =
-        newCI.supportGroup &&
-        newCI.supportGroup.trim() !== "" &&
-        newCI.supportGroup !== "Unassigned";
-
-      let calculatedTrustScore = newCI.trustScore || 85;
-      const qualityFlags = [...(newCI.qualityFlags || [])];
-      const scoreReasons = [...(newCI.scoreReasons || [])];
-
-      if (isLive && (!hasOwner || !hasSupport)) {
-        calculatedTrustScore = Math.max(30, calculatedTrustScore - 30);
-        if (!hasOwner) {
-          qualityFlags.push("Missing Required Owner");
-          scoreReasons.push("Live CI lacks designated owner (-20 pts)");
-        }
-        if (!hasSupport) {
-          qualityFlags.push("Missing Support Group");
-          scoreReasons.push("Live CI lacks assigned support group (-10 pts)");
-        }
-      }
-
-      const compId = activeTenant.includes("Choose")
-        ? "CMP_1009_CHOOSECY"
-        : activeTenant.includes("Space")
-        ? "CMP_1015_SPACEZEN"
-        : "CMP_1001_ZENDEV";
-      const compDomain = activeTenant.includes("Choose")
-        ? "choosecy.zenops.io"
-        : activeTenant.includes("Space")
-        ? "spacezen.zenops.io"
-        : "zendev.zenops.io";
-
-      const srcId = resolveSourceId(newCI.discoverySource || "manual", discoverySources);
-      let bulkLocId: string | null = newCI.locationId ?? null;
-      let bulkExactPos: string | undefined = newCI.exactPosition;
-      if (!bulkLocId && newCI.location) {
-        const resLoc = resolveMasterLocationFromInput(newCI.location, locations);
-        if (resLoc.location && (resLoc.location.status || "Active") === "Active") {
-          bulkLocId = resLoc.location.id;
-          bulkExactPos = bulkExactPos || resLoc.exactPosition;
-        }
-      } else if (bulkLocId) {
-        const targetLoc = locations.find((l) => l.id === bulkLocId);
-        if (!targetLoc || (targetLoc.status || "Active") === "Inactive") {
-          bulkLocId = null;
-        }
-      }
-      const { location: _discardBulkLoc, ...restBulkCI } = newCI;
-
-      const createdItem: CIItem = {
-        ...restBulkCI,
-        id,
-        locationId: bulkLocId,
-        exactPosition: bulkExactPos,
-        company: newCI.company || activeTenant,
-        company_id: newCI.company_id || compId,
-        sys_domain: newCI.sys_domain || compDomain,
-        sources: upsertCISourceLink(newCI.sources, {
-          sourceId: srcId,
-          externalId: extractExternalId({
-            id,
-            serialNumber: newCI.serialNumber,
-            identificationKeys: newCI.identificationKeys,
-          }),
-          lastSeen: now,
-        }),
-        trustScore: calculatedTrustScore,
-        qualityFlags,
-        scoreReasons,
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      createdItems.push(createdItem);
-
-      logAudit(
-        id,
-        createdItem.name,
-        "lifecycleStatus",
-        "None",
-        createdItem.lifecycleStatus,
-        actor,
-        "Create"
-      );
-
-      if (isLive && (!hasOwner || !hasSupport)) {
-        newDQTasks.push({
-          id: `DQ-${Date.now().toString().slice(-4)}-${currentIdNum}`,
-          ciId: id,
-          ciName: createdItem.name,
-          ciClass: createdItem.ciClass,
-          issueType: !hasOwner ? "Missing Required Ownership" : "Unassigned Support Group",
-          proposedFix: `Assign primary owner and support group based on ${createdItem.environment} department ownership.`,
-          confidence: 88,
-          approver: "Platform Governance Team",
-          status: "Pending",
-          severity: "Critical",
-          createdAt: now,
-        });
-      }
+    const res = executeBulkReconcileImport({
+      newCIsList,
+      existingCis: cis,
+      reconciliationRules,
+      discoverySources,
+      locations,
+      activeTenant,
+      actor,
+      existingDQTasks: dataQualityTasks,
+      trustScoreWeights,
     });
 
-    setCis((prev) => [...createdItems, ...prev]);
+    setCis(res.nextCis);
 
-    if (newDQTasks.length > 0) {
-      setDataQualityTasks((prev) => [...newDQTasks, ...prev]);
+    if (res.newDQTasks.length > 0) {
+      setDataQualityTasks((prev) => [...res.newDQTasks, ...prev]);
     }
+
+    res.auditEntries.forEach((entry) => {
+      logAudit(
+        entry.ciId,
+        entry.ciName,
+        entry.fieldChanged,
+        entry.beforeValue,
+        entry.afterValue,
+        entry.changedBy,
+        entry.changeType
+      );
+    });
 
     showToast(
       "success",
-      "Bulk Import Successful",
-      `Successfully imported ${createdItems.length} Configuration Items into the CMDB.`
+      "Bulk Import Complete",
+      `${res.summary.created} created, ${res.summary.mergedUpdated} merged/updated, ${res.summary.duplicateSuspect} duplicate suspect.`
     );
 
-    return { success: true, count: createdItems.length, items: createdItems };
+    return {
+      success: true,
+      count: res.createdItems.length + res.summary.mergedUpdated,
+      items: res.createdItems,
+      summary: res.summary,
+    };
   };
 
   // Update CI (routed through reconcileRecords for precedence, duplicate checks & trust recalculation)
@@ -1828,15 +1770,18 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const reconciledCI = reconcileRes.toUpdate[0]?.mergedCI;
     const isLive =
       (updates.operationalStatus ?? existing.operationalStatus) === "Operational" ||
-      (updates.lifecycleStatus ?? existing.lifecycleStatus) === "In Use";
+      (updates.lifecycleStatus ?? existing.lifecycleStatus) === "In Use" ||
+      (updates.lifecycleStatus ?? existing.lifecycleStatus) === "Live";
     const currentOwner = updates.owner ?? existing.owner;
     const currentSupport = updates.supportGroup ?? existing.supportGroup;
+    const missingOwner = !currentOwner || currentOwner.trim() === "" || currentOwner === "Unassigned";
+    const missingSupport = !currentSupport || currentSupport.trim() === "" || currentSupport === "Unassigned";
 
     let newTrustScore =
       updates.trustScore ?? reconciledCI?.trustScore ?? existing.trustScore;
 
-    // Rule: Missing ownership affects Trust Score
-    if (isLive && (!currentOwner || currentOwner === "Unassigned" || !currentSupport || currentSupport === "Unassigned")) {
+    // Rule: Missing ownership or support group on Live CI lowers Trust Score
+    if (isLive && (missingOwner || missingSupport)) {
       newTrustScore = Math.min(newTrustScore, 50);
     }
 
@@ -1874,6 +1819,36 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         })
       );
       setDataQualityTasks((prev) => [...dupTasks, ...prev]);
+    }
+
+    // Rule: Live CI missing Owner or Support Group creates a Data Quality Task
+    if (isLive && (missingOwner || missingSupport)) {
+      const issueType = missingOwner ? "Missing Required Ownership" : "Unassigned Support Group";
+      const alreadyOpen = dataQualityTasks.some(
+        (t) =>
+          t.ciId === id &&
+          t.issueType === issueType &&
+          (t.status === "Pending" ||
+            t.status === "Open" ||
+            t.status === "Approved" ||
+            t.status === "Awaiting owner acceptance")
+      );
+      if (!alreadyOpen) {
+        const ownTask: DataQualityTask = {
+          id: `DQ-OWN-${id.replace("CI-", "")}-${auditSeqRef.current + 1}`,
+          ciId: id,
+          ciName: updatedItem.name,
+          ciClass: updatedItem.ciClass,
+          issueType,
+          proposedFix: `Assign primary owner and support group based on ${updatedItem.environment} department ownership.`,
+          confidence: 88,
+          approver: "Platform Governance Team",
+          status: "Pending",
+          severity: "High",
+          createdAt: now,
+        };
+        setDataQualityTasks((prev) => [ownTask, ...prev]);
+      }
     }
 
     // Record audits
@@ -2424,6 +2399,23 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     showToast("info", "CI Removed", `${existing.name} has been deleted from the CMDB.`);
   };
 
+  const recalcTrustForCiIds = (ciIds: string[]) => {
+    const idSet = new Set(ciIds);
+    const now = new Date();
+    setCis((prev) =>
+      prev.map((ci) => {
+        if (!idSet.has(ci.id)) return ci;
+        const recalc = recalculateCITrustScore(ci, now, trustScoreWeights);
+        return {
+          ...ci,
+          trustScore: recalc.trustScore,
+          scoreComponents: recalc.scoreComponents,
+          scoreReasons: recalc.scoreReasons,
+        };
+      })
+    );
+  };
+
   // Relationships
   const addRelationship = (rel: Omit<CIRelationship, "id" | "createdAt">) => {
     if (!canEdit) {
@@ -2431,15 +2423,18 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     const id = `REL-${Date.now().toString().slice(-4)}`;
+    const nowIso = new Date().toISOString();
     const newRel: CIRelationship = {
       ...rel,
       id,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
       source: rel.source || "manual",
       status: rel.status || "active",
-      lastSeen: rel.lastSeen || new Date().toISOString(),
+      lastSeen: rel.lastSeen || nowIso,
+      lastConfirmed: rel.lastConfirmed || nowIso,
     };
     setRelationships((prev) => [...prev, newRel]);
+    recalcTrustForCiIds([rel.parentCiId, rel.childCiId]);
     showToast(
       "success",
       "Relationship Linked",
@@ -2452,7 +2447,11 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       showToast("error", "Permission Denied", "You need editor or administrator privileges to delete relationship edges.");
       return;
     }
+    const target = relationships.find((r) => r.id === id);
     setRelationships((prev) => prev.filter((r) => r.id !== id));
+    if (target) {
+      recalcTrustForCiIds([target.parentCiId, target.childCiId]);
+    }
     showToast("info", "Relationship Removed", "Dependency link disconnected.");
   };
 
@@ -2461,11 +2460,16 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       showToast("error", "Permission Denied", "You need editor or administrator privileges to approve relationships.");
       return;
     }
+    const target = relationships.find((r) => r.id === id);
+    const nowIso = new Date().toISOString();
     setRelationships((prev) =>
       prev.map((r) =>
-        r.id === id ? { ...r, status: "active", lastSeen: new Date().toISOString() } : r
+        r.id === id ? { ...r, status: "active", lastSeen: nowIso, lastConfirmed: nowIso } : r
       )
     );
+    if (target) {
+      recalcTrustForCiIds([target.parentCiId, target.childCiId]);
+    }
     showToast("success", "Relationship Approved", "Discovered edge has been approved and activated.");
   };
 
@@ -2474,7 +2478,11 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       showToast("error", "Permission Denied", "You need editor or administrator privileges to reject relationships.");
       return;
     }
+    const target = relationships.find((r) => r.id === id);
     setRelationships((prev) => prev.filter((r) => r.id !== id));
+    if (target) {
+      recalcTrustForCiIds([target.parentCiId, target.childCiId]);
+    }
     showToast("info", "Relationship Rejected", "Pending relationship edge was rejected and removed.");
   };
 
@@ -3034,9 +3042,28 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const updatesById = new Map(
       result.toUpdate.map((u) => [u.existingCiId, u.mergedCI])
     );
+    const recalcNow = new Date(nowIso);
     const updatedCIsList = [
-      ...createdCIs,
-      ...cis.map((c) => updatesById.get(c.id) || c),
+      ...createdCIs.map((c) => {
+        const recalc = recalculateCITrustScore(c, recalcNow, trustScoreWeights);
+        return {
+          ...c,
+          trustScore: recalc.trustScore,
+          scoreComponents: recalc.scoreComponents,
+          scoreReasons: recalc.scoreReasons,
+        };
+      }),
+      ...cis.map((c) => {
+        const merged = updatesById.get(c.id);
+        if (!merged) return c;
+        const recalc = recalculateCITrustScore(merged, recalcNow, trustScoreWeights);
+        return {
+          ...merged,
+          trustScore: recalc.trustScore,
+          scoreComponents: recalc.scoreComponents,
+          scoreReasons: recalc.scoreReasons,
+        };
+      }),
     ];
 
     setCis(updatedCIsList);
@@ -3762,6 +3789,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     if (autoApproveConfirmed) {
       applyConfirmedToCI(item.ciId, campaignId, actor, "Confirmed");
+    } else if (outcome === "Confirmed" || outcome === "Changed" || outcome === "Retire") {
+      recalcTrustForCiIds([item.ciId]);
     }
 
     logAudit(
@@ -4055,6 +4084,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
     if (autoApproveConfirmed) {
       applyConfirmedToCI(item.ciId, campaignId, actor, "Confirmed");
+    } else if (outcome === "Confirmed" || outcome === "Changed" || outcome === "Retire") {
+      recalcTrustForCiIds([item.ciId]);
     }
 
     logAudit(
@@ -5046,6 +5077,63 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     return { success: true };
   };
 
+  const setTenantDefaultTimezone = (
+    tz: string | null,
+    actor?: string
+  ): { success: boolean; error?: string } => {
+    const resolvedActor = actor || session?.name || "CMDB Administrator";
+    const roleStr = String(userRole || "");
+    const isAllowed =
+      canAdmin ||
+      roleStr === "Admin" ||
+      roleStr === "CMDB Administrator" ||
+      roleStr === "Break-glass Administrator";
+    if (!isAllowed) {
+      const msg = "Only Administrators can modify the tenant default timezone.";
+      logAudit(
+        "TENANT-TIMEZONE",
+        activeTenant,
+        "tenantDefaultTimezone",
+        tenantDefaultTimezone || "Device Auto",
+        tz || "Device Auto",
+        resolvedActor,
+        "Policy",
+        "RBAC Denied"
+      );
+      showToast("error", "Permission Denied", msg);
+      return { success: false, error: msg };
+    }
+    const nextTz = tz && isValidTimeZone(tz) ? tz.trim() : null;
+    const before = tenantDefaultTimezone || "Device Auto";
+    const after = nextTz || "Device Auto";
+    setTenantDefaultTimezoneState(nextTz);
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    const tzKey = `zenops_tenant_timezone_${tenantSlug}`;
+    if (nextTz) {
+      safeSetItem(tzKey, nextTz);
+    } else {
+      safeRemoveItem(tzKey);
+    }
+    if (before !== after) {
+      logAudit(
+        "TENANT-TIMEZONE",
+        activeTenant,
+        "tenantDefaultTimezone",
+        before,
+        after,
+        resolvedActor,
+        "Update",
+        "Settings > General > Timezone"
+      );
+    }
+    showToast(
+      "success",
+      "Tenant Default Timezone Updated",
+      `${activeTenant} default timezone set to ${after}.`
+    );
+    return { success: true };
+  };
+
   const updateTrustScoreWeights = (
     weights: TrustScoreWeights,
     actor?: string
@@ -5179,6 +5267,8 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         setUserRole,
         tenantDefaultCurrency,
         setTenantDefaultCurrency,
+        tenantDefaultTimezone,
+        setTenantDefaultTimezone,
         trustScoreWeights,
         updateTrustScoreWeights,
         activeTenant,

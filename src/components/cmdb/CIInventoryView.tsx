@@ -37,14 +37,21 @@ import {
   matchesLocationFilter,
   resolveCILocation,
 } from "@/lib/cmdb/locations";
+import {
+  matchesResolvedClass,
+  resolveClassAndDescendants,
+} from "@/lib/cmdb/classHierarchy";
+import { CI_CLASSES } from "@/lib/constants";
 
 const initialFilters: CIFilterState = {
   search: "",
   ciClass: "",
   environment: "",
   operationalStatus: "",
+  lifecycleStatus: "",
   criticality: "",
   trustScoreMin: "",
+  qualityFlag: "",
 };
 
 export function CIInventoryView() {
@@ -65,6 +72,24 @@ export function CIInventoryView() {
   const [isExporting, setIsExporting] = useState(false);
   const [bulkUploadOpen, setBulkUploadOpen] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [classNodeParam, setClassNodeParam] = useState<string>("");
+  const [invalidClassNotice, setInvalidClassNotice] = useState<string | null>(null);
+
+  const resolvedClassFilter = useMemo(
+    () => (classNodeParam ? resolveClassAndDescendants(classNodeParam) : null),
+    [classNodeParam]
+  );
+
+  const clearClassNodeUrl = () => {
+    setClassNodeParam("");
+    setInvalidClassNotice(null);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("class");
+      url.searchParams.delete("ciClass");
+      window.history.replaceState({}, "", url.pathname + url.search);
+    }
+  };
 
   const hydratedTenantRef = useRef<string | null>(null);
   const initialUrlConsumedRef = useRef(false);
@@ -104,13 +129,53 @@ export function CIInventoryView() {
       initialUrlConsumedRef.current = true;
       const clsParam = params.get("ciClass") || params.get("class");
       if (clsParam) {
-        nextFilters.ciClass = clsParam;
+        const resolved = resolveClassAndDescendants(clsParam);
+        if (resolved) {
+          setClassNodeParam(resolved.node.className);
+          nextFilters.ciClass = "";
+          setInvalidClassNotice(null);
+        } else if ((CI_CLASSES as readonly string[]).includes(clsParam)) {
+          nextFilters.ciClass = clsParam;
+          setClassNodeParam("");
+          setInvalidClassNotice(null);
+        } else {
+          setClassNodeParam("");
+          setInvalidClassNotice(clsParam);
+        }
       }
     }
 
     hydratedTenantRef.current = activeTenant;
     setFilters(nextFilters);
   }, [activeTenant, isLoaded, cis]);
+
+  // Keep class filter synced with browser Back/Forward navigation
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const clsParam = params.get("ciClass") || params.get("class");
+      if (!clsParam) {
+        setClassNodeParam("");
+        setInvalidClassNotice(null);
+        return;
+      }
+      const resolved = resolveClassAndDescendants(clsParam);
+      if (resolved) {
+        setClassNodeParam(resolved.node.className);
+        setInvalidClassNotice(null);
+      } else if ((CI_CLASSES as readonly string[]).includes(clsParam)) {
+        setFilters((prev) => ({ ...prev, ciClass: clsParam }));
+        setClassNodeParam("");
+        setInvalidClassNotice(null);
+      } else {
+        setClassNodeParam("");
+        setInvalidClassNotice(clsParam);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   // Persist per-tenant non-location filters (global LocationProvider manages location state & ?location= URL)
   useEffect(() => {
@@ -222,8 +287,12 @@ export function CIInventoryView() {
         }
       }
 
-      // CI Class
-      if (filters.ciClass && ci.ciClass !== filters.ciClass) {
+      // CI Class (schema hierarchy node or direct dropdown)
+      if (resolvedClassFilter) {
+        if (!matchesResolvedClass(ci, resolvedClassFilter)) {
+          return false;
+        }
+      } else if (filters.ciClass && ci.ciClass !== filters.ciClass) {
         return false;
       }
 
@@ -235,6 +304,19 @@ export function CIInventoryView() {
       // Operational Status
       if (filters.operationalStatus && ci.operationalStatus !== filters.operationalStatus) {
         return false;
+      }
+
+      // Lifecycle Status (supports legacy aliases In Use -> Live, Maintenance -> In Maintenance)
+      if (filters.lifecycleStatus) {
+        const normalized =
+          ci.lifecycleStatus === "In Use"
+            ? "Live"
+            : ci.lifecycleStatus === "Maintenance"
+            ? "In Maintenance"
+            : ci.lifecycleStatus;
+        if (normalized !== filters.lifecycleStatus) {
+          return false;
+        }
       }
 
       // Criticality
@@ -250,9 +332,21 @@ export function CIInventoryView() {
         return false;
       }
 
+      // Quality flag filter
+      if (filters.qualityFlag) {
+        const qf = filters.qualityFlag.toLowerCase();
+        const hasFlag = (ci.qualityFlags || []).some((f) => f.toLowerCase().includes(qf));
+        const isMissingOwnerMatch =
+          qf === "missing" &&
+          (!ci.owner || ci.owner.trim() === "" || ci.owner.toLowerCase().includes("unassigned"));
+        if (!hasFlag && !isMissingOwnerMatch) {
+          return false;
+        }
+      }
+
       return true;
     });
-  }, [cis, filters.search, filters.ciClass, filters.environment, filters.operationalStatus, filters.criticality, filters.trustScoreMin, selectedEnvironment, activeSavedView]);
+  }, [cis, filters.search, filters.ciClass, resolvedClassFilter, filters.environment, filters.operationalStatus, filters.lifecycleStatus, filters.criticality, filters.trustScoreMin, filters.qualityFlag, selectedEnvironment, activeSavedView]);
 
   // Note: compute non-location filtered CIs cleanly for counts + tree, then apply location filter
   const cisMatchingNonLocationFilters = filteredCIs;
@@ -568,9 +662,27 @@ export function CIInventoryView() {
         />
       )}
 
+      {/* Invalid Class Query Param Notice */}
+      {invalidClassNotice && (
+        <div className="p-2.5 rounded-md bg-warning/10 border border-warning/30 text-xs text-default flex items-center justify-between gap-2">
+          <span>
+            Unknown class filter <code className="font-mono font-semibold">{invalidClassNotice}</code> was ignored. Showing all Configuration Items.
+          </span>
+          <button
+            type="button"
+            onClick={() => clearClassNodeUrl()}
+            className="text-muted hover:text-default"
+            aria-label="Dismiss invalid class notice"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Active Filter Chips */}
       {(filters.search ||
         filters.ciClass ||
+        resolvedClassFilter ||
         filters.environment ||
         filters.operationalStatus ||
         filters.criticality ||
@@ -580,6 +692,27 @@ export function CIInventoryView() {
           <span className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mr-1 flex items-center gap-1">
             <Filter className="w-3 h-3" /> Active:
           </span>
+
+          {resolvedClassFilter && (
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={clearClassNodeUrl}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 border border-primary/30 text-primary font-medium hover:bg-primary/15 transition-colors"
+              >
+                <span>Class: {resolvedClassFilter.node.label}</span>
+                <X className="w-3 h-3" />
+              </button>
+              {resolvedClassFilter.isParentWithSubclasses && (
+                <Lozenge appearance="subtle" variant="info" size="xs">
+                  Include subclasses
+                </Lozenge>
+              )}
+              <span className="text-[11px] font-mono text-text-muted">
+                {locationFilteredCIs.length} {locationFilteredCIs.length === 1 ? "CI" : "CIs"}
+              </span>
+            </div>
+          )}
 
           {filters.search && (
             <button
@@ -653,6 +786,7 @@ export function CIInventoryView() {
             type="button"
             onClick={() => {
               setFilters(initialFilters);
+              clearClassNodeUrl();
               clearLocationFilter();
               setActiveSavedView("all");
             }}
@@ -666,16 +800,38 @@ export function CIInventoryView() {
       {/* ----------------------------------------------------------------------- */}
       {/* INVENTORY TABLE WITH COLUMN CHOOSER & BULK ACTIONS */}
       {/* ----------------------------------------------------------------------- */}
-      <CIListTable
-        items={locationFilteredCIs}
-        hasLocationFilter={selectedLocationIds.length > 0}
-        onClearFilters={() => {
-          setFilters(initialFilters);
-          clearLocationFilter();
-          setActiveSavedView("all");
-        }}
-        onRetireCI={(ci) => setRetireTarget(ci)}
-      />
+      {resolvedClassFilter && locationFilteredCIs.length === 0 ? (
+        <div className="rounded-card border border-border bg-surface p-10 text-center space-y-3">
+          <h3 className="text-base font-bold text-text-default">No CIs in this class yet</h3>
+          <p className="text-xs sm:text-sm text-text-secondary max-w-md mx-auto">
+            There are currently 0 Configuration Items matching{" "}
+            <span className="font-semibold text-text-default">{resolvedClassFilter.node.label}</span>
+            {selectedLocationIds.length > 0 ? " in the selected location" : ""}.
+          </p>
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <Link href="/settings/classes">
+              <Button size="sm" variant="primary">
+                Back to Class Hierarchy
+              </Button>
+            </Link>
+            <Button size="sm" variant="secondary" onClick={clearClassNodeUrl}>
+              Show All CIs
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <CIListTable
+          items={locationFilteredCIs}
+          hasLocationFilter={selectedLocationIds.length > 0}
+          onClearFilters={() => {
+            setFilters(initialFilters);
+            clearClassNodeUrl();
+            clearLocationFilter();
+            setActiveSavedView("all");
+          }}
+          onRetireCI={(ci) => setRetireTarget(ci)}
+        />
+      )}
 
       {/* ----------------------------------------------------------------------- */}
       {/* MODALS */}

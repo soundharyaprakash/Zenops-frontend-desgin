@@ -627,3 +627,134 @@ export function canShowManageLocationLinks(
       : userOrRole;
   return can(user, PERMISSIONS.LOCATION_MANAGE).allowed;
 }
+
+export interface MapLocationPoint {
+  id: string;
+  name: string;
+  code: string;
+  lat: number;
+  lng: number;
+  ciCount: number;
+  parentChain: string[];
+  type: CILocationType | "Unassigned";
+  cloudProvider?: string;
+  matchesSearch: boolean;
+}
+
+export interface UnmappedLocationChip {
+  id: string;
+  name: string;
+  code: string;
+  ciCount: number;
+  matchesSearch: boolean;
+}
+
+export interface LocationMapData {
+  markers: MapLocationPoint[];
+  unmappedChips: UnmappedLocationChip[];
+}
+
+function getParentChain(
+  locId: string,
+  byId: Map<string, CILocation>
+): string[] {
+  const chain: string[] = [];
+  const seen = new Set<string>([locId]);
+  let curr = byId.get(locId);
+  while (curr && curr.parentId) {
+    if (seen.has(curr.parentId)) break;
+    seen.add(curr.parentId);
+    chain.push(curr.parentId);
+    curr = byId.get(curr.parentId);
+  }
+  return chain;
+}
+
+function isValidCoordinatePair(
+  lat: number | null | undefined,
+  lng: number | null | undefined
+): lat is number {
+  return (
+    typeof lat === "number" &&
+    typeof lng === "number" &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
+/**
+ * Exposes map-ready markers and unmapped chips directly from the same
+ * picker groups that feed the list, ensuring list and map never disagree.
+ */
+export function buildLocationMapData(
+  tree: MasterLocationTree,
+  options: BuildPickerDataOptions
+): LocationMapData {
+  const { tab, searchQuery = "", hideEmpty = false } = options;
+  const trimmedQuery = searchQuery.trim();
+
+  const baseGroups = buildLocationPickerGroups(tree, {
+    tab,
+    searchQuery: "",
+    hideEmpty,
+  });
+  const baseRows = flattenPickerRows(baseGroups);
+
+  const matchedIds = trimmedQuery
+    ? new Set(
+        flattenPickerRows(
+          buildLocationPickerGroups(tree, {
+            tab,
+            searchQuery: trimmedQuery,
+            hideEmpty,
+          })
+        ).map((r) => r.id)
+      )
+    : null;
+
+  const markers: MapLocationPoint[] = [];
+  const unmappedChips: UnmappedLocationChip[] = [];
+  const seenIds = new Set<string>();
+
+  for (const row of baseRows) {
+    if (seenIds.has(row.id)) continue;
+    seenIds.add(row.id);
+
+    const loc = tree.byId.get(row.id);
+    const matchesSearch = matchedIds ? matchedIds.has(row.id) : true;
+
+    if (
+      loc &&
+      isValidCoordinatePair(loc.latitude, loc.longitude) &&
+      typeof loc.longitude === "number"
+    ) {
+      markers.push({
+        id: row.id,
+        name: row.name,
+        code: row.code,
+        lat: loc.latitude,
+        lng: loc.longitude,
+        ciCount: row.ciCount,
+        parentChain: getParentChain(row.id, tree.byId),
+        type: row.type,
+        cloudProvider: loc.cloudProvider,
+        matchesSearch,
+      });
+    } else if (row.type === "Remote" || row.type === "Unassigned") {
+      unmappedChips.push({
+        id: row.id,
+        name: row.name === "Remote / Work From Home" ? "Remote" : row.name,
+        code: row.code,
+        ciCount: row.ciCount,
+        matchesSearch,
+      });
+    }
+  }
+
+  return { markers, unmappedChips };
+}
+

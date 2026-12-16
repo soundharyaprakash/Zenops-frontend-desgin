@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { useCMDB } from "@/context/cmdb-context";
 import { parseBulkCIContent, type ParsedCIRow } from "@/lib/cmdb/bulkFileParser";
+import type { BulkImportSummary } from "@/lib/cmdb/bulkReconcile";
 import {
   CIItem,
 } from "@/types/cmdb";
@@ -56,6 +57,7 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
   const [parsedRows, setParsedRows] = useState<ParsedCIRow[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [importSummary, setImportSummary] = useState<BulkImportSummary | null>(null);
 
   // Download Sample Template
   const handleDownloadTemplate = () => {
@@ -206,9 +208,16 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
             exactPosition: data.exactPosition,
             dataClassification: "Internal",
             complianceFlags: ["SOC2", "ISO27001"],
+            serialNumber: data.serialNumber,
+            ip_address: data.ipAddress,
+            mac_address: data.macAddress,
+            fqdn: data.fqdn || (data.ipAddress ? `${data.name}.zenops.internal` : undefined),
             identificationKeys: {
               ipAddress: data.ipAddress,
-              fqdn: data.ipAddress ? `${data.name}.zenops.internal` : undefined,
+              fqdn: data.fqdn || (data.ipAddress ? `${data.name}.zenops.internal` : undefined),
+              serialNumber: data.serialNumber,
+              macAddress: data.macAddress,
+              cloudResourceId: data.cloudResourceId,
             },
             discoverySource: "CSV Bulk Import",
             firstDiscovered: new Date().toISOString(),
@@ -234,7 +243,15 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
           };
         });
 
-        bulkAddCIs(payload, "Enterprise Admin (CSV Bulk Upload)");
+        const res = bulkAddCIs(payload, "Enterprise Admin (CSV Bulk Upload)");
+        const invalidSkipped = parsedRows.filter((r) => !r.valid).length;
+        if (res.summary) {
+          setImportSummary({
+            ...res.summary,
+            rowsRead: parsedRows.length,
+            failed: res.summary.failed + invalidSkipped,
+          });
+        }
         setIsImporting(false);
         if (onSuccess) {
           onSuccess();
@@ -553,6 +570,18 @@ export function CIBulkUpload({ onSuccess, onCancel }: CIBulkUploadProps) {
               </table>
             </div>
           </div>
+
+          {/* Import Result Summary */}
+          {importSummary && (
+            <div className="p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs sm:text-sm flex flex-wrap items-center gap-4">
+              <span className="font-bold text-emerald-700 dark:text-emerald-300">Import Summary:</span>
+              <span>Rows read: <strong>{importSummary.rowsRead}</strong></span>
+              <span>Created: <strong>{importSummary.created}</strong></span>
+              <span>Merged / updated: <strong>{importSummary.mergedUpdated}</strong></span>
+              <span>Flagged as duplicate suspect: <strong>{importSummary.duplicateSuspect}</strong></span>
+              <span>Failed: <strong>{importSummary.failed}</strong></span>
+            </div>
+          )}
 
           {/* Bottom Action Footer */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3">

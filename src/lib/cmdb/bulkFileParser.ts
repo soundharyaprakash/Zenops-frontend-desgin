@@ -14,7 +14,6 @@ import {
   ENVIRONMENTS,
   LIFECYCLE_STATUSES,
   OPERATIONAL_STATUSES,
-  SUPPORT_GROUPS,
 } from "../constants";
 
 export interface ParsedCIRow {
@@ -33,6 +32,10 @@ export interface ParsedCIRow {
     owner: string;
     supportGroup: string;
     ipAddress?: string;
+    fqdn?: string;
+    serialNumber?: string;
+    macAddress?: string;
+    cloudResourceId?: string;
     location?: string;
     locationId?: string | null;
     locationPath?: string;
@@ -207,6 +210,10 @@ function recordsToParsedRows(
     const rawOwner = pickField(normMap, ["owner", "assignedowner", "ownername", "assignedto", "lead", "steward"], ["owner", "assigned"]);
     const rawSupport = pickField(normMap, ["supportgroup", "support", "group", "team", "assignmentgroup", "department"], ["support", "group", "team"]);
     const rawIp = pickField(normMap, ["ipaddress", "ip", "ipv4", "privateip", "publicip", "address", "identificationkeysipaddress"], ["ipaddress", "ip"]);
+    const rawFqdn = pickField(normMap, ["fqdn", "hostname", "dnsname", "fullyqualifieddomainname"], ["fqdn", "hostname"]);
+    const rawSerial = pickField(normMap, ["serialnumber", "serial", "sn", "serialno"], ["serial"]);
+    const rawMac = pickField(normMap, ["macaddress", "mac", "macaddr"], ["mac"]);
+    const rawCloudId = pickField(normMap, ["cloudresourceid", "resourceid", "arn", "instanceid"], ["cloudresourceid", "resourceid"]);
     const rawLoc = pickField(normMap, ["location", "loc", "region", "datacenter", "site", "zone", "office", "locationpath"], ["loc", "region", "datacenter"]);
     const rawDesc = pickField(normMap, ["description", "desc", "summary", "notes", "comment"], ["desc", "summary", "notes"]);
 
@@ -223,9 +230,12 @@ function recordsToParsedRows(
     }
 
     const owner = rawOwner.trim() || "Unassigned";
-    const supportGroup = rawSupport.trim() || SUPPORT_GROUPS[0];
+    const supportGroup = rawSupport.trim() || "Unassigned";
     if (owner === "Unassigned") {
       warnings.push("Missing owner (reduces CMDB trust score)");
+    }
+    if (supportGroup === "Unassigned") {
+      warnings.push("Missing support group (reduces CMDB trust score)");
     }
 
     const rawLocTrimmed = rawLoc.trim();
@@ -257,6 +267,10 @@ function recordsToParsedRows(
         owner,
         supportGroup,
         ipAddress: rawIp.trim() || undefined,
+        fqdn: rawFqdn.trim() || undefined,
+        serialNumber: rawSerial.trim() || undefined,
+        macAddress: rawMac.trim() || undefined,
+        cloudResourceId: rawCloudId.trim() || undefined,
         location: activeResolvedLoc ? activeResolvedLoc.name : "Unassigned",
         locationId: activeResolvedLoc ? activeResolvedLoc.id : null,
         locationPath: activeResolvedLoc ? activeResolvedLoc.path || activeResolvedLoc.name : "Unassigned",

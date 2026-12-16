@@ -65,7 +65,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { InlineEdit } from "@/components/ui/InlineEdit";
 import { TrustScoreRing } from "@/components/ui/TrustScoreRing";
 import { CIRetireModal } from "@/components/cmdb/CIRetireModal";
-import { TopologyView } from "@/components/topology/TopologyView";
+import { CI360DependencyGraph } from "@/components/cmdb/graph/ci360/CI360DependencyGraph";
 import { useCMDB } from "@/context/cmdb-context";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { formatDateTime, formatDate, cn } from "@/lib/utils";
@@ -436,14 +436,9 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
             </div>
           )}
 
-          {/* TAB 2: Dependency Map & Blast Radius (CI-scoped) */}
+          {/* TAB 2: Dependency Map & Blast Radius (CI 360) */}
           {activeTab === "topology" && (
-            <TopologyView
-              key={ci.id}
-              mode="ci"
-              focusCiId={ci.id}
-              depth={1}
-            />
+            <CI360DependencyGraph key={ci.id} focusCiId={ci.id} />
           )}
 
           {/* TAB 3: Related ITSM Records */}

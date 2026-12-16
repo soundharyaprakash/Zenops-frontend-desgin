@@ -8,8 +8,8 @@ export function GraphLegend() {
   const [isOpen, setIsOpen] = useState(false);
 
   return (
-    <div className="absolute bottom-4 left-4 z-20 select-none">
-      <div className="rounded-xl border border-border bg-surface/90 dark:bg-[#111726]/90 backdrop-blur-md shadow-card overflow-hidden transition-all duration-200 max-w-sm">
+    <div className="absolute bottom-3 left-3 z-30 select-none">
+      <div className="rounded-xl border border-border bg-surface/95 dark:bg-[#111726]/95 backdrop-blur-md shadow-raised overflow-hidden transition-all duration-200 max-w-sm">
         {/* Header Toggle */}
         <button
           type="button"

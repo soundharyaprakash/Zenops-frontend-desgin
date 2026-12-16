@@ -6,6 +6,7 @@ import {
   getBezierPath,
   EdgeLabelRenderer,
   BaseEdge,
+  useViewport,
 } from "@xyflow/react";
 import {
   Server,
@@ -58,6 +59,8 @@ export const CustomCIEdge = memo(function CustomCIEdge({
   } = edgeData;
 
   const [isHovered, setIsHovered] = useState(false);
+  const { zoom } = useViewport();
+  const showLabel = isHovered || isHighlighted || zoom >= 0.6;
 
   const [edgePath, labelX, labelY] = getBezierPath({
     sourceX,
@@ -161,8 +164,9 @@ export const CustomCIEdge = memo(function CustomCIEdge({
         className={cn(isAnimatedFlow && "animate-flow-dash")}
       />
 
-      {/* Edge Label on Bezier Midpoint */}
-      <EdgeLabelRenderer>
+      {/* Edge Label on Bezier Midpoint (hidden below 60% zoom unless hovered/highlighted) */}
+      {showLabel && (
+        <EdgeLabelRenderer>
         <div
           style={{
             position: "absolute",
@@ -239,6 +243,7 @@ export const CustomCIEdge = memo(function CustomCIEdge({
           )}
         </div>
       </EdgeLabelRenderer>
+      )}
     </>
   );
 });

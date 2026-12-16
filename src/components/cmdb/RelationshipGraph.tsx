@@ -58,6 +58,7 @@ import {
   HeartPulse,
   Lightbulb,
   ArrowLeftRight,
+  MoreHorizontal,
 } from "lucide-react";
 import type { Connection } from "@xyflow/react";
 import {
@@ -231,6 +232,7 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
+  const [moreActionsOpen, setMoreActionsOpen] = useState<boolean>(false);
   const [liveTraffic, setLiveTraffic] = useState<boolean>(true);
   const [collapsedTiers, setCollapsedTiers] = useState<Set<number>>(new Set());
 
@@ -1407,71 +1409,125 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
             </button>
           </div>
 
-          {/* Live Signals Toggle */}
-          <button
-            type="button"
-            onClick={() => setLiveTraffic((prev) => !prev)}
-            className={cn(
-              "flex items-center gap-1.5 px-2.5 py-1 rounded-button text-xs border transition-all cursor-pointer",
-              liveTraffic
-                ? "bg-brand-500/10 border-brand-500/30 text-brand-500 font-semibold"
-                : "bg-surface border-border text-text-muted hover:text-text-default"
-            )}
-            title="Toggle live telemetry pulse animation across nodes"
-          >
-            <Activity className={cn("w-3.5 h-3.5", liveTraffic && "animate-pulse text-brand-cyan")} />
-            <span>Live Signals</span>
-            <span
+          {/* Live Signals Toggle (Desktop) */}
+          <div className="hidden lg:flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLiveTraffic((prev) => !prev)}
               className={cn(
-                "w-1.5 h-1.5 rounded-full",
-                liveTraffic ? "bg-success animate-ping" : "bg-text-muted"
+                "flex items-center gap-1.5 px-2.5 py-1 rounded-button text-xs border transition-all cursor-pointer",
+                liveTraffic
+                  ? "bg-brand-500/10 border-brand-500/30 text-brand-500 font-semibold"
+                  : "bg-surface border-border text-text-muted hover:text-text-default"
               )}
-            />
-          </button>
+              title="Toggle live telemetry pulse animation across nodes"
+            >
+              <Activity className={cn("w-3.5 h-3.5", liveTraffic && "animate-pulse text-brand-cyan")} />
+              <span>Live Signals</span>
+              <span
+                className={cn(
+                  "w-1.5 h-1.5 rounded-full",
+                  liveTraffic ? "bg-success animate-ping" : "bg-text-muted"
+                )}
+              />
+            </button>
 
-          {/* Copy JSON */}
-          <Button
-            size="sm"
-            variant="secondary"
-            leftIcon={<Copy className="w-3.5 h-3.5" />}
-            onClick={handleCopyJSON}
-            title="Copy graph topology JSON to clipboard"
-          >
-            Copy JSON
-          </Button>
-
-          {/* Chaos Mode Controls: Simulate Failure / Stop / Replay */}
-          {!chaosActive ? (
+            {/* Copy JSON */}
             <Button
               size="sm"
-              variant="outline"
-              disabled={!selectedCi}
-              leftIcon={<Flame className="w-3.5 h-3.5 text-rose-500" />}
-              onClick={() => startChaosSimulation()}
-              title="Simulate cascade failure from the selected CI (visual only)"
+              variant="secondary"
+              leftIcon={<Copy className="w-3.5 h-3.5" />}
+              onClick={handleCopyJSON}
+              title="Copy graph topology JSON to clipboard"
             >
-              Simulate Failure
+              Copy JSON
             </Button>
-          ) : (
-            <div className="inline-flex items-center gap-1.5">
+
+            {/* Chaos Mode Controls: Simulate Failure / Stop / Replay */}
+            {!chaosActive ? (
               <Button
                 size="sm"
                 variant="outline"
-                leftIcon={<RotateCw className="w-3.5 h-3.5" />}
-                onClick={() => startChaosSimulation(chaosPlan?.sourceCiId)}
+                disabled={!selectedCi}
+                leftIcon={<Flame className="w-3.5 h-3.5 text-rose-500" />}
+                onClick={() => startChaosSimulation()}
+                title="Simulate cascade failure from the selected CI (visual only)"
               >
-                Replay
+                Simulate Failure
               </Button>
-              <Button
-                size="sm"
-                variant="danger"
-                leftIcon={<Square className="w-3 h-3 fill-current" />}
-                onClick={stopChaosSimulation}
-              >
-                Stop
-              </Button>
-            </div>
-          )}
+            ) : (
+              <div className="inline-flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  leftIcon={<RotateCw className="w-3.5 h-3.5" />}
+                  onClick={() => startChaosSimulation(chaosPlan?.sourceCiId)}
+                >
+                  Replay
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  leftIcon={<Square className="w-3 h-3 fill-current" />}
+                  onClick={stopChaosSimulation}
+                >
+                  Stop
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {/* Responsive More Menu (< lg) */}
+          <div className="relative lg:hidden">
+            <Button
+              size="sm"
+              variant="outline"
+              leftIcon={<MoreHorizontal className="w-3.5 h-3.5" />}
+              onClick={() => setMoreActionsOpen((p) => !p)}
+              aria-label="More graph actions"
+            >
+              More
+            </Button>
+            {moreActionsOpen && (
+              <div className="absolute right-0 mt-1.5 w-48 rounded-xl bg-surface border border-border shadow-dropdown p-1.5 z-40 text-xs space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLiveTraffic((p) => !p);
+                    setMoreActionsOpen(false);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded hover:bg-sunken flex items-center justify-between"
+                >
+                  <span>Live Signals</span>
+                  <span className={cn("text-[10px] font-mono", liveTraffic ? "text-success" : "text-muted")}>
+                    {liveTraffic ? "ON" : "OFF"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCopyJSON();
+                    setMoreActionsOpen(false);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded hover:bg-sunken"
+                >
+                  Copy Topology JSON
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedCi && !chaosActive}
+                  onClick={() => {
+                    if (chaosActive) stopChaosSimulation();
+                    else startChaosSimulation();
+                    setMoreActionsOpen(false);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded hover:bg-sunken text-rose-500 font-medium disabled:opacity-40"
+                >
+                  {chaosActive ? "Stop Failure Simulation" : "Simulate Failure"}
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Add Edge Button (Editors Only) */}
           {canEdit && (
@@ -1617,7 +1673,7 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
       {/* 3. FULL-WIDTH WORKFLOW CANVAS (N8N ENGINE) */}
       {/* ----------------------------------------------------------------------- */}
       <Card className="bg-surface border-border overflow-hidden shadow-card relative w-full">
-        <CardHeader className="flex flex-row items-center justify-between pb-2 pt-3 px-4 sm:px-6">
+        <CardHeader className="flex flex-wrap items-center justify-between gap-2 pb-2 pt-3 px-4 sm:px-6">
           <div>
             <CardTitle className="text-sm font-bold flex items-center gap-2">
               <span>Interactive Dependency Workflow Canvas</span>

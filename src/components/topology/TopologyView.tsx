@@ -523,9 +523,9 @@ function CiScopedTopologyView({
           </CardContent>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          {/* Left: Interactive CI-Scoped SVG Graph */}
-          <Card className="xl:col-span-7 bg-surface border-border overflow-hidden">
+        <div className="space-y-4">
+          {/* Top: Interactive CI-Scoped SVG Graph */}
+          <Card className="w-full bg-surface border-border overflow-hidden">
             <CardHeader className="pb-2 flex flex-row items-center justify-between gap-2">
               <div>
                 <CardTitle className="text-xs flex items-center gap-1.5">
@@ -578,7 +578,7 @@ function CiScopedTopologyView({
                   preserveAspectRatio="xMidYMid meet"
                   role="img"
                   aria-label={`Dependency topology centered on ${focusCi.name}`}
-                  className="w-full h-auto min-w-[540px] block select-none"
+                  className="w-full h-auto block select-none"
                   onMouseLeave={() => setHoveredNodeId(null)}
                 >
                   <title>{`CI-scoped topology for ${focusCi.name}`}</title>
@@ -748,8 +748,8 @@ function CiScopedTopologyView({
             </CardContent>
           </Card>
 
-          {/* Right: Relationship Detail Table */}
-          <Card className="xl:col-span-5 bg-surface border-border">
+          {/* Bottom: Relationship Detail Table */}
+          <Card className="w-full bg-surface border-border">
             <CardHeader className="pb-2 flex flex-row items-center justify-between">
               <div>
                 <CardTitle className="text-xs">

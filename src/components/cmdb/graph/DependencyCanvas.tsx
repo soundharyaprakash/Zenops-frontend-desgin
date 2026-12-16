@@ -1,14 +1,14 @@
 "use client";
 
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
   Background,
   BackgroundVariant,
-  Controls,
   MiniMap,
   useReactFlow,
+  useViewport,
   Node,
   Edge,
   NodeTypes,
@@ -21,6 +21,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Maximize2, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { layoutElementsWithDagre, DagreLayoutOptions } from "./graph-layout";
+import { GraphControls } from "./GraphControls";
 import { cn } from "@/lib/utils";
 
 export interface DependencyCanvasProps {
@@ -159,7 +160,35 @@ function InnerDependencyCanvas({
   onPaneClick,
   className,
 }: DependencyCanvasProps) {
-  const { fitView, setCenter, zoomIn, zoomOut } = useReactFlow();
+  const { fitView, setCenter, zoomIn, zoomOut, zoomTo } = useReactFlow();
+  const { zoom } = useViewport();
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [miniMapVisible, setMiniMapVisible] = useState(showMiniMap);
+
+  const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const tag = (e.target as HTMLElement)?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+    if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      zoomIn({ duration: 200 });
+    } else if (e.key === "-") {
+      e.preventDefault();
+      zoomOut({ duration: 200 });
+    } else if (e.key === "0") {
+      e.preventDefault();
+      zoomTo(1, { duration: 250 });
+    } else if (e.key === "f" || e.key === "F") {
+      e.preventDefault();
+      fitView({ padding: 0.2, duration: 300 });
+    } else if (e.key === "Escape") {
+      if (isFullscreen) {
+        setIsFullscreen(false);
+      } else {
+        onPaneClick?.();
+      }
+    }
+  };
 
   const { nodes: layoutedNodes, edges: layoutedEdges } = useMemo(() => {
     return layoutElementsWithDagre(rawNodes, rawEdges, hubId, layoutOptions);
@@ -197,9 +226,11 @@ function InnerDependencyCanvas({
 
   return (
     <div
+      tabIndex={0}
+      onKeyDown={handleCanvasKeyDown}
       className={cn(
-        "w-full rounded-card border border-border relative overflow-hidden shadow-inner select-none",
-        heightClassName,
+        "w-full rounded-card border border-border relative overflow-hidden shadow-inner select-none outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+        isFullscreen ? "fixed inset-3 z-[140] h-auto min-h-0" : heightClassName,
         isDarkTheme ? "bg-[#0B0F19]" : "bg-sunken/60 dark:bg-canvas",
         className
       )}
@@ -265,12 +296,14 @@ function InnerDependencyCanvas({
         onPaneClick={onPaneClick}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        minZoom={0.3}
-        maxZoom={2.0}
+        minZoom={0.1}
+        maxZoom={4.0}
+        panActivationKeyCode="Space"
         defaultViewport={{ x: 0, y: 0, zoom: defaultZoom }}
         proOptions={{ hideAttribution: true }}
         fitView
         zoomOnScroll
+        zoomOnPinch
         panOnDrag
       >
         <Background
@@ -282,23 +315,34 @@ function InnerDependencyCanvas({
         />
 
         {showControls && (
-          <Controls
-            className="!bg-surface/90 dark:!bg-[#111726]/90 !border !border-border !rounded-xl !shadow-card !backdrop-blur-md"
-            showInteractive={false}
+          <GraphControls
+            zoomPct={Math.round(zoom * 100)}
+            isFullscreen={isFullscreen}
+            miniMapVisible={miniMapVisible}
+            onZoomIn={() => zoomIn({ duration: 200 })}
+            onZoomOut={() => zoomOut({ duration: 200 })}
+            onFitView={() => fitView({ padding: 0.2, duration: 300 })}
+            onResetZoom={() => zoomTo(1, { duration: 250 })}
+            onToggleFullscreen={() => setIsFullscreen((p) => !p)}
+            onToggleMiniMap={() => setMiniMapVisible((p) => !p)}
           />
         )}
 
-        {showMiniMap && (
+        {miniMapVisible && (
           <MiniMap
+            pannable
+            zoomable
             nodeColor={
               miniMapNodeColor ||
               ((n) => {
                 if (n.id === hubId) return "#1F6BFF";
-                return "#1E293B";
+                return isDarkTheme ? "#475569" : "#94A3B8";
               })
             }
-            maskColor={isDarkTheme ? "rgba(11, 15, 25, 0.75)" : "rgba(15, 23, 42, 0.25)"}
-            className="!rounded-xl !border !border-border !bg-[#0B0F19] !shadow-card hidden sm:block"
+            nodeStrokeColor={isDarkTheme ? "#94A3B8" : "#475569"}
+            nodeStrokeWidth={2}
+            maskColor={isDarkTheme ? "rgba(11, 15, 25, 0.72)" : "rgba(15, 23, 42, 0.22)"}
+            className="!rounded-xl !border !border-border-strong !bg-surface/95 dark:!bg-[#0B0F19]/95 !shadow-raised !right-16 !bottom-3 hidden sm:block"
           />
         )}
 

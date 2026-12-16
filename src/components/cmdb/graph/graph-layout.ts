@@ -69,9 +69,10 @@ export function extractVisibleSubgraph(
   cis: CIItem[],
   relationships: CIRelationship[],
   focusMode: boolean,
-  focusDepth: 1 | 2 | "all",
+  focusDepth: 1 | 2 | 3 | 4 | 5 | "all",
   filterPredicate?: (ci: CIItem) => boolean,
-  edgeFilterPredicate?: (rel: CIRelationship) => boolean
+  edgeFilterPredicate?: (rel: CIRelationship) => boolean,
+  direction: "all" | "upstream" | "downstream" = "all"
 ): SubgraphResult {
   const ciMap = new Map(cis.map((c) => [c.id, c]));
 
@@ -86,37 +87,39 @@ export function extractVisibleSubgraph(
     return { subgraphCis: matchedCis, subgraphRelationships: matchedRels };
   }
 
-  const maxHops = focusMode ? (focusDepth === "all" ? 3 : focusDepth) : 3;
+  const maxHops = focusDepth === "all" ? 5 : focusDepth;
   const includedNodeIds = new Set<string>([selectedCiId]);
 
   // BFS Upstream: Find CIs that depend on selectedCiId (incoming edges)
-  let currentLayer = [selectedCiId];
-  for (let hop = 0; hop < maxHops; hop++) {
-    const nextLayer: string[] = [];
-    relationships.forEach((r) => {
-      // If child is in current layer, parent is upstream consumer
-      if (currentLayer.includes(r.childCiId) && !includedNodeIds.has(r.parentCiId)) {
-        includedNodeIds.add(r.parentCiId);
-        nextLayer.push(r.parentCiId);
-      }
-    });
-    currentLayer = nextLayer;
-    if (currentLayer.length === 0) break;
+  if (direction === "all" || direction === "upstream") {
+    let currentLayer = [selectedCiId];
+    for (let hop = 0; hop < maxHops; hop++) {
+      const nextLayer: string[] = [];
+      relationships.forEach((r) => {
+        if (currentLayer.includes(r.childCiId) && !includedNodeIds.has(r.parentCiId)) {
+          includedNodeIds.add(r.parentCiId);
+          nextLayer.push(r.parentCiId);
+        }
+      });
+      currentLayer = nextLayer;
+      if (currentLayer.length === 0) break;
+    }
   }
 
   // BFS Downstream: Find CIs that selectedCiId depends on (outgoing edges)
-  currentLayer = [selectedCiId];
-  for (let hop = 0; hop < maxHops; hop++) {
-    const nextLayer: string[] = [];
-    relationships.forEach((r) => {
-      // If parent is in current layer, child is downstream dependency
-      if (currentLayer.includes(r.parentCiId) && !includedNodeIds.has(r.childCiId)) {
-        includedNodeIds.add(r.childCiId);
-        nextLayer.push(r.childCiId);
-      }
-    });
-    currentLayer = nextLayer;
-    if (currentLayer.length === 0) break;
+  if (direction === "all" || direction === "downstream") {
+    let currentLayer = [selectedCiId];
+    for (let hop = 0; hop < maxHops; hop++) {
+      const nextLayer: string[] = [];
+      relationships.forEach((r) => {
+        if (currentLayer.includes(r.parentCiId) && !includedNodeIds.has(r.childCiId)) {
+          includedNodeIds.add(r.childCiId);
+          nextLayer.push(r.childCiId);
+        }
+      });
+      currentLayer = nextLayer;
+      if (currentLayer.length === 0) break;
+    }
   }
 
   // Filter CIs

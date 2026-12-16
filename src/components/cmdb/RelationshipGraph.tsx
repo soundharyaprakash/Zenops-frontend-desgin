@@ -239,6 +239,7 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
   // Focus View State
   const [focusMode, setFocusMode] = useState<boolean>(Boolean(initialFocusCiId));
   const [focusDepth, setFocusDepth] = useState<1 | 2 | "all">(1);
+  const [hopDepth, setHopDepth] = useState<1 | 2 | 3 | 4 | 5>(3);
   const [showSpofsOnly, setShowSpofsOnly] = useState<boolean>(false);
 
   // Chaos Mode Simulation State (visual only; never mutates relationships or localStorage)
@@ -1323,8 +1324,68 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
           </div>
         </div>
 
-        {/* Right: Focus Controls, Zoom, Signals, JSON, Add Edge */}
+        {/* Right: Hop Depth Stepper, Direction Toggle, Focus Controls, Signals, Add Edge */}
         <div className="flex items-center gap-2 flex-wrap">
+          {/* 1-5 Hop Depth Stepper */}
+          <div
+            className="inline-flex items-center bg-sunken rounded-button p-0.5 border border-border text-xs"
+            role="group"
+            aria-label="Hop depth"
+          >
+            <button
+              type="button"
+              disabled={hopDepth <= 1}
+              onClick={() => setHopDepth((h) => Math.max(1, h - 1) as 1 | 2 | 3 | 4 | 5)}
+              className="px-2 py-1 rounded hover:bg-surface text-text-secondary disabled:opacity-40 font-bold"
+              title="Decrease hop depth"
+              aria-label="Decrease hop depth"
+            >
+              -
+            </button>
+            <span className="px-2 font-mono font-semibold tabular-nums text-text-default">
+              {hopDepth} {hopDepth === 1 ? "hop" : "hops"}
+            </span>
+            <button
+              type="button"
+              disabled={hopDepth >= 5}
+              onClick={() => setHopDepth((h) => Math.min(5, h + 1) as 1 | 2 | 3 | 4 | 5)}
+              className="px-2 py-1 rounded hover:bg-surface text-text-secondary disabled:opacity-40 font-bold"
+              title="Increase hop depth"
+              aria-label="Increase hop depth"
+            >
+              +
+            </button>
+          </div>
+
+          {/* Direction Toggle: Upstream / Downstream / Both */}
+          <div
+            className="inline-flex items-center bg-sunken rounded-button p-0.5 border border-border text-xs"
+            role="group"
+            aria-label="Graph direction"
+          >
+            {(
+              [
+                { value: "upstream", label: "Upstream" },
+                { value: "downstream", label: "Downstream" },
+                { value: "all", label: "Both" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setGraphMode(opt.value)}
+                className={cn(
+                  "px-2.5 py-1 rounded-xs font-semibold transition-all",
+                  graphMode === opt.value
+                    ? "bg-surface text-primary shadow-xs"
+                    : "text-text-muted hover:text-text-default"
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           {/* Focus Toggle & Depth Controls */}
           <div className="flex items-center bg-sunken rounded-button p-0.5 border border-border">
             <button
@@ -1683,7 +1744,7 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
             </CardTitle>
             <CardDescription className="text-xs">
               {selectedCi
-                ? `Displaying 3-hop relationship subgraph centered on ${selectedCi.name}`
+                ? `Displaying ${focusMode ? (focusDepth === "all" ? hopDepth : focusDepth) : hopDepth}-hop relationship subgraph centered on ${selectedCi.name}`
                 : "Select a CI to inspect blast radius, impacted business services and root-cause dependencies"}
             </CardDescription>
           </div>
@@ -1707,6 +1768,7 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
             graphMode={graphMode}
             focusMode={focusMode}
             focusDepth={focusDepth}
+            hopDepth={hopDepth}
             upstreamHopMap={upstreamNodeHopMap}
             downstreamHopMap={downstreamNodeHopMap}
             upstreamEdgeIds={upstreamEdgeIds}

@@ -25,7 +25,8 @@ interface N8nGraphCanvasProps {
   relationships: CIRelationship[];
   graphMode: "all" | "upstream" | "downstream";
   focusMode: boolean;
-  focusDepth: 1 | 2 | "all";
+  focusDepth: 1 | 2 | 3 | 4 | 5 | "all";
+  hopDepth?: 1 | 2 | 3 | 4 | 5;
   upstreamHopMap: Map<string, number>;
   downstreamHopMap: Map<string, number>;
   upstreamEdgeIds: Set<string>;
@@ -48,6 +49,7 @@ export function N8nGraphCanvas({
   graphMode,
   focusMode,
   focusDepth,
+  hopDepth = 3,
   upstreamHopMap,
   downstreamHopMap,
   upstreamEdgeIds,
@@ -64,25 +66,28 @@ export function N8nGraphCanvas({
 }: N8nGraphCanvasProps) {
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
-  // 1. Extract visible subgraph around selected CI (up to 3 hops each side)
+  // 1. Extract visible subgraph around selected CI (1 to 5 hops)
+  const effectiveDepth = focusMode ? focusDepth : hopDepth;
   const { subgraphCis, subgraphRelationships } = useMemo(() => {
     return extractVisibleSubgraph(
       selectedCiId,
       cis,
       relationships,
       focusMode,
-      focusDepth,
+      effectiveDepth,
       filterPredicate,
-      edgeFilterPredicate
+      edgeFilterPredicate,
+      graphMode
     );
   }, [
     selectedCiId,
     cis,
     relationships,
     focusMode,
-    focusDepth,
+    effectiveDepth,
     filterPredicate,
     edgeFilterPredicate,
+    graphMode,
   ]);
 
   // Direct edge IDs for hovered node highlight

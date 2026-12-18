@@ -35,7 +35,7 @@ export interface LocationContextValue {
   selectedLocationLabels: Array<{ id: string; label: string; fullPath: string }>;
 }
 
-const LocationContext = createContext<LocationContextValue | undefined>(undefined);
+export const LocationContext = createContext<LocationContextValue | undefined>(undefined);
 
 const LOCATION_STORAGE_PREFIX = "zenops_location_";
 const LEGACY_LOCATION_STORAGE_PREFIX = "zenops:location:";

@@ -73,152 +73,224 @@ export function Sidebar({
   const { allowed: hasAttestManage } = usePermission(PERMISSIONS.ATTESTATION_MANAGE);
   const { allowed: hasAttestApprove } = usePermission(PERMISSIONS.ATTESTATION_APPROVE);
   const { allowed: hasCiView } = usePermission(PERMISSIONS.CI_VIEW);
+  const { allowed: hasCiMerge } = usePermission(PERMISSIONS.CI_MERGE);
+  const { allowed: hasTaskApprove } = usePermission(PERMISSIONS.TASK_APPROVE);
   const { allowed: hasLocationView } = usePermission(PERMISSIONS.LOCATION_VIEW);
-  const canSeeAttestationNav = Boolean(session) && (hasAttestView || hasAttestManage || hasAttestApprove);
-  const canSeeApprovalsNav = Boolean(session) && hasCiView && userRole !== "Viewer";
+  const { allowed: hasDiscoveryConfigure } = usePermission(PERMISSIONS.DISCOVERY_CONFIGURE);
+  const { allowed: hasStagingWrite } = usePermission(PERMISSIONS.STAGING_WRITE);
+  const { allowed: hasRulesEdit } = usePermission(PERMISSIONS.RULES_EDIT);
+  const { allowed: hasRulesApprove } = usePermission(PERMISSIONS.RULES_APPROVE);
+  const { allowed: hasAuditView } = usePermission(PERMISSIONS.AUDIT_VIEW);
+  const { allowed: hasRolesDefine } = usePermission(PERMISSIONS.ROLES_DEFINE);
+  const { allowed: hasRolesAssign } = usePermission(PERMISSIONS.ROLES_ASSIGN);
+  const { allowed: hasSecurityPolicyEdit } = usePermission(PERMISSIONS.SECURITY_POLICY_EDIT);
+
+  const isExecutive =
+    String(userRole).toLowerCase().includes("executive") ||
+    String(userRole).toLowerCase().includes("viewer");
+  const canSeeAttestationNav = Boolean(session) && !isExecutive && (hasAttestView || hasAttestManage || hasAttestApprove);
+  const canSeeApprovalsNav =
+    Boolean(session) &&
+    !isExecutive &&
+    hasCiView &&
+    (hasTaskApprove || hasCiMerge || hasRulesApprove);
+  const canSeeDiscoveryNav = !isExecutive && (hasDiscoveryConfigure || hasStagingWrite);
+  const canSeeRulesNav = !isExecutive && (hasRulesEdit || hasRulesApprove);
+  const canSeeAdminSettings = !isExecutive && (hasRolesDefine || hasRulesEdit || hasSecurityPolicyEdit);
+  const canSeeSecurityNav = !isExecutive && (hasRolesDefine || hasRolesAssign || hasSecurityPolicyEdit || hasAuditView);
 
   const pendingApprovalsCount = approvalRequests.filter((r) => r.status === "Pending").length;
   const { openCount: openDQCount } = useDataQualityCounts();
   const activeSourcesCount = discoverySources.filter((s) => s.status === "Active").length;
 
-  // Jira-style Grouped Navigation Structure
+  // Role-scoped Grouped Navigation Structure
   const navSections: NavSection[] = [
     {
       title: "Overview",
       items: [
-        {
-          name: "Getting Started",
-          href: "/getting-started",
-          icon: Sparkles,
-          active: pathname === "/getting-started",
-          highlight: true,
-        },
+        ...(!isExecutive
+          ? [
+              {
+                name: "Getting Started",
+                href: "/getting-started",
+                icon: Sparkles,
+                active: pathname === "/getting-started",
+                highlight: true,
+              },
+            ]
+          : []),
         {
           name: "CMDB Dashboard",
           href: "/dashboard",
           icon: LayoutDashboard,
           active: pathname === "/dashboard" || pathname === "/",
         },
-        {
-          name: "User Profile",
-          href: "/profile",
-          icon: User,
-          active: pathname === "/profile",
-        },
-      ],
-    },
-    {
-      title: "Asset & Service Registry",
-      items: [
-        {
-          name: "Configuration Items",
-          href: "/cis",
-          icon: Boxes,
-          active: pathname.startsWith("/cis"),
-        },
-        {
-          name: "Business Services",
-          href: "/services",
-          icon: Briefcase,
-          active: pathname.startsWith("/services"),
-        },
-        {
-          name: "Relationships & Graph",
-          href: "/relationships",
-          icon: Network,
-          active: pathname === "/relationships",
-        },
-      ],
-    },
-    {
-      title: "Discovery & Reconciliation",
-      items: [
-        {
-          name: "Discovery Sources",
-          href: "/discovery-sources",
-          icon: Radio,
-          active: pathname.startsWith("/discovery-sources"),
-          badge: activeSourcesCount,
-          badgeVariant: "success" as const,
-        },
-        {
-          name: "Reconciliation Rules",
-          href: "/reconciliation-rules",
-          icon: GitMerge,
-          active: pathname.startsWith("/reconciliation-rules"),
-        },
-      ],
-    },
-    {
-      title: "Governance & Attestation",
-      items: [
-        {
-          name: "Data Quality Tasks",
-          href: "/data-quality",
-          icon: ShieldCheck,
-          active: pathname.startsWith("/data-quality"),
-          badge: openDQCount > 0 ? openDQCount : undefined,
-          badgeVariant: "warning" as const,
-        },
-        ...(canSeeAttestationNav
+        ...(!isExecutive
           ? [
               {
-                name: "Attestation Campaigns",
-                href: "/attestation-campaigns",
-                icon: CheckCircle2,
-                active: pathname.startsWith("/attestation-campaigns"),
+                name: "User Profile",
+                href: "/profile",
+                icon: User,
+                active: pathname === "/profile",
               },
             ]
           : []),
-        ...(canSeeApprovalsNav
-          ? [
-              {
-                name: "Pending Approvals",
-                href: "/approvals",
-                icon: ShieldAlert,
-                active: pathname.startsWith("/approvals"),
-                badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
-                badgeVariant: "warning" as const,
-              },
-            ]
-          : []),
-        {
-          name: "Audit History",
-          href: "/audit-history",
-          icon: History,
-          active: pathname.startsWith("/audit-history"),
-        },
       ],
     },
+    ...(hasCiView && !isExecutive
+      ? [
+          {
+            title: "Asset & Service Registry",
+            items: [
+              {
+                name: "Configuration Items",
+                href: "/cis",
+                icon: Boxes,
+                active: pathname.startsWith("/cis"),
+              },
+              {
+                name: "Business Services",
+                href: "/services",
+                icon: Briefcase,
+                active: pathname.startsWith("/services"),
+              },
+              {
+                name: "Relationships & Graph",
+                href: "/relationships",
+                icon: Network,
+                active: pathname === "/relationships",
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(canSeeDiscoveryNav || canSeeRulesNav
+      ? [
+          {
+            title: "Discovery & Reconciliation",
+            items: [
+              ...(canSeeDiscoveryNav
+                ? [
+                    {
+                      name: "Discovery Sources",
+                      href: "/discovery-sources",
+                      icon: Radio,
+                      active: pathname.startsWith("/discovery-sources"),
+                      badge: activeSourcesCount,
+                      badgeVariant: "success" as const,
+                    },
+                  ]
+                : []),
+              ...(canSeeRulesNav
+                ? [
+                    {
+                      name: "Reconciliation Rules",
+                      href: "/reconciliation-rules",
+                      icon: GitMerge,
+                      active: pathname.startsWith("/reconciliation-rules"),
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ]
+      : []),
+    ...((hasCiView && !isExecutive) || hasAuditView
+      ? [
+          {
+            title: "Governance & Attestation",
+            items: [
+              ...(hasCiView && !isExecutive
+                ? [
+                    {
+                      name: "Data Quality Tasks",
+                      href: "/data-quality",
+                      icon: ShieldCheck,
+                      active: pathname.startsWith("/data-quality"),
+                      badge: openDQCount > 0 ? openDQCount : undefined,
+                      badgeVariant: "warning" as const,
+                    },
+                  ]
+                : []),
+              ...(canSeeAttestationNav
+                ? [
+                    {
+                      name: "Attestation Campaigns",
+                      href: "/attestation-campaigns",
+                      icon: CheckCircle2,
+                      active: pathname.startsWith("/attestation-campaigns"),
+                    },
+                  ]
+                : []),
+              ...(canSeeApprovalsNav
+                ? [
+                    {
+                      name: "Pending Approvals",
+                      href: "/approvals",
+                      icon: ShieldAlert,
+                      active: pathname.startsWith("/approvals"),
+                      badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
+                      badgeVariant: "warning" as const,
+                    },
+                  ]
+                : []),
+              ...(hasAuditView && !isExecutive
+                ? [
+                    {
+                      name: "Audit History",
+                      href: "/audit-history",
+                      icon: History,
+                      active: pathname.startsWith("/audit-history"),
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ]
+      : []),
   ];
 
-  // Advanced Tools Group (Collapsed by default for mid-size / startup simplicity)
+  // Advanced Tools Group (Role-scoped)
   const advancedItems = [
-    {
-      name: "Raw Discovery Staging",
-      href: "/staging",
-      icon: Layers,
-      active: pathname.startsWith("/staging"),
-    },
-    {
-      name: "IRE Test Console",
-      href: "/ire-console",
-      icon: Terminal,
-      active: pathname.startsWith("/ire-console"),
-    },
-    {
-      name: "General Settings",
-      href: "/settings/general",
-      icon: Sliders,
-      active: pathname.startsWith("/settings/general"),
-    },
-    {
-      name: "Class Hierarchy Designer",
-      href: "/settings/classes",
-      icon: Settings,
-      active: pathname.startsWith("/settings/classes"),
-    },
-    ...(hasLocationView
+    ...(canSeeDiscoveryNav
+      ? [
+          {
+            name: "Raw Discovery Staging",
+            href: "/staging",
+            icon: Layers,
+            active: pathname.startsWith("/staging"),
+          },
+          {
+            name: "IRE Test Console",
+            href: "/ire-console",
+            icon: Terminal,
+            active: pathname.startsWith("/ire-console"),
+          },
+        ]
+      : []),
+    ...(canSeeAdminSettings
+      ? [
+          {
+            name: "General Settings",
+            href: "/settings/general",
+            icon: Sliders,
+            active: pathname.startsWith("/settings/general"),
+          },
+          {
+            name: "Class Hierarchy Designer",
+            href: "/settings/classes",
+            icon: Settings,
+            active: pathname.startsWith("/settings/classes"),
+          },
+          {
+            name: "Trust Score Weights",
+            href: "/settings/trust-score",
+            icon: Sliders,
+            active: pathname.startsWith("/settings/trust-score"),
+          },
+        ]
+      : []),
+    ...(hasLocationView && !isExecutive
       ? [
           {
             name: "Locations",
@@ -228,24 +300,22 @@ export function Sidebar({
           },
         ]
       : []),
-    {
-      name: "Trust Score Weights",
-      href: "/settings/trust-score",
-      icon: Sliders,
-      active: pathname.startsWith("/settings/trust-score"),
-    },
-    {
-      name: "Security & Access",
-      href: "/settings/security/roles",
-      icon: Shield,
-      active: pathname.startsWith("/settings/security"),
-    },
-    {
-      name: "RBAC Permissions Matrix",
-      href: "/settings/security/matrix",
-      icon: ShieldCheck,
-      active: pathname === "/settings/security/matrix",
-    },
+    ...(canSeeSecurityNav
+      ? [
+          {
+            name: "Security & Access",
+            href: "/settings/security/roles",
+            icon: Shield,
+            active: pathname.startsWith("/settings/security"),
+          },
+          {
+            name: "RBAC Permissions Matrix",
+            href: "/settings/security/matrix",
+            icon: ShieldCheck,
+            active: pathname === "/settings/security/matrix",
+          },
+        ]
+      : []),
   ];
 
   const isAnyAdvancedActive = advancedItems.some((item) => item.active);
@@ -314,6 +384,35 @@ export function Sidebar({
           </div>
         )}
 
+        {/* Current Tenant Isolation Banner (Below Logo) */}
+        <div className="p-2.5 border-b border-border bg-sunken/40">
+          {!collapsed ? (
+            <div className="p-2 rounded-md bg-surface border border-border flex items-center gap-2.5 shadow-2xs">
+              <div className="w-7 h-7 rounded bg-sunken flex items-center justify-center text-primary flex-shrink-0">
+                <Lock className="w-3.5 h-3.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-default truncate leading-tight">
+                  {activeTenant}
+                </p>
+                <p className="text-[11px] text-muted flex items-center gap-1.5 mt-0.5 leading-none">
+                  <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
+                  Tenant Isolated
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex justify-center">
+              <div
+                className="w-8 h-8 rounded-md bg-surface border border-border flex items-center justify-center text-primary shadow-2xs"
+                title={`Tenant Isolation Active: ${activeTenant}`}
+              >
+                <Lock className="w-4 h-4" />
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Navigation Content */}
         <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
           {navSections.map((section, sIdx) => (
@@ -380,6 +479,7 @@ export function Sidebar({
           ))}
 
           {/* Advanced Group (Collapsible for Startup Simplicity) */}
+          {advancedItems.length > 0 && (
           <div className="pt-2 border-t border-border/60 space-y-0.5">
             <button
               type="button"
@@ -441,36 +541,8 @@ export function Sidebar({
               </div>
             )}
           </div>
-        </nav>
-
-        {/* Pinned Tenant Isolation Footer */}
-        <div className="p-2.5 border-t border-border bg-sunken/40">
-          {!collapsed ? (
-            <div className="p-2 rounded-md bg-surface border border-border flex items-center gap-2.5 shadow-2xs">
-              <div className="w-7 h-7 rounded bg-sunken flex items-center justify-center text-primary flex-shrink-0">
-                <Lock className="w-3.5 h-3.5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold text-default truncate leading-tight">
-                  {activeTenant}
-                </p>
-                <p className="text-[11px] text-muted flex items-center gap-1.5 mt-0.5 leading-none">
-                  <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
-                  Tenant Isolated
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="flex justify-center">
-              <div
-                className="w-8 h-8 rounded-md bg-surface border border-border flex items-center justify-center text-primary shadow-2xs"
-                title={`Tenant Isolation Active: ${activeTenant}`}
-              >
-                <Lock className="w-4 h-4" />
-              </div>
-            </div>
           )}
-        </div>
+        </nav>
       </aside>
     </>
   );

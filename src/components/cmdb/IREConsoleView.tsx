@@ -21,9 +21,15 @@ import {
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
-import { IREPayload, IRESimulationResult } from "@/types/cmdb";
+import { Environment, IREPayload, IRESimulationResult } from "@/types/cmdb";
 import { CMDBService } from "@/services/cmdb-service";
 import { useCMDB } from "@/context/cmdb-context";
+import {
+  buildIREPayloadFromQueue,
+  clearStagingQueue,
+  loadStagingQueue,
+  type IREStagingQueueItem,
+} from "@/lib/cmdb/stagingQueue";
 import { cn } from "@/lib/utils";
 import { resolveTenantId } from "@/lib/attestation/selectors";
 
@@ -64,8 +70,11 @@ const SAMPLE_PAYLOAD_K8S: IREPayload = {
 };
 
 export function IREConsoleView() {
-  const { activeTenant, cis, showToast } = useCMDB();
+  const { activeTenant, cis, updateCI, addCI, showToast } = useCMDB();
   const activeTenantId = resolveTenantId(activeTenant);
+  const [queuedItems, setQueuedItems] = useState<IREStagingQueueItem[]>([]);
+  const [targetEnvironment, setTargetEnvironment] = useState<Environment>("Production");
+  const [promotedCount, setPromotedCount] = useState<number | null>(null);
 
   const samplePrimaryPayload = useMemo<IREPayload>(() => {
     const tenantCI = cis.find((c) => c.ciClass !== "Business Service") || cis[0];
@@ -97,10 +106,24 @@ export function IREConsoleView() {
   const [datadogEventSent, setDatadogEventSent] = useState(false);
 
   useEffect(() => {
+    const queue = loadStagingQueue(activeTenant);
+    if (queue && queue.items.length > 0) {
+      setQueuedItems(queue.items);
+      setTargetEnvironment(queue.targetEnvironment || "Production");
+      setJsonText(
+        JSON.stringify(buildIREPayloadFromQueue(queue.items, activeTenantId), null, 2)
+      );
+      setSimulationResults(null);
+      setActiveStep(0);
+      setPromotedCount(null);
+      return;
+    }
+    setQueuedItems([]);
     setJsonText(JSON.stringify(samplePrimaryPayload, null, 2));
     setSimulationResults(null);
     setActiveStep(0);
-  }, [activeTenantId, samplePrimaryPayload]);
+    setPromotedCount(null);
+  }, [activeTenant, activeTenantId, samplePrimaryPayload]);
 
   const handleSimulate = async () => {
     try {
@@ -115,8 +138,100 @@ export function IREConsoleView() {
           setActiveStep(3);
           const results = await CMDBService.simulateIRE(parsed, cis);
           setSimulationResults(results);
+
+          // If staging items were queued from /staging, promote/convert them into targetEnvironment
+          if (queuedItems.length > 0) {
+            const nowIso = new Date().toISOString();
+            let processed = 0;
+
+            queuedItems.forEach((qItem, idx) => {
+              const simMatch = results[idx]?.matchedCI;
+              const existing =
+                (qItem.ciId ? cis.find((c) => c.id === qItem.ciId) : undefined) ||
+                (simMatch ? cis.find((c) => c.id === simMatch.id) : undefined);
+
+              if (existing) {
+                const res = updateCI(
+                  existing.id,
+                  {
+                    environment: targetEnvironment,
+                    lifecycleStatus:
+                      targetEnvironment === "Production" ? "Live" : existing.lifecycleStatus,
+                    lastDiscovered: nowIso,
+                    lastVerified: nowIso,
+                  },
+                  "IRE Staging Pipeline",
+                  "IRE-STAGING-PROMOTE",
+                  { silentToast: true }
+                );
+                if (res.success) processed += 1;
+              } else {
+                const res = addCI(
+                  {
+                    name: qItem.name,
+                    ciClass: qItem.ciClass,
+                    description: `Promoted from Raw Discovery Staging via IRE (${qItem.source})`,
+                    lifecycleStatus:
+                      targetEnvironment === "Production" ? "Live" : "Built/Installed",
+                    operationalStatus: "Operational",
+                    environment: targetEnvironment,
+                    businessCriticality: "Tier 2 - Business Critical",
+                    owner: "Sarah Jenkins (Platform Eng)",
+                    supportGroup: "Core Infrastructure & Cloud Ops",
+                    vendor: "Discovered",
+                    manufacturer: "ZenOps Systems",
+                    model: qItem.sysClassName,
+                    serialNumber: String(qItem.values.serial_number || ""),
+                    assetTag: `AT-${Date.now().toString().slice(-5)}`,
+                    locationId: null,
+                    costCenter: "CC-CORE-01",
+                    installDate: nowIso.slice(0, 10),
+                    warrantyEnd: "2028-12-31",
+                    dataClassification: "Internal",
+                    complianceFlags: [],
+                    identificationKeys: {
+                      ipAddress: String(qItem.values.ip_address || ""),
+                      macAddress: String(qItem.values.mac_address || ""),
+                      serialNumber: String(qItem.values.serial_number || ""),
+                    },
+                    discoverySource: qItem.source,
+                    firstDiscovered: nowIso,
+                    lastDiscovered: nowIso,
+                    lastVerified: nowIso,
+                    sourceRanking: 2,
+                    trustScore: 85,
+                    scoreComponents: {
+                      completeness: 85,
+                      freshness: 95,
+                      accuracy: 90,
+                      reconciliation: 88,
+                    },
+                    scoreReasons: [],
+                    qualityFlags: [],
+                    attributes: {},
+                  },
+                  "IRE Staging Pipeline"
+                );
+                if (res.success) processed += 1;
+              }
+            });
+
+            clearStagingQueue(activeTenant);
+            setQueuedItems([]);
+            setPromotedCount(processed);
+            showToast(
+              "success",
+              "Staging CIs Processed",
+              `IRE Simulation complete: ${processed} item(s) converted into ${targetEnvironment} in Master CMDB.`
+            );
+          } else {
+            showToast(
+              "success",
+              "IRE Simulation Completed",
+              `Matched ${results.length} incoming items against ${activeTenant} catalog.`
+            );
+          }
           setIsSimulating(false);
-          showToast("success", "IRE Simulation Completed", `Matched ${results.length} incoming items against ${activeTenant} catalog.`);
         }, 400);
       }, 400);
     } catch {
@@ -205,6 +320,60 @@ export function IREConsoleView() {
           </Button>
         </div>
       </div>
+
+      {/* Queued from Staging Banner */}
+      {queuedItems.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-primary/10 border border-primary/30 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <Lozenge appearance="bold" variant="info" size="sm">
+              Queued from Staging: {queuedItems.length} item(s)
+            </Lozenge>
+            <span className="text-text-default font-medium">
+              Click <strong>Run Simulation</strong> to reconcile and move these CIs into:
+            </span>
+            <select
+              value={targetEnvironment}
+              onChange={(e) => setTargetEnvironment(e.target.value as Environment)}
+              aria-label="Target CMDB Environment"
+              className="py-1 px-2 rounded-input bg-surface border border-border text-text-default font-semibold"
+            >
+              <option value="Production">Production</option>
+              <option value="QA / Test">QA / Test</option>
+              <option value="Development">Development</option>
+              <option value="DR / Disaster Recovery">DR / Disaster Recovery</option>
+              <option value="Staging">Staging</option>
+            </select>
+          </div>
+          <Button
+            size="xs"
+            variant="secondary"
+            onClick={() => {
+              clearStagingQueue(activeTenant);
+              setQueuedItems([]);
+              setJsonText(JSON.stringify(samplePrimaryPayload, null, 2));
+            }}
+          >
+            Clear Queue
+          </Button>
+        </div>
+      )}
+
+      {/* Promoted Confirmation Banner */}
+      {promotedCount !== null && (
+        <div className="p-3.5 rounded-xl bg-success-bg border border-success/30 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
+            <span className="font-semibold text-text-default">
+              Processed {promotedCount} CI(s) into <strong>{targetEnvironment}</strong> environment in Master CMDB.
+            </span>
+          </div>
+          <Link href="/cis">
+            <Button size="xs" variant="primary" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
+              View in Configuration Items
+            </Button>
+          </Link>
+        </div>
+      )}
 
       {/* ----------------------------------------------------------------------- */}
       {/* 2-COLUMN LAYOUT: JSON PAYLOAD EDITOR (5 COLS) + RULE SIMULATOR (7 COLS) */}

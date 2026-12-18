@@ -123,7 +123,7 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
   return (
     <>
       <header className="sticky top-0 z-30 h-14 bg-surface border-b border-border px-3 sm:px-5 lg:px-6 flex items-center justify-between shadow-subtle dark:shadow-none w-full text-default">
-        {/* Left Section: Mobile Menu & Tenant Isolation Indicator */}
+        {/* Left Section: Mobile Menu & Global Command Search */}
         <div className="flex items-center gap-3 min-w-0">
           <button
             onClick={onOpenMobileSidebar}
@@ -133,20 +133,7 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
             <Menu className="w-5 h-5" />
           </button>
 
-          {/* Tenant Isolation Lock Chip */}
-          <div
-            className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lozenge bg-sunken border border-border text-xs font-medium text-secondary"
-            title={`Tenant isolation active: ${activeTenant}`}
-          >
-            <Lock className="w-3.5 h-3.5 text-primary" />
-            <span className="truncate max-w-[140px] font-semibold text-default">{activeTenant}</span>
-            <span className="text-[11px] text-muted">Isolated</span>
-          </div>
-        </div>
-
-        {/* Right Section: Command Search, Create CI, Tenant Switcher, Env Filter, Theme, Notifs, Profile */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Cmd+K Search Trigger */}
+          {/* Cmd+K Search Trigger (First item on header left) */}
           <button
             type="button"
             onClick={() => setCommandPaletteOpen(true)}
@@ -159,8 +146,10 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
               ⌘K
             </kbd>
           </button>
+        </div>
 
-          
+        {/* Right Section: Tenant Switcher, Location, Currency, Env Filter, Theme, Notifs, Profile */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {/* Tenant / Company Switcher */}
           <div ref={tenantRef} className="relative">
             <button

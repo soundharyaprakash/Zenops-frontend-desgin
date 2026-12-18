@@ -56,7 +56,7 @@ interface TimezoneContextValue {
   ) => string;
 }
 
-const TimezoneContext = createContext<TimezoneContextValue | undefined>(undefined);
+export const TimezoneContext = createContext<TimezoneContextValue | undefined>(undefined);
 
 export function TimezoneProvider({ children }: { children: React.ReactNode }) {
   const { tenantDefaultTimezone } = useCMDB();

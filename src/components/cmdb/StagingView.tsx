@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Layers,
   ArrowRight,
@@ -30,20 +31,41 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
-import { StagingDiscoveryRecord } from "@/types/cmdb";
+import { Environment, StagingDiscoveryRecord, CIItem } from "@/types/cmdb";
 import { CMDBService } from "@/services/cmdb-service";
 import { useCMDB } from "@/context/cmdb-context";
+import {
+  ciToQueueItem,
+  rawRecordToQueueItem,
+  saveStagingQueue,
+  type IREStagingQueueItem,
+} from "@/lib/cmdb/stagingQueue";
+import { resolveTenantId } from "@/lib/attestation/selectors";
 import { formatDateTime, cn } from "@/lib/utils";
 import { Can } from "@/components/rbac/Can";
 import { PERMISSIONS } from "@/lib/rbac";
 
 export function StagingView() {
-  const { activeTenant, showToast } = useCMDB();
+  const router = useRouter();
+  const { activeTenant, cis, showToast } = useCMDB();
   const [stagingRecords, setStagingRecords] = useState<StagingDiscoveryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedRecord, setSelectedRecord] = useState<StagingDiscoveryRecord | null>(null);
   const [reconciling, setReconciling] = useState(false);
   const [consumersModalOpen, setConsumersModalOpen] = useState(false);
+  const [selectedCiIds, setSelectedCiIds] = useState<string[]>([]);
+  const [selectedRawIds, setSelectedRawIds] = useState<string[]>([]);
+  const [targetEnvironment, setTargetEnvironment] = useState<Environment>("Production");
+
+  const stagingEnvCIs = useMemo(
+    () => cis.filter((c) => c.environment === "Staging"),
+    [cis]
+  );
+
+  useEffect(() => {
+    setSelectedCiIds([]);
+    setSelectedRawIds([]);
+  }, [activeTenant]);
 
   useEffect(() => {
     let isCurrent = true;
@@ -60,20 +82,55 @@ export function StagingView() {
     };
   }, [activeTenant]);
 
-  const handleReconcileAll = () => {
+  const dispatchToIREConsole = (queueItems: IREStagingQueueItem[], label: string) => {
+    if (queueItems.length === 0) {
+      showToast("warning", "Nothing Selected", "Select at least one Staging CI or raw payload to reconcile.");
+      return;
+    }
     setReconciling(true);
-    setTimeout(() => {
-      setStagingRecords((prev) =>
-        prev.map((r) => ({ ...r, status: "Processed" as const }))
-      );
-      setReconciling(false);
-      showToast(
-        "success",
-        "Reconciliation Complete",
-        `Processed ${stagingRecords.length} staged records through the IRE Engine.`
-      );
-    }, 1200);
+    saveStagingQueue(activeTenant, {
+      tenantId: resolveTenantId(activeTenant),
+      targetEnvironment,
+      items: queueItems,
+      createdAt: new Date().toISOString(),
+    });
+    showToast(
+      "success",
+      "Queued for IRE Console",
+      `Sending ${queueItems.length} ${label} to IRE Simulator (Target: ${targetEnvironment}).`
+    );
+    router.push("/ire-console?from=staging");
   };
+
+  const handleReconcileAll = () => {
+    const hasSelection = selectedCiIds.length > 0 || selectedRawIds.length > 0;
+    const ciPool = hasSelection
+      ? stagingEnvCIs.filter((c) => selectedCiIds.includes(c.id))
+      : stagingEnvCIs;
+    const rawPool = hasSelection
+      ? stagingRecords.filter((r) => selectedRawIds.includes(r.id))
+      : stagingRecords;
+
+    const queueItems: IREStagingQueueItem[] = [
+      ...ciPool.map((c) => ciToQueueItem(c, targetEnvironment)),
+      ...rawPool.map((r) => rawRecordToQueueItem(r, targetEnvironment)),
+    ];
+
+    dispatchToIREConsole(
+      queueItems,
+      hasSelection ? "selected item(s)" : "staging item(s)"
+    );
+  };
+
+  const handleSendSingleCI = (ci: CIItem) => {
+    dispatchToIREConsole([ciToQueueItem(ci, targetEnvironment)], `CI (${ci.name})`);
+  };
+
+  const handleSendSingleRaw = (rec: StagingDiscoveryRecord) => {
+    dispatchToIREConsole([rawRecordToQueueItem(rec, targetEnvironment)], `payload (${rec.id})`);
+  };
+
+  const totalSelectedCount = selectedCiIds.length + selectedRawIds.length;
 
   return (
     <div className="space-y-6 pb-12 text-text-default animate-fade-in-up">
@@ -87,7 +144,7 @@ export function StagingView() {
               Raw Discovery Staging Pipeline
             </h1>
             <Lozenge appearance="subtle" variant="info" size="sm">
-              {stagingRecords.length} Raw Payloads
+              {stagingEnvCIs.length} Staging CIs &middot; {stagingRecords.length} Raw Payloads
             </Lozenge>
             <span className="inline-flex items-center gap-1.5 text-xs text-text-muted bg-sunken px-2.5 py-0.5 rounded border border-border/60">
               <Lock className="w-3.5 h-3.5 text-text-muted" />
@@ -100,6 +157,22 @@ export function StagingView() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap w-full sm:w-auto">
+          <div className="flex items-center gap-1.5 text-xs">
+            <span className="text-text-muted font-medium whitespace-nowrap">Target Env:</span>
+            <select
+              value={targetEnvironment}
+              onChange={(e) => setTargetEnvironment(e.target.value as Environment)}
+              aria-label="Target environment for reconciliation"
+              className="py-1.5 px-2.5 rounded-input text-xs bg-sunken border border-border text-text-default focus:border-primary focus:outline-none cursor-pointer"
+            >
+              <option value="Production">Production</option>
+              <option value="QA / Test">QA / Test</option>
+              <option value="Development">Development</option>
+              <option value="DR / Disaster Recovery">DR / Disaster Recovery</option>
+              <option value="Staging">Staging</option>
+            </select>
+          </div>
+
           <Link href="/ire-console" className="w-full sm:w-auto">
             <Button size="sm" variant="outline" rightIcon={<GitMerge className="w-3.5 h-3.5" />} className="w-full sm:w-auto justify-center">
               IRE Simulator
@@ -119,7 +192,9 @@ export function StagingView() {
               isLoading={reconciling}
               className="w-full sm:w-auto justify-center"
             >
-              Reconcile All
+              {totalSelectedCount > 0
+                ? `Reconcile Selected (${totalSelectedCount}) → IRE`
+                : "Reconcile All → IRE"}
             </Button>
           </Can>
         </div>
@@ -319,6 +394,116 @@ export function StagingView() {
       </Card>
 
       {/* ----------------------------------------------------------------------- */}
+      {/* STAGING ENVIRONMENT CIs (ACTIVE TENANT) */}
+      {/* ----------------------------------------------------------------------- */}
+      <Card className="bg-surface overflow-hidden">
+        <CardHeader className="flex flex-row items-center justify-between pb-3">
+          <div>
+            <CardTitle className="text-base font-bold">
+              Staging Environment CIs ({stagingEnvCIs.length})
+            </CardTitle>
+            <CardDescription className="text-sm">
+              All CIs in {activeTenant} currently in Staging environment — select individual CIs or use Reconcile All to process through IRE into {targetEnvironment}
+            </CardDescription>
+          </div>
+          <Lozenge appearance="subtle" variant="warning" size="sm">
+            Environment: Staging
+          </Lozenge>
+        </CardHeader>
+        <CardContent className="p-0">
+          {stagingEnvCIs.length === 0 ? (
+            <div className="py-8 text-center text-xs text-text-muted">
+              No CIs currently in Staging environment for {activeTenant}.
+            </div>
+          ) : (
+            <div className="overflow-x-auto min-w-0">
+              <table className="w-full text-left border-collapse text-sm min-w-[720px]">
+                <thead className="bg-sunken dark:bg-elevated/70 border-b border-border text-xs uppercase tracking-wider text-text-secondary select-none">
+                  <tr>
+                    <th className="py-3 px-3.5 w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all Staging CIs"
+                        checked={
+                          stagingEnvCIs.length > 0 &&
+                          selectedCiIds.length === stagingEnvCIs.length
+                        }
+                        onChange={(e) =>
+                          setSelectedCiIds(
+                            e.target.checked ? stagingEnvCIs.map((c) => c.id) : []
+                          )
+                        }
+                        className="rounded border-border accent-primary"
+                      />
+                    </th>
+                    <th className="py-3 px-3.5">CI ID</th>
+                    <th className="py-3 px-3.5">Name</th>
+                    <th className="py-3 px-3.5">Class</th>
+                    <th className="py-3 px-3.5">Lifecycle / Status</th>
+                    <th className="py-3 px-3.5">Owner</th>
+                    <th className="py-3 px-3.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {stagingEnvCIs.map((ci) => {
+                    const checked = selectedCiIds.includes(ci.id);
+                    return (
+                      <tr key={ci.id} className="hover:bg-sunken/40 transition-colors">
+                        <td className="py-2.5 px-3.5">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${ci.name}`}
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedCiIds((prev) =>
+                                prev.includes(ci.id)
+                                  ? prev.filter((id) => id !== ci.id)
+                                  : [...prev, ci.id]
+                              )
+                            }
+                            className="rounded border-border accent-primary"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3.5 font-mono text-xs text-primary font-semibold">
+                          <Link href={`/cis/${ci.id}`} className="hover:underline">
+                            {ci.id}
+                          </Link>
+                        </td>
+                        <td className="py-2.5 px-3.5 font-semibold text-text-default">
+                          {ci.name}
+                        </td>
+                        <td className="py-2.5 px-3.5">
+                          <Lozenge appearance="subtle" variant="info">
+                            {ci.ciClass}
+                          </Lozenge>
+                        </td>
+                        <td className="py-2.5 px-3.5 text-xs text-text-secondary">
+                          {ci.lifecycleStatus} &middot; {ci.operationalStatus}
+                        </td>
+                        <td className="py-2.5 px-3.5 text-xs text-text-muted">
+                          {ci.owner || "Unassigned"}
+                        </td>
+                        <td className="py-2.5 px-3.5 text-right">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            rightIcon={<ArrowRight className="w-3 h-3" />}
+                            onClick={() => handleSendSingleCI(ci)}
+                          >
+                            Send to IRE
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* ----------------------------------------------------------------------- */}
       {/* STAGED PAYLOADS TABLE */}
       {/* ----------------------------------------------------------------------- */}
       <Card className="bg-surface overflow-hidden">
@@ -339,6 +524,22 @@ export function StagingView() {
             <table className="w-full text-left border-collapse text-sm min-w-[720px]">
               <thead className="bg-sunken dark:bg-elevated/70 border-b border-border text-xs uppercase tracking-wider text-text-secondary select-none">
                 <tr>
+                  <th className="py-3 px-3.5 w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all raw staging payloads"
+                      checked={
+                        stagingRecords.length > 0 &&
+                        selectedRawIds.length === stagingRecords.length
+                      }
+                      onChange={(e) =>
+                        setSelectedRawIds(
+                          e.target.checked ? stagingRecords.map((r) => r.id) : []
+                        )
+                      }
+                      className="rounded border-border accent-primary"
+                    />
+                  </th>
                   <th className="py-3 px-3.5">Record ID</th>
                   <th className="py-3 px-3.5">Feed Source</th>
                   <th className="py-3 px-3.5">Class Name</th>
@@ -359,6 +560,21 @@ export function StagingView() {
 
                   return (
                     <tr key={r.id} className="hover:bg-sunken/40 transition-colors">
+                      <td className="py-2.5 px-3.5">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${r.id}`}
+                          checked={selectedRawIds.includes(r.id)}
+                          onChange={() =>
+                            setSelectedRawIds((prev) =>
+                              prev.includes(r.id)
+                                ? prev.filter((id) => id !== r.id)
+                                : [...prev, r.id]
+                            )
+                          }
+                          className="rounded border-border accent-primary"
+                        />
+                      </td>
                       <td className="py-2.5 px-3 font-mono text-[11px] text-text-default">{r.id}</td>
                       <td className="py-2.5 px-3 font-semibold text-text-default">{feed}</td>
                       <td className="py-2.5 px-3">
@@ -385,14 +601,24 @@ export function StagingView() {
                         {formatDateTime(discDate)}
                       </td>
                       <td className="py-2.5 px-3 text-right">
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          leftIcon={<Eye className="w-3 h-3" />}
-                          onClick={() => setSelectedRecord(r)}
-                        >
-                          View JSON
-                        </Button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            leftIcon={<Eye className="w-3 h-3" />}
+                            onClick={() => setSelectedRecord(r)}
+                          >
+                            View JSON
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="primary"
+                            rightIcon={<ArrowRight className="w-3 h-3" />}
+                            onClick={() => handleSendSingleRaw(r)}
+                          >
+                            Send to IRE
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   );

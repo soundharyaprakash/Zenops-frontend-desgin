@@ -15,6 +15,7 @@ const PUBLIC_AUTH_PATHS = [
   "/reset-password",
   "/accept-invite",
   "/logout",
+  "/platform/login",
 ];
 
 // Auth entry paths from which an already logged-in user is redirected to /dashboard (or safe ?next=)

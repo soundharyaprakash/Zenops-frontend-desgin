@@ -49,6 +49,12 @@
   /* Brand Accents */
   --brand-blue: #1F6BFF;
   --brand-gradient: linear-gradient(135deg, #1F6BFF 0%, #19C8F0 60%, #3EF2B5 100%);
+
+  /* Chart Series Tokens (Light - WCAG readable) */
+  --chart-1: #1F6BFF;
+  --chart-2: #0EA5E9;
+  --chart-3: #10B981;
+  --chart-4: #6E5DC6;
 }
 
 .dark {
@@ -94,12 +100,19 @@
   --info-bg: #101E36;
   --discovery: #9F8FEF;
   --discovery-bg: #1E1838;
+  /* Neutral */
   --neutral: #94A3B8;
   --neutral-bg: #131A26;
 
   /* Brand Accents */
   --brand-blue: #1F6BFF;
   --brand-gradient: linear-gradient(135deg, #1F6BFF 0%, #19C8F0 60%, #3EF2B5 100%);
+
+  /* Chart Series Tokens (Dark - WCAG readable) */
+  --chart-1: #4B8AFF;
+  --chart-2: #19C8F0;
+  --chart-3: #3EF2B5;
+  --chart-4: #9F8FEF;
 }
 
 * {

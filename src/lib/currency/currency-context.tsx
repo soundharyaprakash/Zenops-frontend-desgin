@@ -42,7 +42,7 @@ interface CurrencyContextValue {
   convertAmount: (amount: number, from?: string, to?: string) => number | null;
 }
 
-const CurrencyContext = createContext<CurrencyContextValue | undefined>(undefined);
+export const CurrencyContext = createContext<CurrencyContextValue | undefined>(undefined);
 
 export function CurrencyProvider({ children }: { children: React.ReactNode }) {
   const { tenantDefaultCurrency } = useCMDB();

@@ -54,10 +54,11 @@ export function AppLayout({ children }: AppLayoutProps) {
   const isAuthRoute = AUTH_PATHS.some(
     (path) => pathname === path || pathname?.startsWith(path + "/")
   );
+  const isPlatformRoute = pathname === "/platform" || pathname?.startsWith("/platform/");
 
   // Periodic active session validator (only runs when on protected application pages)
   useEffect(() => {
-    if (isAuthRoute) return;
+    if (isAuthRoute || isPlatformRoute) return;
 
     const validateSession = () => {
       // Pure frontend design: active session is always preserved
@@ -68,7 +69,7 @@ export function AppLayout({ children }: AppLayoutProps) {
     validateSession();
     const interval = setInterval(validateSession, 20000);
     return () => clearInterval(interval);
-  }, [isAuthRoute]);
+  }, [isAuthRoute, isPlatformRoute]);
 
   const handleSignInAgain = () => {
     setSessionExpired(false);
@@ -77,8 +78,8 @@ export function AppLayout({ children }: AppLayoutProps) {
     router.push(`/login${nextParam}${nextParam ? "&" : "?"}banner=session-expired`);
   };
 
-  // If on an auth route, bypass app shell (sidebar & header)
-  if (isAuthRoute) {
+  // If on an auth route or platform control-plane route, bypass customer app shell
+  if (isAuthRoute || isPlatformRoute) {
     return (
       <div className="min-h-screen bg-app text-foreground font-sans antialiased">
         {children}

@@ -32,6 +32,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { KpiCard } from "@/components/cmdb/KpiCard";
+import { RoleDashboardView, normalizeDashboardRole } from "@/components/cmdb/dashboards/RoleDashboardView";
 import { DashboardCharts } from "@/components/cmdb/DashboardCharts";
 import { GettingStartedBanner } from "@/components/cmdb/GettingStartedBanner";
 import { CIBulkUploadModal } from "@/components/cmdb/CIBulkUploadModal";
@@ -84,6 +85,11 @@ export function CMDBDashboardView() {
   const [exporting, setExporting] = useState(false);
   const [showSecondaryMetrics, setShowSecondaryMetrics] = useState(false);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const [showEstateHealth, setShowEstateHealth] = useState(false);
+
+  const normalizedRole = normalizeDashboardRole(userRole);
+  const canViewEstateHealth =
+    normalizedRole === "cmdb_manager" || normalizedRole === "cmdb_administrator";
 
   const { allowed: canViewCI } = usePermission(PERMISSIONS.CI_VIEW);
   const { allowed: canViewAudit } = usePermission(PERMISSIONS.AUDIT_VIEW);
@@ -219,8 +225,27 @@ export function CMDBDashboardView() {
     }, 400);
   };
 
+  if (!showEstateHealth || !canViewEstateHealth) {
+    return (
+      <RoleDashboardView
+        onOpenEstateHealth={
+          canViewEstateHealth ? () => setShowEstateHealth(true) : undefined
+        }
+      />
+    );
+  }
+
   return (
     <div className="space-y-6 pb-12 animate-fade-in-up">
+      <div className="flex justify-end">
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => setShowEstateHealth(false)}
+        >
+          &larr; Back to {userRole} Dashboard
+        </Button>
+      </div>
       {/* ----------------------------------------------------------------------- */}
       {/* GETTING STARTED BANNER (Auto-hides at 100%, Priority 4, Item 14) */}
       {/* ----------------------------------------------------------------------- */}

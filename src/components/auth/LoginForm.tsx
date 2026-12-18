@@ -393,14 +393,25 @@ export function LoginForm() {
       {/* ------------------------------------------------------------------- */}
       {/* SIGN UP REDIRECT */}
       {/* ------------------------------------------------------------------- */}
-      <div className="text-center text-xs text-secondary pt-2 border-t border-border/60">
-        New to ZenOps?{" "}
-        <Link
-          href="/register"
-          className="font-semibold text-primary hover:underline transition-colors"
-        >
-          Create account &rarr;
-        </Link>
+      <div className="text-center text-xs text-secondary pt-2 border-t border-border/60 space-y-1.5">
+        <div>
+          New to ZenOps?{" "}
+          <Link
+            href="/register"
+            className="font-semibold text-primary hover:underline transition-colors"
+          >
+            Create account &rarr;
+          </Link>
+        </div>
+        <div className="text-muted">
+          ZenOps staff?{" "}
+          <Link
+            href="/platform/login"
+            className="font-medium text-[#1F6BFF] hover:underline transition-colors"
+          >
+            Platform Admin sign-in
+          </Link>
+        </div>
       </div>
 
       {/* ------------------------------------------------------------------- */}

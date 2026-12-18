@@ -39,6 +39,23 @@ import {
   type BulkImportSummary,
 } from "@/lib/cmdb/bulkReconcile";
 import {
+  CMDB_TENANTS_UPDATED_EVENT,
+  listManagedTenants,
+  TENANTS_STORAGE_KEY,
+} from "@/lib/platform/tenants-store";
+import { PLANS_STORAGE_KEY } from "@/lib/platform/plans-store";
+import { resolveEntitlements, type ResolvedEntitlements } from "@/lib/platform/entitlements";
+import {
+  TenantCmdbStore,
+  generateTenantDemoDataset,
+  isBuiltinTenant,
+} from "@/lib/cmdb/tenant-cmdb-store";
+import type {
+  Tenant as ManagedTenant,
+  TenantPlan,
+  TenantStatus,
+} from "@/lib/platform/types";
+import {
   backfillTenantLocations,
   deleteLocationWithReassignPure,
   getLocationDisplayName,
@@ -476,6 +493,13 @@ interface CMDBContextType {
   canMerge: boolean;
   canRetire: boolean;
   canAdmin: boolean;
+  entitlements: ResolvedEntitlements;
+  activeTenantPlan: TenantPlan;
+  activeTenantStatus: TenantStatus;
+  hasDemoData: boolean;
+  regenerateDemoData: () => void;
+  clearDemoData: () => void;
+  managedTenants: ManagedTenant[];
 }
 
 const CMDBContext = createContext<CMDBContextType | undefined>(undefined);
@@ -502,7 +526,13 @@ function buildInitialDiscoveryRuns(sources: DiscoverySource[]): DiscoveryRunReco
   }));
 }
 
-export function CMDBProvider({ children }: { children: React.ReactNode }) {
+export function CMDBProvider({
+  children,
+  initialTenant,
+}: {
+  children: React.ReactNode;
+  initialTenant?: string;
+}) {
   const [cis, setCis] = useState<CIItem[]>(INITIAL_CIS);
   const [locations, setLocations] = useState<CILocation[]>(() =>
     getSeedLocationsForTenant("ZenDev Software Technologies")
@@ -551,18 +581,30 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
 
   // Enterprise Workspace & Role State
   const [userRole, setUserRoleState] = useState<UserRole>("Admin");
-  const [activeTenant, setActiveTenantState] = useState<string>("ZenDev Software Technologies");
+  const [managedTenants, setManagedTenants] = useState<ManagedTenant[]>([]);
+  const [entitlementsVersion, setEntitlementsVersion] = useState(0);
+  const [hasDemoData, setHasDemoData] = useState(false);
+  const [activeTenant, setActiveTenantState] = useState<string>(
+    initialTenant || "ZenDev Software Technologies"
+  );
   const setActiveTenant = (tenant: string) => {
     const targetTenantId = resolveTenantId(tenant);
-    const matchedTenant =
-      (session?.availableTenants && session.availableTenants.length > 0
+    const mergedTenants = [
+      ...(session?.availableTenants && session.availableTenants.length > 0
         ? session.availableTenants
-        : AVAILABLE_TENANTS
-      ).find(
-        (t) =>
-          t.id === targetTenantId ||
-          t.name.toLowerCase() === (tenant || "").trim().toLowerCase()
-      );
+        : AVAILABLE_TENANTS),
+      ...managedTenants.map((mt) => ({
+        id: mt.id,
+        name: mt.name,
+        domain: `${mt.subdomain}.zenops.io`,
+        shortName: mt.shortName || mt.name.split(/\s+/)[0],
+      })),
+    ];
+    const matchedTenant = mergedTenants.find(
+      (t) =>
+        t.id === targetTenantId ||
+        t.name.toLowerCase() === (tenant || "").trim().toLowerCase()
+    );
     const resolvedTenantName = matchedTenant?.name || tenant;
 
     if (resolvedTenantName !== activeTenant) {
@@ -571,6 +613,11 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       setIsLoaded(false);
     }
     setActiveTenantState(resolvedTenantName);
+    if (typeof document !== "undefined") {
+      document.cookie = `zenops_active_tenant=${encodeURIComponent(
+        resolvedTenantName
+      )}; path=/; max-age=2592000; SameSite=Lax`;
+    }
 
     const updatedSession = AuthService.updateSessionTenant(
       resolvedTenantName,
@@ -648,17 +695,103 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
           : active;
       setSession(syncedSession);
       setUserRoleState(syncedSession.role);
-      setActiveTenantState(syncedSession.tenantName);
+      if (!initialTenant && syncedSession.tenantName) {
+        setActiveTenantState(syncedSession.tenantName);
+      }
     }
   }, []);
 
-  // Filter accessible tenants to only those belonging to the authenticated user's session
+  // Sync managed tenants and plan entitlements from Platform Admin Control Plane
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const refreshFromPlatform = () => {
+      setManagedTenants(listManagedTenants());
+      setEntitlementsVersion((v) => v + 1);
+    };
+    refreshFromPlatform();
+
+    const onTenantsUpdated = (evt: Event) => {
+      refreshFromPlatform();
+      const customEvt = evt as CustomEvent<{ tenant?: ManagedTenant }>;
+      if (customEvt?.detail?.tenant?.name) {
+        showToast(
+          "info",
+          "New workspace available",
+          customEvt.detail.tenant.name
+        );
+      }
+    };
+    const onPlansUpdated = () => {
+      setEntitlementsVersion((v) => v + 1);
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (
+        !e.key ||
+        e.key === TENANTS_STORAGE_KEY ||
+        e.key === PLANS_STORAGE_KEY
+      ) {
+        refreshFromPlatform();
+      }
+    };
+
+    window.addEventListener(CMDB_TENANTS_UPDATED_EVENT, onTenantsUpdated);
+    window.addEventListener("zenops:platform-tenants-updated", refreshFromPlatform);
+    window.addEventListener("zenops:platform-plans-updated", onPlansUpdated);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", refreshFromPlatform);
+    return () => {
+      window.removeEventListener(CMDB_TENANTS_UPDATED_EVENT, onTenantsUpdated);
+      window.removeEventListener("zenops:platform-tenants-updated", refreshFromPlatform);
+      window.removeEventListener("zenops:platform-plans-updated", onPlansUpdated);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", refreshFromPlatform);
+    };
+  }, []);
+
+  // Filter accessible tenants to only those belonging to the authenticated user's session, merged and deduplicated by id
   const availableTenants = useMemo(() => {
-    if (session && session.availableTenants && session.availableTenants.length > 0) {
-      return session.availableTenants;
+    const base =
+      session && session.availableTenants && session.availableTenants.length > 0
+        ? session.availableTenants
+        : AVAILABLE_TENANTS;
+    const byId = new Map<string, TenantInfo>();
+    for (const t of base) {
+      byId.set(t.id.toLowerCase(), t);
     }
-    return AVAILABLE_TENANTS;
-  }, [session]);
+    for (const mt of managedTenants) {
+      const key = mt.id.toLowerCase();
+      const existing = byId.get(key);
+      byId.set(key, {
+        id: mt.id,
+        name: mt.name,
+        domain: `${mt.subdomain}.zenops.io`,
+        shortName: mt.shortName || existing?.shortName || mt.name.split(/\s+/)[0],
+      });
+    }
+    return Array.from(byId.values());
+  }, [session, managedTenants]);
+
+  const activeManagedTenant = useMemo(() => {
+    const resolvedId = resolveTenantId(activeTenant).toLowerCase();
+    const byId = managedTenants.find((t) => t.id.toLowerCase() === resolvedId);
+    if (byId) return byId;
+    const q = (activeTenant || "").trim().toLowerCase();
+    return managedTenants.find((t) => t.name.toLowerCase() === q);
+  }, [activeTenant, managedTenants]);
+
+  const activeTenantPlan: TenantPlan = activeManagedTenant?.plan || "enterprise";
+  const activeTenantStatus: TenantStatus = activeManagedTenant?.status || "active";
+
+  const entitlements = useMemo(() => {
+    void entitlementsVersion;
+    return resolveEntitlements({
+      planId: activeManagedTenant?.plan || "enterprise",
+      hasManagedRecord: Boolean(activeManagedTenant),
+      ciLimitOverride: activeManagedTenant?.ciLimit,
+      featureOverrides: activeManagedTenant?.featureOverrides,
+      overrides: activeManagedTenant?.overrides,
+    });
+  }, [activeManagedTenant, entitlementsVersion]);
 
   const logout = () => {
     AuthService.clearSession();
@@ -710,6 +843,25 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     const locationsKey = `${STORAGE_KEY_PREFIX}locations_${tenantSlug}`;
     const migrationKey = `${STORAGE_KEY_PREFIX}loc_migration_${tenantSlug}`;
     const seedVersionKey = `${tenantKey}_seed_v`;
+
+    // Check TenantCmdbStore bundle first (provisioned demo or empty workspaces; never built-in tenants)
+    const managedList = listManagedTenants();
+    const resolvedId = resolveTenantId(activeTenant).toLowerCase();
+    const matchedManaged =
+      managedList.find((t) => t.id.toLowerCase() === resolvedId) ||
+      managedList.find((t) => t.name.toLowerCase() === activeTenant.trim().toLowerCase());
+    const bundleTenantId = matchedManaged?.id || resolveTenantId(activeTenant);
+    const tenantBundle = TenantCmdbStore.getBundle(bundleTenantId);
+    setHasDemoData(Boolean(tenantBundle?.isDemo));
+
+    if (tenantBundle && !safeGetJson<CIItem[] | null>(tenantKey, null)) {
+      safeSetJson(`${STORAGE_KEY_PREFIX}rels_${tenantSlug}`, tenantBundle.relationships);
+      safeSetJson(`${STORAGE_KEY_PREFIX}sources_${tenantSlug}`, tenantBundle.discoverySources);
+      safeSetJson(`${STORAGE_KEY_PREFIX}dq_${tenantSlug}`, tenantBundle.dataQualityTasks);
+      safeSetJson(`${STORAGE_KEY_PREFIX}att_v4_${tenantSlug}`, tenantBundle.attestationCampaigns);
+      safeSetJson(`${STORAGE_KEY_PREFIX}aud_${tenantSlug}`, tenantBundle.auditHistory);
+      safeSetItem(seedVersionKey, "3");
+    }
 
     let storedLocations: CILocation[] | null = null;
     const parsedLocs = safeGetJson<CILocation[] | null>(
@@ -839,6 +991,11 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
       }
     } catch {
       // fallback
+    }
+
+    if (tenantBundle && !safeGetJson<CIItem[] | null>(tenantKey, null)) {
+      applyTenantMigration(tenantBundle.cis);
+      return;
     }
 
     CMDBService.fetchCIs(activeTenant).then((tenantCIs) => {
@@ -5192,6 +5349,79 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
     return { success: true, recalculatedCount: count };
   };
 
+  const regenerateDemoData = () => {
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    const matched = availableTenants.find(
+      (t) => t.name.toLowerCase() === activeTenant.trim().toLowerCase()
+    );
+    const tenantId = activeManagedTenant?.id || matched?.id || resolveTenantId(activeTenant);
+    if (isBuiltinTenant(tenantId)) return;
+    const domain =
+      (activeManagedTenant ? `${activeManagedTenant.subdomain}.zenops.io` : matched?.domain) ||
+      "workspace.zenops.io";
+    const bundle = generateTenantDemoDataset(
+      tenantId,
+      activeTenant,
+      domain,
+      activeTenantPlan
+    );
+    TenantCmdbStore.saveBundle(bundle);
+    safeSetJson(`${STORAGE_KEY_PREFIX}cis_${tenantSlug}`, bundle.cis);
+    safeSetJson(`${STORAGE_KEY_PREFIX}rels_${tenantSlug}`, bundle.relationships);
+    safeSetJson(`${STORAGE_KEY_PREFIX}sources_${tenantSlug}`, bundle.discoverySources);
+    safeSetJson(`${STORAGE_KEY_PREFIX}dq_${tenantSlug}`, bundle.dataQualityTasks);
+    safeSetJson(`${STORAGE_KEY_PREFIX}att_v4_${tenantSlug}`, bundle.attestationCampaigns);
+    safeSetJson(`${STORAGE_KEY_PREFIX}aud_${tenantSlug}`, bundle.auditHistory);
+    setCis(bundle.cis);
+    setRelationships(bundle.relationships);
+    setDiscoverySources(bundle.discoverySources);
+    setDataQualityTasks(bundle.dataQualityTasks);
+    setAttestationCampaigns(bundle.attestationCampaigns);
+    setAuditHistory(bundle.auditHistory);
+    setHasDemoData(true);
+    showToast("success", "Demo data regenerated", `Loaded ${bundle.cis.length} demo CIs for ${activeTenant}.`);
+  };
+
+  const clearDemoData = () => {
+    const tenantSlug = activeTenant.replace(/\s+/g, "_");
+    const matched = availableTenants.find(
+      (t) => t.name.toLowerCase() === activeTenant.trim().toLowerCase()
+    );
+    const tenantId = activeManagedTenant?.id || matched?.id || resolveTenantId(activeTenant);
+    if (isBuiltinTenant(tenantId)) return;
+    const domain =
+      (activeManagedTenant ? `${activeManagedTenant.subdomain}.zenops.io` : matched?.domain) ||
+      "workspace.zenops.io";
+    TenantCmdbStore.saveBundle({
+      tenantId,
+      tenantName: activeTenant,
+      domain,
+      planId: activeTenantPlan,
+      isDemo: false,
+      generatedAt: new Date().toISOString(),
+      cis: [],
+      relationships: [],
+      discoverySources: [],
+      dataQualityTasks: [],
+      attestationCampaigns: [],
+      auditHistory: [],
+    });
+    safeSetJson(`${STORAGE_KEY_PREFIX}cis_${tenantSlug}`, []);
+    safeSetJson(`${STORAGE_KEY_PREFIX}rels_${tenantSlug}`, []);
+    safeSetJson(`${STORAGE_KEY_PREFIX}sources_${tenantSlug}`, []);
+    safeSetJson(`${STORAGE_KEY_PREFIX}dq_${tenantSlug}`, []);
+    safeSetJson(`${STORAGE_KEY_PREFIX}att_v4_${tenantSlug}`, []);
+    safeSetJson(`${STORAGE_KEY_PREFIX}aud_${tenantSlug}`, []);
+    setCis([]);
+    setRelationships([]);
+    setDiscoverySources([]);
+    setDataQualityTasks([]);
+    setAttestationCampaigns([]);
+    setAuditHistory([]);
+    setHasDemoData(false);
+    showToast("info", "Demo data cleared", `${activeTenant} now has an empty CMDB workspace.`);
+  };
+
   return (
     <CMDBContext.Provider
       value={{
@@ -5285,6 +5515,13 @@ export function CMDBProvider({ children }: { children: React.ReactNode }) {
         canMerge,
         canRetire,
         canAdmin,
+        entitlements,
+        activeTenantPlan,
+        activeTenantStatus,
+        hasDemoData,
+        regenerateDemoData,
+        clearDemoData,
+        managedTenants,
       }}
     >
       {children}

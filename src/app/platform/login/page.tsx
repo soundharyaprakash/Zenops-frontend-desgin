@@ -24,6 +24,7 @@ import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { PlatformTopologyGraph } from "@/components/platform/login/PlatformTopologyGraph";
 import {
   DEFAULT_DEMO_ADMIN,
+  getPlatformSession,
   setPlatformSession,
 } from "@/lib/platform/storage";
 import { isDemoAuthEnabled, SESSION_MAX_AGE_MS } from "@/lib/auth/sso";
@@ -66,6 +67,7 @@ export default function PlatformLoginPage() {
   const router = useRouter();
   const { resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
 
   const emailId = useId();
   const passwordId = useId();
@@ -80,8 +82,19 @@ export default function PlatformLoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    const existing = getPlatformSession();
+    if (existing && existing.email) {
+      router.replace("/platform/tenants");
+      const fallbackTimer = setTimeout(() => {
+        if (typeof window !== "undefined" && window.location.pathname.startsWith("/platform/login")) {
+          window.location.replace("/platform/tenants");
+        }
+      }, 600);
+      return () => clearTimeout(fallbackTimer);
+    }
     setMounted(true);
-  }, []);
+    setCheckingSession(false);
+  }, [router]);
 
   const isDark = mounted ? resolvedTheme === "dark" : false;
   const showDemoAuth =
@@ -131,10 +144,30 @@ export default function PlatformLoginPage() {
     }
   };
 
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen bg-app flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full border-2 border-border border-t-primary animate-spin" aria-label="Checking session" />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-[55fr_45fr] bg-app text-default font-sans">
       {/* Left: BrandPanel (55%) */}
       <section className="relative flex flex-col justify-between bg-[#0B0F19] text-[#F8FAFC] p-6 sm:p-10 lg:p-12 overflow-hidden border-b lg:border-b-0 lg:border-r border-white/10">
+        {/* Subtle 36px CSS grid texture masked with radial fade */}
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px)",
+            backgroundSize: "36px 36px",
+            maskImage: "radial-gradient(ellipse at 50% 42%, black 25%, transparent 78%)",
+            WebkitMaskImage: "radial-gradient(ellipse at 50% 42%, black 25%, transparent 78%)",
+          }}
+          aria-hidden="true"
+        />
         <div
           className="pointer-events-none absolute -top-24 -left-24 w-96 h-96 rounded-full opacity-25 blur-3xl"
           style={{ background: "radial-gradient(circle, #1F6BFF 0%, transparent 70%)" }}

@@ -66,7 +66,7 @@ export function Sidebar({
 }: SidebarProps) {
   const rawPathname = usePathname();
   const pathname = rawPathname || "";
-  const { discoverySources, activeTenant, session, approvalRequests, userRole } = useCMDB();
+  const { discoverySources, activeTenant, session, approvalRequests, userRole, entitlements } = useCMDB();
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
 
   const { allowed: hasAttestView } = usePermission(PERMISSIONS.ATTESTATION_VIEW);
@@ -88,16 +88,29 @@ export function Sidebar({
   const isExecutive =
     String(userRole).toLowerCase().includes("executive") ||
     String(userRole).toLowerCase().includes("viewer");
-  const canSeeAttestationNav = Boolean(session) && !isExecutive && (hasAttestView || hasAttestManage || hasAttestApprove);
+  const canSeeAttestationNav =
+    Boolean(session) &&
+    !isExecutive &&
+    entitlements.isEnabled("attestation") &&
+    (hasAttestView || hasAttestManage || hasAttestApprove);
   const canSeeApprovalsNav =
     Boolean(session) &&
     !isExecutive &&
     hasCiView &&
     (hasTaskApprove || hasCiMerge || hasRulesApprove);
-  const canSeeDiscoveryNav = !isExecutive && (hasDiscoveryConfigure || hasStagingWrite);
-  const canSeeRulesNav = !isExecutive && (hasRulesEdit || hasRulesApprove);
+  const canSeeDiscoveryNav =
+    !isExecutive &&
+    (hasDiscoveryConfigure || hasStagingWrite) &&
+    (entitlements.isEnabled("discovery.connectors") || entitlements.isEnabled("ire.staging") || entitlements.isEnabled("ire.console"));
+  const canSeeRulesNav =
+    !isExecutive &&
+    (hasRulesEdit || hasRulesApprove) &&
+    entitlements.isEnabled("reconciliation.rules");
   const canSeeAdminSettings = !isExecutive && (hasRolesDefine || hasRulesEdit || hasSecurityPolicyEdit);
-  const canSeeSecurityNav = !isExecutive && (hasRolesDefine || hasRolesAssign || hasSecurityPolicyEdit || hasAuditView);
+  const canSeeSecurityNav =
+    !isExecutive &&
+    (hasRolesDefine || hasRolesAssign || hasSecurityPolicyEdit || hasAuditView) &&
+    entitlements.isEnabled("security.rbac");
 
   const pendingApprovalsCount = approvalRequests.filter((r) => r.status === "Pending").length;
   const { openCount: openDQCount } = useDataQualityCounts();
@@ -169,7 +182,7 @@ export function Sidebar({
           {
             title: "Discovery & Reconciliation",
             items: [
-              ...(canSeeDiscoveryNav
+              ...(canSeeDiscoveryNav && entitlements.isEnabled("discovery.connectors")
                 ? [
                     {
                       name: "Discovery Sources",
@@ -234,7 +247,7 @@ export function Sidebar({
                     },
                   ]
                 : []),
-              ...(hasAuditView && !isExecutive
+              ...(hasAuditView && !isExecutive && entitlements.isEnabled("audit.history")
                 ? [
                     {
                       name: "Audit History",
@@ -252,7 +265,7 @@ export function Sidebar({
 
   // Advanced Tools Group (Role-scoped)
   const advancedItems = [
-    ...(canSeeDiscoveryNav
+    ...(canSeeDiscoveryNav && entitlements.isEnabled("ire.staging")
       ? [
           {
             name: "Raw Discovery Staging",
@@ -260,6 +273,10 @@ export function Sidebar({
             icon: Layers,
             active: pathname.startsWith("/staging"),
           },
+        ]
+      : []),
+    ...(canSeeDiscoveryNav && entitlements.isEnabled("ire.console")
+      ? [
           {
             name: "IRE Test Console",
             href: "/ire-console",

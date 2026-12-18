@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { Shield, Sparkles, SlidersHorizontal, Lock, Check, AlertTriangle, Clock, UserCheck, X, ShieldAlert } from "lucide-react";
 import { SecurityNav } from "@/components/rbac/SecurityNav";
+import { FeatureGate } from "@/components/cmdb/FeatureGate";
 import { usePermission } from "@/components/rbac/usePermission";
 import { AccessDenied } from "@/components/rbac/AccessDenied";
 import { PERMISSIONS, RbacConfig, RbacMode, RbacModeDetails, AccessAuditService, AccessAlert } from "@/lib/rbac";
@@ -272,7 +273,11 @@ export default function SecurityLayout({ children }: { children: React.ReactNode
       <SecurityNav />
 
       {/* Main Page Content */}
-      <div className="flex-1 p-6 max-w-7xl w-full mx-auto">{children}</div>
+      <div className="flex-1 p-6 max-w-7xl w-full mx-auto">
+        <FeatureGate featureKey="security.rbac" featureName="Security & Access">
+          {children}
+        </FeatureGate>
+      </div>
 
       {/* Enforcement Mode Switch Modal with Dual-Custody Approval */}
       <Modal

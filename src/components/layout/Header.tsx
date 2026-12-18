@@ -77,6 +77,11 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
     canEdit,
     session,
     availableTenants,
+    managedTenants,
+    hasDemoData,
+    regenerateDemoData,
+    clearDemoData,
+    entitlements,
     logout,
   } = useCMDB();
 
@@ -168,16 +173,64 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
             {tenantOpen && (
               <div className="absolute right-0 mt-1.5 w-[calc(100vw-24px)] max-w-xs sm:w-64 bg-surface border border-border rounded-card shadow-dropdown p-1.5 z-50 text-sm animate-in fade-in zoom-in-95 duration-100">
                 <div className="px-3 py-2 border-b border-border mb-1">
-                  <p className="text-xs font-bold uppercase tracking-wider text-muted">Active Tenant</p>
-                  <p className="text-sm font-bold text-default">{activeTenant}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold uppercase tracking-wider text-muted">Active Tenant</p>
+                    <Lozenge variant="info" size="sm">
+                      {entitlements.planName}
+                    </Lozenge>
+                  </div>
+                  <p className="text-sm font-bold text-default mt-0.5">{activeTenant}</p>
                   <p className="text-xs text-muted flex items-center gap-1 mt-0.5">
                     <Lock className="w-3 h-3 text-primary" /> Data isolated to this workspace
                   </p>
+                  {hasDemoData && (
+                    <div className="mt-2 pt-2 border-t border-border/60 flex items-center justify-between gap-1.5">
+                      <Lozenge variant="warning" size="sm">Demo data</Lozenge>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            regenerateDemoData();
+                            setTenantOpen(false);
+                          }}
+                          className="text-[11px] font-semibold text-primary hover:underline"
+                        >
+                          Regenerate
+                        </button>
+                        <span className="text-muted text-[10px]">·</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearDemoData();
+                            setTenantOpen(false);
+                          }}
+                          className="text-[11px] font-semibold text-danger hover:underline"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                <div className="space-y-0.5">
+                <div className="space-y-0.5 max-h-64 overflow-y-auto">
                   {availableTenants.map((t) => {
                     const isSelected = t.name === activeTenant;
+                    const mt = managedTenants.find(
+                      (m) => m.id === t.id || m.name.toLowerCase() === t.name.toLowerCase()
+                    );
+                    const statusColor =
+                      mt?.status === "suspended"
+                        ? "bg-danger"
+                        : mt?.status === "trial"
+                          ? "bg-warning"
+                          : "bg-success";
+                    const planLabel =
+                      mt?.plan === "small"
+                        ? "Small"
+                        : mt?.plan === "mid"
+                          ? "Mid"
+                          : "Enterprise";
                     return (
                       <button
                         key={t.id}
@@ -191,9 +244,17 @@ export function Header({ onOpenMobileSidebar, collapsed }: HeaderProps) {
                           isSelected ? "bg-selected text-primary font-semibold" : "hover:bg-sunken text-default"
                         )}
                       >
-                        <div className="min-w-0 pr-2">
-                          <p className="truncate font-medium">{t.name}</p>
-                          <p className="text-xs font-mono text-muted">{t.domain}</p>
+                        <div className="min-w-0 pr-2 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className={cn("w-2 h-2 rounded-full shrink-0", statusColor)} />
+                            <p className="truncate font-medium">{t.name}</p>
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <p className="text-xs font-mono text-muted truncate">{t.domain}</p>
+                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-sunken border border-border text-muted shrink-0">
+                              {planLabel}
+                            </span>
+                          </div>
                         </div>
                         {isSelected && <Check className="w-4 h-4 text-primary shrink-0" />}
                       </button>

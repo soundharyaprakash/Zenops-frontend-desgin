@@ -1,5 +1,6 @@
 import { Metadata } from "next";
 import { IREConsoleView } from "@/components/cmdb/IREConsoleView";
+import { FeatureGate } from "@/components/cmdb/FeatureGate";
 
 export const metadata: Metadata = {
   title: "ZenOps",
@@ -7,5 +8,9 @@ export const metadata: Metadata = {
 };
 
 export default function IREConsolePage() {
-  return <IREConsoleView />;
+  return (
+    <FeatureGate featureKey="ire.console" featureName="IRE Test Console">
+      <IREConsoleView />
+    </FeatureGate>
+  );
 }

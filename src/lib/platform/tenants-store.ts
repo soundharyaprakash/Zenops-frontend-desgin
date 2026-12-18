@@ -5,6 +5,7 @@ import { safeGetJson, safeSetJson } from "@/lib/storage";
 import { PLAN_CATALOG } from "./plans";
 import { appendPlatformAuditEvent } from "./platform-audit-store";
 import { getPlatformSession } from "./storage";
+import { provisionTenantCmdbWorkspace } from "@/lib/cmdb/tenant-cmdb-store";
 import {
   MOCK_PLATFORM_TENANT_AUDIT_EVENTS,
   MOCK_PLATFORM_TENANTS,
@@ -22,6 +23,7 @@ import type {
 
 export const TENANTS_STORAGE_KEY = "zenops_platform_tenants_v2";
 const TENANTS_SYNC_EVENT = "zenops:platform-tenants-updated";
+export const CMDB_TENANTS_UPDATED_EVENT = "zenops:tenants-updated";
 
 interface PersistedTenantsState {
   tenants: Tenant[];
@@ -56,7 +58,24 @@ function writeStateToStorage(next: PersistedTenantsState) {
   safeSetJson(TENANTS_STORAGE_KEY, next);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(TENANTS_SYNC_EVENT));
+    window.dispatchEvent(new CustomEvent(CMDB_TENANTS_UPDATED_EVENT));
   }
+}
+
+export function listManagedTenants(): Tenant[] {
+  return readStateFromStorage().tenants;
+}
+
+export function getManagedTenantByNameOrId(nameOrId: string): Tenant | undefined {
+  const q = (nameOrId || "").trim().toLowerCase();
+  if (!q) return undefined;
+  return listManagedTenants().find(
+    (t) =>
+      t.id.toLowerCase() === q ||
+      t.name.toLowerCase() === q ||
+      (t.shortName && t.shortName.toLowerCase() === q) ||
+      `${t.subdomain}.zenops.io`.toLowerCase() === q
+  );
 }
 
 function getActorName(): string {
@@ -182,6 +201,15 @@ export function usePlatformTenants() {
         workspaceMode: input.workspaceMode,
       };
 
+      const provisioned = provisionTenantCmdbWorkspace(created);
+      if (provisioned) {
+        const seededCount = provisioned.cis.length;
+        created.ciUsed = seededCount;
+        if (created.usage) {
+          created.usage.ciCount = seededCount;
+        }
+      }
+
       const evt = buildAuditEvent({
         tenantId: created.id,
         tenantName: created.name,
@@ -194,6 +222,12 @@ export function usePlatformTenants() {
         tenants: [created, ...prev.tenants],
         auditEvents: [evt, ...prev.auditEvents],
       }));
+
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent(CMDB_TENANTS_UPDATED_EVENT, { detail: { tenant: created } })
+        );
+      }
 
       appendPlatformAuditEvent({
         module: "tenants",

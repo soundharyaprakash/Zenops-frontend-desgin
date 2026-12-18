@@ -1,5 +1,6 @@
 import { Metadata } from "next";
 import { StagingView } from "@/components/cmdb/StagingView";
+import { FeatureGate } from "@/components/cmdb/FeatureGate";
 
 export const metadata: Metadata = {
   title: "ZenOps",
@@ -7,5 +8,9 @@ export const metadata: Metadata = {
 };
 
 export default function StagingPage() {
-  return <StagingView />;
+  return (
+    <FeatureGate featureKey="ire.staging" featureName="Raw Discovery Staging">
+      <StagingView />
+    </FeatureGate>
+  );
 }

@@ -40,12 +40,15 @@ export function TimezoneClockPopover() {
 
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [mounted, setMounted] = useState(false);
   const [now, setNow] = useState<Date>(() => new Date());
   const [highlightedIndex, setHighlightedIndex] = useState<number>(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Live 1-second clock tick with clean interval disposal
   useEffect(() => {
+    setMounted(true);
+    setNow(new Date());
     const timer = setInterval(() => {
       setNow(new Date());
     }, 1000);
@@ -143,16 +146,20 @@ export function TimezoneClockPopover() {
         <button
           type="button"
           data-testid="breadcrumb-timezone-trigger"
-          title={hoverTooltip}
-          aria-label={`Current time: ${formattedClock} (${utcOffset}). Click to change timezone.`}
+          title={mounted ? hoverTooltip : undefined}
+          aria-label={
+            mounted
+              ? `Current time: ${formattedClock} (${utcOffset}). Click to change timezone.`
+              : "Change display timezone"
+          }
           className="inline-flex items-center gap-1.5 px-2 py-1 rounded-button border border-border/70 bg-surface/80 hover:bg-sunken text-[11px] font-medium text-text-secondary hover:text-default transition-colors focus:outline-none focus:ring-1 focus:ring-primary tabular-nums whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Clock className="w-3 h-3 text-primary shrink-0" />
           <span className="font-mono text-default" suppressHydrationWarning>
-            {formattedClock}
+            {mounted ? formattedClock : "--:--"}
           </span>
           <span className="hidden md:inline text-[10px] font-mono text-muted" suppressHydrationWarning>
-            ({utcOffset})
+            ({mounted ? utcOffset : "UTC"})
           </span>
           <ChevronDown className="w-3 h-3 text-muted shrink-0" />
         </button>

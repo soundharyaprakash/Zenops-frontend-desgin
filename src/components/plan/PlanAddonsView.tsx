@@ -41,6 +41,7 @@ import {
   type CustomerRequestType,
 } from "@/lib/plan/requests-store";
 import { PlanHeroCard } from "./PlanHeroCard";
+import { IncludedFeaturesPanel } from "./IncludedFeaturesPanel";
 import { ComparePlansGrid } from "./ComparePlansGrid";
 import { UpgradePlanModal } from "./UpgradePlanModal";
 import { ContactSalesModal } from "./ContactSalesModal";
@@ -388,45 +389,15 @@ export function PlanAddonsView() {
           </div>
 
           {/* What's Included */}
-          <Card className="p-5 bg-surface border border-border rounded-card shadow-card space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-base font-bold text-default">What&apos;s included</h3>
-                <p className="text-xs text-secondary">
-                  Active capabilities enabled for {activeTenant} on {planConfig.name}.
-                </p>
-              </div>
-              <Lozenge appearance="subtle" variant="success" size="sm">
-                {breakdown.included.length} enabled
-              </Lozenge>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {breakdown.includedByCategory.map((group) => (
-                <div
-                  key={group.category}
-                  className="p-3.5 rounded-card bg-sunken/45 border border-border/70 space-y-2.5"
-                >
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-muted">
-                    {group.category}
-                  </p>
-                  <ul className="space-y-2">
-                    {group.items.map((item) => (
-                      <li key={item.feature.id} className="flex items-start gap-2 text-xs">
-                        <CheckCircle2 className="w-4 h-4 text-success shrink-0 mt-0.5" />
-                        <div>
-                          <p className="font-semibold text-default">{item.feature.name}</p>
-                          <p className="text-[11px] text-muted line-clamp-1">
-                            {item.feature.description}
-                          </p>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </Card>
+          <IncludedFeaturesPanel
+            tenantName={activeTenant}
+            planId={activeTenantPlan}
+            planName={planConfig.name}
+            snapshot={snapshot}
+            entitlements={entitlements}
+            onAddAddon={handleAddAddon}
+            onOpenUpgrade={() => setUpgradeOpen(true)}
+          />
 
           {/* Available as Add-ons */}
           {breakdown.addons.length > 0 && (

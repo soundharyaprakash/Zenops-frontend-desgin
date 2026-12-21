@@ -1,4 +1,4 @@
-import { formatDateTime } from "../../utils";
+import { formatDateTime } from "../timezone/timezone";
 import type {
   CIItem,
   DataQualityTask,
@@ -175,7 +175,11 @@ export function formatNextRunTime(nextRunIso: string, nowMs: number = Date.now()
 // ============================================================================
 // HELPER: FORMAT TIMESTAMP WITH TIMEZONE TOGGLE
 // ============================================================================
-export function formatSourceTimestamp(isoString: string, mode: "UTC" | "Local" = "UTC"): string {
+export function formatSourceTimestamp(
+  isoString: string,
+  mode: "UTC" | "Local" = "UTC",
+  timeZone: string = "UTC"
+): string {
   const d = new Date(isoString);
   if (isNaN(d.getTime())) return "—";
 
@@ -190,7 +194,7 @@ export function formatSourceTimestamp(isoString: string, mode: "UTC" | "Local" =
     return `${year}-${month}-${day} ${hours}:${minutes}:${seconds} UTC`;
   }
 
-  return formatDateTime(isoString);
+  return formatDateTime(isoString, { timeZone });
 }
 
 // ============================================================================

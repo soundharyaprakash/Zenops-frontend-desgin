@@ -1,4 +1,9 @@
 import type { PlatformAuditEvent } from "./platform-audit-store";
+import {
+  addDaysDateOnly,
+  formatDateKeyInTimeZone,
+  formatDayMetaInTimeZone,
+} from "@/lib/timezone/timezone";
 
 export type AuditRangeDays = 7 | 14 | 30;
 export type AuditChartView = "events" | "severity" | "module";
@@ -40,38 +45,14 @@ export interface AuditAnalyticsSummary {
 export function getDayKeyInTimeZone(isoOrDate: string | Date, timeZone: string): string {
   const date = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
   if (Number.isNaN(date.getTime())) return "";
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(date);
-    const y = parts.find((p) => p.type === "year")?.value;
-    const m = parts.find((p) => p.type === "month")?.value;
-    const d = parts.find((p) => p.type === "day")?.value;
-    if (y && m && d) return `${y}-${m}-${d}`;
-  } catch {
-    // fallback to UTC
-  }
-  return date.toISOString().slice(0, 10);
+  return formatDateKeyInTimeZone(date, timeZone);
 }
 
 export function formatDayHeaderInTimeZone(dayKey: string, timeZone: string): string {
   const [y, m, d] = dayKey.split("-").map(Number);
   if (!y || !m || !d) return dayKey;
   const noonUtc = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-  try {
-    return new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    }).format(noonUtc);
-  } catch {
-    return dayKey;
-  }
+  return formatDayMetaInTimeZone(noonUtc, timeZone).fullLabel;
 }
 
 export function computeAuditAnalytics(
@@ -83,31 +64,12 @@ export function computeAuditAnalytics(
   const dayBuckets: AuditDayBucket[] = [];
   const bucketMap = new Map<string, AuditDayBucket>();
 
+  const anchorKey = formatDateKeyInTimeZone(new Date(anchorNowMs), timeZone);
   for (let offset = rangeDays - 1; offset >= 0; offset--) {
-    const date = new Date(anchorNowMs - offset * 86400000);
-    const dayKey = getDayKeyInTimeZone(date, timeZone);
-    let weekdayShort = "";
-    let shortLabel = dayKey.slice(8);
-    let fullLabel = dayKey;
-    try {
-      weekdayShort = new Intl.DateTimeFormat("en-US", {
-        timeZone,
-        weekday: "short",
-      }).format(date);
-      shortLabel = new Intl.DateTimeFormat("en-US", {
-        timeZone,
-        day: "numeric",
-      }).format(date);
-      fullLabel = new Intl.DateTimeFormat("en-US", {
-        timeZone,
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      }).format(date);
-    } catch {
-      // fallback
-    }
+    const dayKey = addDaysDateOnly(anchorKey, -offset);
+    const [y, m, d] = dayKey.split("-").map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    const { weekdayShort, shortLabel, fullLabel } = formatDayMetaInTimeZone(date, timeZone);
 
     const isWeekend = weekdayShort === "Sat" || weekdayShort === "Sun";
     const bucket: AuditDayBucket = {

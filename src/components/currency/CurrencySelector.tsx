@@ -10,6 +10,7 @@ import {
   useDisplayCurrency,
 } from "@/lib/currency/currency-context";
 import { formatFxRateLabel, getGroupedCurrencies } from "@/lib/currency";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 interface CurrencySelectorProps {
   className?: string;
@@ -34,6 +35,7 @@ export function CurrencySelector({
     ratesTable,
     ratesStale,
   } = useDisplayCurrency();
+  const { formatDateTime } = useTimezone();
 
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -56,7 +58,7 @@ export function CurrencySelector({
           type="button"
           data-testid={triggerTestId || (compactTrigger ? "header-currency-trigger" : "currency-selector-trigger")}
           aria-label={`Display currency: ${activeMeta.symbol} ${activeMeta.code} - ${activeMeta.name}`}
-          title={`Display currency: ${activeMeta.symbol} ${activeMeta.code} - ${activeMeta.name}. ${ratesTable.label} as of ${ratesTable.asOf.slice(0, 10)}`}
+          title={`Display currency: ${activeMeta.symbol} ${activeMeta.code} - ${activeMeta.name}. ${ratesTable.label} as of ${formatDateTime(ratesTable.asOf, { style: "date" })}`}
           className={cn(
             "inline-flex items-center gap-1.5 rounded-button border border-border/80 bg-surface hover:bg-sunken text-xs font-semibold text-default transition-colors focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer tabular-nums",
             compactTrigger ? "px-2 py-1.5" : "px-2.5 py-1.5",
@@ -179,7 +181,7 @@ export function CurrencySelector({
 
           <div className="pt-2 mt-1 border-t border-border/70 px-2 flex items-center justify-between gap-2 text-[10px] text-muted">
             <span>
-              {ratesTable.label} &middot; as of {ratesTable.asOf.slice(0, 10)}
+              {ratesTable.label} &middot; as of {formatDateTime(ratesTable.asOf, { style: "date" })}
             </span>
             {ratesStale && (
               <span className="inline-flex items-center gap-1 font-semibold text-warning">

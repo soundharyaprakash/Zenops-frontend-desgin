@@ -23,7 +23,10 @@ export type CopilotIntentId =
   | "inventory_query"
   | "kb_how_to_create_ci"
   | "kb_relationship_types"
-  | "kb_knowledge";
+  | "kb_knowledge"
+  | "plan_overview"
+  | "plan_compare"
+  | "plan_raise_request";
 
 export interface NormalizedCopilotQuery {
   raw: string;
@@ -861,6 +864,91 @@ const INTENT_RULES: IntentRule[] = [
       }
       return bonus;
     },
+  },
+  {
+    id: "plan_overview",
+    label: "What is included in my current plan?",
+    keywords: [
+      ["plan", 4.5],
+      ["plans", 3.5],
+      ["subscription", 4.5],
+      ["tier", 3.5],
+      ["entitlement", 4.5],
+      ["entitlements", 4.5],
+      ["limit", 4],
+      ["limits", 4],
+      ["quota", 4],
+      ["included", 3.5],
+      ["usage", 3],
+      ["addon", 3.5],
+      ["addons", 3.5],
+      ["pricing", 3.5],
+    ],
+    synonyms: [],
+    phrases: [
+      ["current plan", 8.5],
+      ["my plan", 7.5],
+      ["included in my", 8],
+      ["plan limits", 8],
+      ["ci usage", 7],
+      ["ci limit", 7],
+    ],
+    dynamicScore: (_norm, ctx) => (ctx.pageKey === "plan-addons" ? 2.5 : 0),
+  },
+  {
+    id: "plan_compare",
+    label: "Compare Small, Mid-level, and Enterprise plans",
+    keywords: [
+      ["compare", 4],
+      ["upgrade", 3.5],
+      ["small", 2.5],
+      ["mid", 2.5],
+      ["enterprise", 2.5],
+      ["pricing", 3.5],
+      ["price", 3.5],
+      ["addon", 4],
+      ["addons", 4],
+      ["available", 2.5],
+    ],
+    synonyms: [],
+    phrases: [
+      ["compare small", 9],
+      ["compare plans", 8.5],
+      ["what add-ons", 8.5],
+      ["upgrades are available", 8.5],
+      ["add-ons or upgrades", 8.5],
+      ["small vs", 8],
+      ["mid vs", 8],
+    ],
+    dynamicScore: (_norm, ctx) => (ctx.pageKey === "plan-addons" ? 2 : 0),
+  },
+  {
+    id: "plan_raise_request",
+    label: "Request a new feature or plan upgrade",
+    keywords: [
+      ["request", 4.5],
+      ["raise", 4],
+      ["submit", 3.5],
+      ["custom", 3.5],
+      ["customization", 4.5],
+      ["feature", 3.5],
+      ["upgrade", 3.5],
+      ["addon", 3],
+      ["unlock", 3.5],
+    ],
+    synonyms: [],
+    phrases: [
+      ["raise a request", 9.5],
+      ["raise request", 9],
+      ["request a feature", 9.5],
+      ["request feature", 9],
+      ["request a new feature", 10],
+      ["plan upgrade", 8],
+      ["custom development", 9],
+      ["request an add-on", 9],
+      ["request add-on", 9],
+    ],
+    dynamicScore: (_norm, ctx) => (ctx.pageKey === "plan-addons" ? 2.5 : 0),
   },
 ];
 

@@ -24,6 +24,7 @@ export type CopilotPageKey =
   | "settings-trust-score"
   | "roles"
   | "security"
+  | "plan-addons"
   | "auth"
   | "default";
 
@@ -173,6 +174,9 @@ export function resolvePageContext(
   }
   if (pathname.startsWith("/settings/security")) {
     return { pageKey: "security", pageLabel: "Security & Access" };
+  }
+  if (pathname.startsWith("/plan-addons")) {
+    return { pageKey: "plan-addons", pageLabel: "Plan & Add-ons" };
   }
   if (
     pathname === "/login" ||

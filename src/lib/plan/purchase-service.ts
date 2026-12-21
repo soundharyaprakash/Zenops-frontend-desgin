@@ -1,5 +1,6 @@
 import { safeGetJson, safeSetJson } from "@/lib/storage";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
+import { formatDateKeyInTimeZone } from "../timezone/timezone";
 import type { Invoice } from "@/lib/platform/invoice-types";
 import {
   listStoredInvoices,
@@ -81,11 +82,8 @@ export function completePurchase(
 
   if (!invoice) {
     const now = new Date();
-    const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
-      2,
-      "0"
-    )}`;
-    const todayIso = now.toISOString().slice(0, 10);
+    const todayIso = formatDateKeyInTimeZone(now, "UTC");
+    const period = todayIso.slice(0, 7);
     const pricing = buildCheckoutLineItems(
       order,
       ctx.currency,

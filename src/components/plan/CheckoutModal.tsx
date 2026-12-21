@@ -23,8 +23,9 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { useCMDB } from "@/context/cmdb-context";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { formatMoney } from "@/lib/currency";
-import { usePermission } from "@/components/rbac/usePermission";
+import { usePermissionStrict, evaluatePermissionStrict } from "@/lib/rbac/usePermissionStrict";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
+import { AuthService } from "@/services/auth-service";
 import type { Invoice } from "@/lib/platform/invoice-types";
 import {
   buildCheckoutLineItems,
@@ -71,9 +72,9 @@ export function CheckoutModal({
   onSuccessComplete,
   onViewBilling,
 }: CheckoutModalProps) {
-  const { showToast } = useCMDB();
+  const { showToast, session, userRole, activeTenant } = useCMDB();
   const { displayCurrency, convertAmount } = useDisplayCurrency();
-  const { allowed: canPurchase } = usePermission(PERMISSIONS.ROLES_DEFINE);
+  const { allowed: canPurchase } = usePermissionStrict(PERMISSIONS.PLAN_MANAGE);
 
   const [step, setStep] = useState<CheckoutStep>(1);
   const [paymentTab, setPaymentTab] = useState<PaymentTab>("card");
@@ -170,6 +171,28 @@ export function CheckoutModal({
         setPaymentError(check.error || "Select a bank.");
         return;
       }
+    }
+
+    const activeSession = session || AuthService.getSession();
+    const strictDecision = evaluatePermissionStrict(
+      {
+        id: activeSession?.userId || "USR-DEMO",
+        name: activeSession?.name || "Demo User",
+        email: activeSession?.email || "demo@zenops.local",
+        role: userRole || activeSession?.role || "Admin",
+        tenantId,
+        tenantName: activeTenant || tenantName,
+        groups: activeSession?.groups || [],
+        services: activeSession?.services || [],
+      },
+      PERMISSIONS.PLAN_MANAGE,
+      undefined,
+      { audit: false }
+    );
+    if (!canPurchase || !strictDecision.allowed) {
+      setPaymentError("Only a CMDB Administrator can complete plan or add-on purchases.");
+      showToast("error", "Permission required", "Ask your CMDB Administrator to complete this purchase.");
+      return;
     }
 
     submittingRef.current = true;

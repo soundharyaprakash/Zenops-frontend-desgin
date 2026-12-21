@@ -2,6 +2,7 @@ import zendevData from "../../data/tenants/CMP_1001_ZENDEV.json";
 import chooseCyData from "../../data/tenants/CMP_1009_CHOOSECY.json";
 import spaceZenData from "../../data/tenants/CMP_1015_SPACEZEN.json";
 import businessServicesData from "../../data/business-services.json";
+import { formatDateOnly } from "../timezone/timezone";
 import {
   INITIAL_ATTESTATION_CAMPAIGNS,
   INITIAL_CIS,
@@ -861,7 +862,7 @@ export function buildReminderProposal(
   ownerName: string,
   pendingCount: number
 ): ActionProposalCardData {
-  const draftText = `Hi ${ownerName}, friendly reminder to complete attestation for ${pendingCount} pending CI(s) in ${campaign.name} (${campaign.id}) due ${campaign.dueDate.slice(0, 10)}.`;
+  const draftText = `Hi ${ownerName}, friendly reminder to complete attestation for ${pendingCount} pending CI(s) in ${campaign.name} (${campaign.id}) due ${formatDateOnly(campaign.dueDate)}.`;
   return {
     type: "action_proposal",
     proposalId: `act-remind-${campaign.id}-${ownerName.replace(/\s+/g, "_").toLowerCase()}`,

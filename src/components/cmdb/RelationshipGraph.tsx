@@ -83,6 +83,7 @@ import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { useCMDB, detectDependencyCycle, getNormalizedDependencies } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 import {
   computeImpactAnalysis,
   getNodeRelationships,
@@ -193,6 +194,7 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
     isLocationFilterActive,
   } = useLocationFilter();
   const { displayCurrency, formatDisplayMoney, formatExactMoney, convertAmount } = useDisplayCurrency();
+  const { formatDateTime } = useTimezone();
 
   const scopedRelationships = useMemo(
     () =>
@@ -2536,7 +2538,7 @@ export function RelationshipGraph({ initialFocusCiId }: RelationshipGraphProps =
                   <div>
                     <span className="text-[10px] text-text-muted block">Last confirmed</span>
                     <span className="font-mono text-[10px] text-text-default">
-                      {new Date(selectedEdge.lastSeen).toLocaleDateString()}
+                      {formatDateTime(selectedEdge.lastSeen, { style: "date" })}
                     </span>
                   </div>
                 )}

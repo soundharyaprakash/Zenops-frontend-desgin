@@ -21,7 +21,8 @@ import {
 import { CIItem } from "@/types/cmdb";
 import { useCMDB } from "@/context/cmdb-context";
 import { CriticalityBadge, Lozenge } from "@/components/ui/Lozenge";
-import { formatDate, formatDateTime, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 import {
   getLocationDisplayName,
   getLocationFullPath,
@@ -202,6 +203,7 @@ export function CIHoverCard({
   isScrolling = false,
   disabled = false,
 }: CIHoverCardProps) {
+  const { formatDateTime } = useTimezone();
   const [open, setOpen] = useState(false);
   const [isTouchOnly, setIsTouchOnly] = useState(false);
   const lastInputTouchRef = useRef(false);
@@ -365,7 +367,7 @@ export function CIHoverCard({
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] text-text-muted">First Discovered</span>
               <span className="font-mono text-[11px] text-text-secondary">
-                {ci.firstDiscovered ? formatDate(ci.firstDiscovered) : "—"}
+                {ci.firstDiscovered ? formatDateTime(ci.firstDiscovered, { style: "date" }) : "—"}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">

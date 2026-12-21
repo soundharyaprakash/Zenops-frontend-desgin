@@ -86,7 +86,7 @@ export function InvoicesTable({
   onExportSuccess,
 }: InvoicesTableProps) {
   const { formatDisplayMoney } = useDisplayCurrency();
-  const { formatDateTime } = useTimezone();
+  const { formatDateTime, formatDateOnly } = useTimezone();
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | InvoiceStatus>("all");
@@ -425,12 +425,12 @@ export function InvoicesTable({
                     </TableCell>
                     <TableCell className="px-4 py-3 text-xs text-secondary tabular-nums whitespace-nowrap">
                       {inv.issueDate
-                        ? formatDateTime(`${inv.issueDate}T00:00:00Z`, { dateOnly: true })
+                        ? formatDateOnly(inv.issueDate)
                         : "—"}
                     </TableCell>
                     <TableCell className="px-4 py-3 text-xs text-secondary tabular-nums whitespace-nowrap">
                       {inv.dueDate
-                        ? formatDateTime(`${inv.dueDate}T00:00:00Z`, { dateOnly: true })
+                        ? formatDateOnly(inv.dueDate)
                         : "—"}
                     </TableCell>
                     <TableCell className="px-4 py-3 font-mono font-semibold text-default tabular-nums whitespace-nowrap">

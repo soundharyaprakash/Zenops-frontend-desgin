@@ -41,11 +41,13 @@ import {
   type IREStagingQueueItem,
 } from "@/lib/cmdb/stagingQueue";
 import { resolveTenantId } from "@/lib/attestation/selectors";
-import { formatDateTime, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 import { Can } from "@/components/rbac/Can";
 import { PERMISSIONS } from "@/lib/rbac";
 
 export function StagingView() {
+  const { formatDateTime } = useTimezone();
   const router = useRouter();
   const { activeTenant, cis, showToast } = useCMDB();
   const [stagingRecords, setStagingRecords] = useState<StagingDiscoveryRecord[]>([]);

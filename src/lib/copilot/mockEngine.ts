@@ -1,3 +1,4 @@
+import { formatDateTime } from "../timezone/timezone";
 import {
   INITIAL_SUGGESTIONS,
   buildAssignOwnerProposal,
@@ -48,8 +49,12 @@ import { can } from "../rbac/policy";
 import { PERMISSIONS, type PermissionKey } from "../rbac/permissions";
 import { getAllRoles, normalizeRoleKey } from "../rbac/roles";
 import { SOD_RULES } from "../rbac/rules";
+import { getCopilotFeatureState, readCopilotPlanSnapshot } from "./planHelper";
+import { PLAN_CATALOG, PLAN_ORDER } from "../platform/plans";
+import type { TenantPlan } from "../platform/types";
 import type { CIItem } from "../../types/cmdb";
 import type {
+  ActionProposalCardData,
   CopilotContext,
   CopilotEngineResponse,
   RoleCompareCardData,
@@ -73,6 +78,20 @@ export function previewReasoningSteps(
     pageKey: context.pageKey,
   });
   const topId = ranked[0]?.id;
+
+  if (
+    topId === "plan_overview" ||
+    topId === "plan_compare" ||
+    topId === "plan_raise_request"
+  ) {
+    return [
+      `Inspecting ${tenant} active plan & quota`,
+      "Reading feature catalog & add-on availability",
+      topId === "plan_raise_request"
+        ? "Preparing plan/feature request proposal"
+        : "Summarizing limits & entitlements",
+    ];
+  }
 
   if (
     topId === "attestation_summary" ||
@@ -743,7 +762,7 @@ function handleInventoryQueryIntent(
           ? `Found **${staleCIs.length} stale CI(s)** in **${effectiveContext.tenantName}** not verified/discovered in the last 14 days:\n\n` +
             staleCIs
               .slice(0, 5)
-              .map((c) => `- \`${c.id}\` (**${c.name}**) · Last discovered: ${c.lastDiscovered?.slice(0, 10) || "Unknown"}`)
+              .map((c) => `- \`${c.id}\` (**${c.name}**) · Last discovered: ${c.lastDiscovered ? formatDateTime(c.lastDiscovered, { timeZone: "UTC", style: "date" }) : "Unknown"}`)
               .join("\n")
           : `All **${allCis.length} CIs** in **${effectiveContext.tenantName}** have fresh telemetry within the 14-day threshold.`,
       cards: [buildCICard(focusCI), buildTaskListCard(effectiveContext)],
@@ -1218,6 +1237,181 @@ function handleKnowledgeIntent(
   };
 }
 
+function resolveActivePlanId(context: CopilotContext): TenantPlan {
+  if (context.activePlan && PLAN_CATALOG[context.activePlan]) {
+    return context.activePlan;
+  }
+  const lower = (context.tenantName || "").toLowerCase();
+  if (lower.includes("spacezen") || lower.includes("small")) return "small";
+  if (lower.includes("choose") || lower.includes("mid")) return "mid";
+  return "enterprise";
+}
+
+function handlePlanIntent(
+  intentId: "plan_overview" | "plan_compare" | "plan_raise_request",
+  query: string,
+  context: CopilotContext,
+  allCis: CIItem[]
+): CopilotEngineResponse {
+  const snapshot = readCopilotPlanSnapshot();
+  const planId = resolveActivePlanId(context);
+  const planMeta = PLAN_CATALOG[planId];
+  const planConfig = snapshot.plans[planId];
+  const monthlyUsd = planConfig?.priceMonthlyUsd ?? (planId === "small" ? 49 : planId === "mid" ? 199 : 799);
+  const annualUsd = planConfig?.priceAnnualUsd ?? monthlyUsd * 12;
+  const ciLimit = planConfig?.ciLimit ?? planMeta.defaultCiLimit;
+  const ciLimitLabel = planId === "enterprise" ? "25,000+" : ciLimit.toLocaleString();
+  const maxUsers = planConfig?.userLimit ?? (planId === "small" ? 15 : planId === "mid" ? 75 : 2000);
+  const maxConnNum = planConfig?.maxConnectors ?? (planId === "small" ? 2 : planId === "mid" ? 10 : 999);
+  const maxConnectors = maxConnNum >= 999 ? "Unlimited" : String(maxConnNum);
+  const topologyHops = planConfig?.topologyHops ?? (planId === "small" ? 1 : planId === "mid" ? 3 : 5);
+  const retentionDays = planConfig?.auditRetentionDays ?? (planId === "small" ? 90 : planId === "mid" ? 365 : 2555);
+
+  const includedFeatures = snapshot.features.filter(
+    (f) => getCopilotFeatureState(snapshot, f, planId) === "on"
+  );
+  const addonFeatures = snapshot.features.filter(
+    (f) => getCopilotFeatureState(snapshot, f, planId) === "addon"
+  );
+  const lockedFeatures = snapshot.features.filter(
+    (f) => getCopilotFeatureState(snapshot, f, planId) === "off"
+  );
+
+  if (intentId === "plan_overview") {
+    const sampleIncluded = includedFeatures
+      .slice(0, 6)
+      .map((f) => `• **${f.name}** (${f.category})`)
+      .join("\n");
+
+    return {
+      text:
+        `**${context.tenantName}** is currently on the **${planMeta.name}** plan (**$${monthlyUsd}/mo** · $${annualUsd}/yr).\n\n` +
+        `**Usage & Plan Limits:**\n` +
+        `• **CIs Managed:** ${allCis.length} / ${ciLimitLabel}\n` +
+        `• **Users:** up to ${maxUsers.toLocaleString()} · **Connectors:** ${maxConnectors}\n` +
+        `• **Topology Depth:** ${topologyHops} hop(s) · **Audit Retention:** ${retentionDays} days\n` +
+        `• **Capabilities:** ${includedFeatures.length} included, ${addonFeatures.length} add-on ($39/mo each), ${lockedFeatures.length} higher-tier\n\n` +
+        `**Key Included Features:**\n${sampleIncluded}`,
+      cards: [],
+      followUps: [
+        "Compare Small, Mid-level, and Enterprise plans",
+        "What add-ons or upgrades are available?",
+        "Request a new feature or plan upgrade",
+      ],
+    };
+  }
+
+  if (intentId === "plan_compare") {
+    const rows = PLAN_ORDER.map((id) => {
+      const m = PLAN_CATALOG[id];
+      const cfg = snapshot.plans[id];
+      const p = cfg?.priceMonthlyUsd ?? (id === "small" ? 49 : id === "mid" ? 199 : 799);
+      const ci = id === "enterprise" ? "25,000+" : (cfg?.ciLimit ?? m.defaultCiLimit).toLocaleString();
+      const users = (cfg?.userLimit ?? (id === "small" ? 15 : id === "mid" ? 75 : 2000)).toLocaleString();
+      const connVal = cfg?.maxConnectors ?? (id === "small" ? 2 : id === "mid" ? 10 : 999);
+      const conn = connVal >= 999 ? "Unlimited" : String(connVal);
+      const hops = cfg?.topologyHops ?? (id === "small" ? 1 : id === "mid" ? 3 : 5);
+      const tag = id === planId ? " **(Current)**" : "";
+      return `• **${m.name}**${tag}: **$${p}/mo** · ${ci} CIs · ${users} users · ${conn} connectors · ${hops} hop(s)`;
+    }).join("\n");
+
+    const upgradeNote =
+      addonFeatures.length > 0 || lockedFeatures.length > 0
+        ? `\n\n**Available for ${context.tenantName}:**\n` +
+          (addonFeatures.length > 0
+            ? `• **Add-ons ($39/mo each):** ${addonFeatures.map((f) => f.name).join(", ")}\n`
+            : "") +
+          (lockedFeatures.length > 0
+            ? `• **Unlocked in higher plans:** ${lockedFeatures.map((f) => f.name).join(", ")}`
+            : "")
+        : `\n\nAll **${snapshot.features.length}** platform capabilities are already included in **${planMeta.name}**.`;
+
+    return {
+      text: `**ZenOps Plan Comparison:**\n${rows}${upgradeNote}`,
+      cards: [],
+      followUps: [
+        "What is included in my current plan?",
+        "Request a new feature or plan upgrade",
+      ],
+    };
+  }
+
+  // plan_raise_request
+  const qLower = query.toLowerCase();
+  const matchedFeature = snapshot.features.find(
+    (f) =>
+      qLower.includes(f.name.toLowerCase()) ||
+      qLower.includes(f.id.toLowerCase())
+  );
+  const targetPlan: TenantPlan | undefined = qLower.includes("enterprise")
+    ? "enterprise"
+    : qLower.includes("mid")
+    ? "mid"
+    : undefined;
+
+  const isUpgrade = Boolean(targetPlan && targetPlan !== planId) || qLower.includes("upgrade");
+  const isCustom = qLower.includes("custom");
+  const requestType: "add_feature" | "upgrade_plan" | "custom_development" = isCustom
+    ? "custom_development"
+    : isUpgrade
+    ? "upgrade_plan"
+    : "add_feature";
+
+  const resolvedTargetPlan: TenantPlan | undefined =
+    requestType === "upgrade_plan"
+      ? targetPlan || (planId === "small" ? "mid" : "enterprise")
+      : undefined;
+
+  const requestTitle = matchedFeature
+    ? `Enable ${matchedFeature.name}`
+    : requestType === "upgrade_plan" && resolvedTargetPlan
+    ? `Upgrade workspace to ${PLAN_CATALOG[resolvedTargetPlan].name}`
+    : requestType === "custom_development"
+    ? "Custom capability / integration request"
+    : "Feature & plan enhancement request";
+
+  const requestMessage = `Submitted via ZenOps Copilot for ${context.tenantName} (current plan: ${planMeta.name}). User prompt: "${query}"`;
+
+  const proposalCard: ActionProposalCardData = {
+    type: "action_proposal",
+    proposalId: `plan-req-${Date.now()}`,
+    actionKind: "submit_plan_request",
+    title: requestTitle,
+    description:
+      "Submits an official request to ZenOps Platform Admin (visible in Plan & Add-ons → Requests and Platform Support).",
+    fieldLabel: "Plan Request",
+    beforeValue: `Current: ${planMeta.name}`,
+    afterValue:
+      requestType === "upgrade_plan" && resolvedTargetPlan
+        ? `Upgrade → ${PLAN_CATALOG[resolvedTargetPlan].name}`
+        : matchedFeature
+        ? `Add Feature → ${matchedFeature.name}`
+        : `Submit ${requestType.replace(/_/g, " ")}`,
+    targetId: context.tenantId || resolveTenantId(context.tenantName),
+    targetName: context.tenantName,
+    status: "pending",
+    payload: {
+      requestType,
+      featureKey: matchedFeature?.id,
+      targetPlan: resolvedTargetPlan,
+      requestTitle,
+      requestMessage,
+      requestPriority: qLower.includes("urgent") ? "urgent" : "normal",
+    },
+  };
+
+  return {
+    text:
+      `I've prepared a **${requestType.replace(/_/g, " ")}** request for **${context.tenantName}**.\n\n` +
+      `Review the details below and click **Submit Request** (requires **CMDB Administrator** access) to send it to the Platform Admin team.`,
+    cards: [proposalCard],
+    followUps: [
+      "What is included in my current plan?",
+      "Compare Small, Mid-level, and Enterprise plans",
+    ],
+  };
+}
+
 function routeCopilotResponse(
   userText: string,
   context: CopilotContext,
@@ -1385,6 +1579,11 @@ function routeCopilotResponse(
     case "kb_relationship_types":
     case "kb_knowledge":
       res = handleKnowledgeIntent(topMatch.kbId, effectiveContext, targetCI, allCis);
+      break;
+    case "plan_overview":
+    case "plan_compare":
+    case "plan_raise_request":
+      res = handlePlanIntent(topMatch.id, query, effectiveContext, allCis);
       break;
   }
 

@@ -1,5 +1,7 @@
 import { safeGetJson, safeSetJson, safeRemoveItem } from "@/lib/storage";
 
+export const PLATFORM_SESSION_COOKIE_NAME = "zenops_platform_session";
+
 export const PLATFORM_STORAGE_KEYS = {
   SESSION: "zenops_platform_session",
   SIDEBAR_COLLAPSED: "zenops_platform_sidebar_collapsed",
@@ -31,6 +33,9 @@ export function setPlatformSession(session: PlatformAdminSession): boolean {
 }
 
 export function clearPlatformSession(): boolean {
+  if (typeof document !== "undefined") {
+    document.cookie = `${PLATFORM_SESSION_COOKIE_NAME}=; path=/; max-age=0; SameSite=Lax`;
+  }
   return safeRemoveItem(PLATFORM_STORAGE_KEYS.SESSION);
 }
 

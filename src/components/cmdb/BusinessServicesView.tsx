@@ -3,6 +3,8 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 import * as Popover from "@radix-ui/react-popover";
 import {
   Boxes,
@@ -120,6 +122,7 @@ export function BusinessServicesView() {
     ratesTable,
     ratesStale,
   } = useDisplayCurrency();
+  const { timezone, formatDateTime } = useTimezone();
 
   // Single source of truth: canonical service records scoped by global location filter
   const allServices = useMemo(() => {
@@ -347,7 +350,7 @@ export function BusinessServicesView() {
     setValValidFrom(
       selectedServiceForModal.revenueRisk.validFrom !== "-"
         ? selectedServiceForModal.revenueRisk.validFrom
-        : new Date().toISOString().split("T")[0]
+        : formatDateKeyInTimeZone(new Date(), timezone)
     );
     setValRto(
       selectedServiceForModal.rtoMinutes !== null ? String(selectedServiceForModal.rtoMinutes) : ""
@@ -357,7 +360,7 @@ export function BusinessServicesView() {
     );
     setEditingValuation(false);
     setValError(null);
-  }, [selectedServiceForModal]);
+  }, [selectedServiceForModal, timezone]);
 
   const handleRequestRevenueFromOwner = (svc: ServiceRecord) => {
     showToast(
@@ -396,9 +399,9 @@ export function BusinessServicesView() {
         currency: valCurrency,
         revenueCurrency: valCurrency,
         revenueSource: valSource,
-        revenueValidFrom: valValidFrom || new Date().toISOString().split("T")[0],
+        revenueValidFrom: valValidFrom || formatDateKeyInTimeZone(new Date(), timezone),
         revenueDeclaredBy: session?.name || svc.businessOwner.name,
-        revenueDeclaredAt: new Date().toISOString().split("T")[0],
+        revenueDeclaredAt: formatDateKeyInTimeZone(new Date(), timezone),
         rtoMinutes: parsedRto,
         rpoMinutes: parsedRpo,
       },
@@ -803,7 +806,7 @@ export function BusinessServicesView() {
       anchor.href = url;
       anchor.setAttribute(
         "download",
-        `zenops-services-${activeTenant.toLowerCase().replace(/\s+/g, "-")}-${new Date().toISOString().split("T")[0]}.csv`
+        `zenops-services-${activeTenant.toLowerCase().replace(/\s+/g, "-")}-${formatDateKeyInTimeZone(new Date(), timezone)}.csv`
       );
       document.body.appendChild(anchor);
       anchor.click();
@@ -924,7 +927,7 @@ export function BusinessServicesView() {
               </Lozenge>
             </div>
             <p className="text-[11px] text-text-muted">
-              {ratesTable.label} &middot; {ratesTable.asOf.slice(0, 10)}
+              {ratesTable.label} &middot; {formatDateTime(ratesTable.asOf, { style: "date" })}
             </p>
           </Card>
         </div>
@@ -1060,7 +1063,7 @@ export function BusinessServicesView() {
                 </span>
                 <p className="text-[10px] text-text-muted flex items-center gap-1 flex-wrap">
                   <span>
-                    {ratesTable.label} &middot; {ratesTable.asOf.slice(0, 10)}
+                    {ratesTable.label} &middot; {formatDateTime(ratesTable.asOf, { style: "date" })}
                   </span>
                   {ratesStale && (
                     <Lozenge appearance="subtle" variant="warning" size="xs">
@@ -1935,7 +1938,7 @@ export function BusinessServicesView() {
                     {/* Score as of timestamp & Target Status + Inspect */}
                     <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted border-t border-border/40">
                       <span className="whitespace-nowrap font-mono">
-                        Score as of: {svc.scoreAsOf.slice(0, 10)}
+                        Score as of: {formatDateTime(svc.scoreAsOf, { style: "date" })}
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
                         <Lozenge
@@ -2152,7 +2155,7 @@ export function BusinessServicesView() {
                         <span>&bull;</span>
                         <span>Changes: <strong className="text-text-default font-mono">{svc.liveContext.upcomingChanges}</strong></span>
                         <span>&bull;</span>
-                        <span>Attested: <strong className="text-text-default font-mono">{svc.liveContext.lastAttestationDate}</strong></span>
+                        <span>Attested: <strong className="text-text-default font-mono">{formatDateTime(svc.liveContext.lastAttestationDate, { style: "date" })}</strong></span>
                       </div>
 
                       {/* 8-Point Score Trendline SVG Sparkline */}
@@ -2503,7 +2506,7 @@ export function BusinessServicesView() {
                                       </Lozenge>
                                     </div>
                                     <div className="flex items-center gap-1.5 text-[10px] text-text-muted">
-                                      <span className="font-mono">{svc.scoreAsOf.slice(0, 10)}</span>
+                                      <span className="font-mono">{formatDateTime(svc.scoreAsOf, { style: "date" })}</span>
                                       {!visibleColumns.targetStatus && (
                                         <span
                                           className={cn(
@@ -2950,7 +2953,7 @@ export function BusinessServicesView() {
                         <strong className="text-text-default">
                           {selectedServiceForModal.revenueRisk.declaredBy}
                         </strong>{" "}
-                        on <span className="font-mono">{selectedServiceForModal.revenueRisk.declaredAt}</span>
+                        on <span className="font-mono">{formatDateTime(selectedServiceForModal.revenueRisk.declaredAt, { style: "date" })}</span>
                       </span>
                       <Lozenge appearance="subtle" variant={conf.variant} size="xs">
                         {conf.label}

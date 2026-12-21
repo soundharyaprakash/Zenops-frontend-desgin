@@ -34,7 +34,7 @@ export default function PlatformBillingPage() {
 
   useEffect(() => {
     const now = new Date();
-    setRefDate({ year: now.getFullYear(), month: now.getMonth() });
+    setRefDate({ year: now.getUTCFullYear(), month: now.getUTCMonth() });
   }, []);
 
   const hydrated = tenantsHydrated && plansHydrated;

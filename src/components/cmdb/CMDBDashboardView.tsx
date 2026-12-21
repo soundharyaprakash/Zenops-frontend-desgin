@@ -50,7 +50,8 @@ import { useCMDB } from "@/context/cmdb-context";
 import { formatLifecycleStatus } from "@/lib/constants";
 import { useLocationFilter } from "@/lib/location/location-context";
 import { getLocationDisplayName } from "@/lib/cmdb/locations";
-import { formatDateTime } from "@/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { getDashboardMetrics, HEALTH_BANDS, TRUST_TARGET } from "@/lib/dashboard/metrics";
@@ -61,6 +62,7 @@ import {
 } from "@/lib/cmdb-metrics";
 
 export function CMDBDashboardView() {
+  const { timezone, formatDateTime } = useTimezone();
   const router = useRouter();
   const taskQueueMetrics = useMemo(() => getTaskQueueMetrics(), []);
   const {
@@ -205,7 +207,7 @@ export function CMDBDashboardView() {
         downloadAnchor.href = url;
         downloadAnchor.setAttribute(
           "download",
-          `zenops-cmdb-${activeTenant.toLowerCase().replace(/\s+/g, "-")}-${new Date().toISOString().split("T")[0]}.csv`
+          `zenops-cmdb-${activeTenant.toLowerCase().replace(/\s+/g, "-")}-${formatDateKeyInTimeZone(new Date(), timezone)}.csv`
         );
         document.body.appendChild(downloadAnchor);
         downloadAnchor.click();

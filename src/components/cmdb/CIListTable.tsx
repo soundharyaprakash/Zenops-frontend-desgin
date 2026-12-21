@@ -24,7 +24,8 @@ import { CIItem } from "@/types/cmdb";
 import { Lozenge, OperationalBadge, CriticalityBadge, TrustScoreBadge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
-import { formatDate } from "@/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 import { useCMDB } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
 import { cn } from "@/lib/utils";
@@ -68,6 +69,7 @@ export function CIListTable({
   const router = useRouter();
   const { userRole, showToast, updateCI, bulkUpdateCILocation, activeTenant } = useCMDB();
   const { locationsById } = useLocationFilter();
+  const { timezone, formatDateTime } = useTimezone();
 
   const [isScrolling, setIsScrolling] = useState(false);
   const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -240,7 +242,7 @@ export function CIListTable({
     const url = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement("a");
     downloadAnchor.setAttribute("href", url);
-    downloadAnchor.setAttribute("download", `zenops-bulk-cis-${new Date().toISOString().split("T")[0]}.csv`);
+    downloadAnchor.setAttribute("download", `zenops-bulk-cis-${formatDateKeyInTimeZone(new Date(), timezone)}.csv`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
@@ -760,7 +762,7 @@ export function CIListTable({
                       {/* 11. Last Discovered */}
                       {visibleColumns.lastDiscovered && (
                         <td className="py-2.5 px-3.5 whitespace-nowrap font-mono text-xs text-text-muted">
-                          {formatDate(ci.lastDiscovered)}
+                          {formatDateTime(ci.lastDiscovered, { style: "date" })}
                         </td>
                       )}
 

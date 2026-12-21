@@ -32,6 +32,8 @@ import {
 } from "@/lib/cmdb/stagingQueue";
 import { cn } from "@/lib/utils";
 import { resolveTenantId } from "@/lib/attestation/selectors";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 
 const SAMPLE_PAYLOAD_EC2: IREPayload = {
   source: "AWS CloudTrail",
@@ -71,6 +73,7 @@ const SAMPLE_PAYLOAD_K8S: IREPayload = {
 
 export function IREConsoleView() {
   const { activeTenant, cis, updateCI, addCI, showToast } = useCMDB();
+  const { timezone } = useTimezone();
   const activeTenantId = resolveTenantId(activeTenant);
   const [queuedItems, setQueuedItems] = useState<IREStagingQueueItem[]>([]);
   const [targetEnvironment, setTargetEnvironment] = useState<Environment>("Production");
@@ -185,7 +188,7 @@ export function IREConsoleView() {
                     assetTag: `AT-${Date.now().toString().slice(-5)}`,
                     locationId: null,
                     costCenter: "CC-CORE-01",
-                    installDate: nowIso.slice(0, 10),
+                    installDate: formatDateKeyInTimeZone(new Date(), timezone),
                     warrantyEnd: "2028-12-31",
                     dataClassification: "Internal",
                     complianceFlags: [],

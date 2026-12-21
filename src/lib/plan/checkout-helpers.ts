@@ -148,8 +148,8 @@ export function validateCardPayment(input: {
     return { valid: false, error: "Expiry month must be between 01 and 12." };
   }
   const now = new Date();
-  const curYear = now.getFullYear();
-  const curMonth = now.getMonth() + 1;
+  const curYear = now.getUTCFullYear();
+  const curMonth = now.getUTCMonth() + 1;
   if (expYear < curYear || (expYear === curYear && expMonth < curMonth)) {
     return { valid: false, error: "Card expiry date cannot be in the past." };
   }

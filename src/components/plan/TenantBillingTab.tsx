@@ -30,7 +30,7 @@ interface TenantBillingTabProps {
 }
 
 export function TenantBillingTab({ tenantId, tenantName }: TenantBillingTabProps) {
-  const { formatDateTime } = useTimezone();
+  const { formatDateOnly } = useTimezone();
   const [tenantInvoices, setTenantInvoices] = useState<Invoice[]>([]);
 
   useEffect(() => {
@@ -98,9 +98,7 @@ export function TenantBillingTab({ tenantId, tenantName }: TenantBillingTabProps
                 </TableCell>
                 <TableCell className="font-mono text-secondary">{inv.period}</TableCell>
                 <TableCell className="text-xs text-secondary tabular-nums">
-                  {inv.issueDate
-                    ? formatDateTime(`${inv.issueDate}T00:00:00Z`, { dateOnly: true })
-                    : "—"}
+                  {inv.issueDate ? formatDateOnly(inv.issueDate) : "—"}
                 </TableCell>
                 <TableCell className="text-xs text-secondary">
                   {Array.isArray(inv.lineItems) ? inv.lineItems.length : 0}

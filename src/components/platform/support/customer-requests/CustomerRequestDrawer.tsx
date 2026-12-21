@@ -21,6 +21,7 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/ui/Modal";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { useTimezone } from "@/lib/timezone/timezone-context";
+import { addDaysDateOnly, formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 import { useCMDB } from "@/context/cmdb-context";
 import { resolveTenantDisplay } from "@/lib/platform/tenant-resolve";
 import type { Tenant } from "@/lib/platform/types";
@@ -51,7 +52,7 @@ export function CustomerRequestDrawer({
   onDecline,
 }: CustomerRequestDrawerProps) {
   const { formatDisplayMoney } = useDisplayCurrency();
-  const { formatDateTime } = useTimezone();
+  const { timezone, formatDateTime } = useTimezone();
   const { showToast } = useCMDB();
 
   const [reviewNote, setReviewNote] = useState("");
@@ -74,7 +75,7 @@ export function CustomerRequestDrawer({
     setQuoteBilling(request.quote?.billing || "monthly");
     setQuoteValidUntil(
       request.quote?.validUntil ||
-        new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)
+        addDaysDateOnly(formatDateKeyInTimeZone(new Date(), timezone), 14)
     );
     setQuoteNote(request.quote?.note || "");
     setFreeNote("");
@@ -82,7 +83,7 @@ export function CustomerRequestDrawer({
     setWithdrawNote("");
     setError(null);
     setConfirmMode(null);
-  }, [request]);
+  }, [request, timezone]);
 
   if (!request) return null;
 
@@ -91,7 +92,7 @@ export function CustomerRequestDrawer({
   const matchedTenant = tenants.find((t) => t.id === tenantInfo.id);
   const numericAmount = Math.max(0, Number(quoteAmountUsd) || 0);
   const previewMoney = formatDisplayMoney(numericAmount, "USD");
-  const expired = request.status === "quoted" && isQuoteExpired(request.quote);
+  const expired = request.status === "quoted" && isQuoteExpired(request.quote, "UTC");
 
   const handleConfirm = () => {
     setError(null);

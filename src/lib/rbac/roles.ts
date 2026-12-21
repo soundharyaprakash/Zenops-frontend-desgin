@@ -7,6 +7,7 @@
 
 import { PERMISSIONS, PermissionKey } from "./permissions";
 import { ScopeRule, SCOPE_POLICIES } from "./scope";
+import { endOfDateInTimeZoneMs } from "../timezone/timezone";
 import { safeGetJson, safeSetJson } from "../storage";
 
 export interface RoleDefinition {
@@ -102,6 +103,7 @@ export const SYSTEM_ROLES: Record<string, RoleDefinition> = {
       PERMISSIONS.ATTESTATION_VIEW,
       PERMISSIONS.LOCATION_VIEW,
       PERMISSIONS.LOCATION_MANAGE,
+      PERMISSIONS.PLAN_MANAGE,
       // CRITICAL: NEVER task.approve or attestation.approve or ci.attest to enforce SoD!
     ],
     scopeRule: SCOPE_POLICIES.WHOLE_TENANT,
@@ -499,11 +501,15 @@ export function assertRoleEditable(roleKey: string): void {
   }
 }
 
-export function isRoleReviewOverdue(role: Pick<RoleDefinition, "nextReviewDue" | "isOverdue">, nowMs = Date.now()): boolean {
+export function isRoleReviewOverdue(
+  role: Pick<RoleDefinition, "nextReviewDue" | "isOverdue">,
+  nowMs = Date.now(),
+  orgTimeZone: string = "UTC"
+): boolean {
   if (role.isOverdue) return true;
   if (!role.nextReviewDue) return false;
-  const due = new Date(role.nextReviewDue).getTime();
-  return !Number.isNaN(due) && due < nowMs;
+  const due = endOfDateInTimeZoneMs(role.nextReviewDue, orgTimeZone);
+  return due !== Number.MAX_SAFE_INTEGER && nowMs > due;
 }
 
 export function findLegacyEditorUsers<T extends { role?: string; roles?: string[]; roleKey?: string }>(users: T[]): T[] {

@@ -30,6 +30,7 @@ import {
   normalizePersonName,
 } from "@/lib/attestation/selectors";
 import { COMMON_OWNERS } from "@/lib/constants";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 import { AttestationCampaign, AttestationItem, Outcome } from "@/types/cmdb";
 import { cn } from "@/lib/utils";
 
@@ -74,6 +75,8 @@ export function AdminWorkspaceModal({
   onOpenCloseDialog,
   onOpenCancelDialog,
 }: AdminWorkspaceModalProps) {
+  const { tenantDefaultTimezone } = useTimezone();
+  const orgTimeZone = tenantDefaultTimezone || "UTC";
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("All");
   const [outcomeFilter, setOutcomeFilter] = useState<string>("All");
@@ -146,7 +149,7 @@ export function AdminWorkspaceModal({
 
   const effStatus = computeEffectiveCampaignStatus(campaign);
   const isEditableCampaign = effStatus === "Active" || effStatus === "Closing";
-  const graceInfo = getGracePeriodInfo(campaign);
+  const graceInfo = getGracePeriodInfo(campaign, new Date(), orgTimeZone);
   const escalationCandidates = computeEscalationCandidates(campaign);
   const actionableEscalations = getActionableEscalationCandidates(campaign);
   const allEscalatedRecently =

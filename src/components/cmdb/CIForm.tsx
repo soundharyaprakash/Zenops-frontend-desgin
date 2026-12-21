@@ -3,6 +3,8 @@
 import React, { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 import {
   Save,
   FileText,
@@ -68,6 +70,7 @@ interface CIFormProps {
 export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
   const router = useRouter();
   const { addCI, updateCI, showToast, activeTenant, canEdit, userRole } = useCMDB();
+  const { timezone } = useTimezone();
   const isServiceOwnerOnly = normalizeRoleKey(String(userRole || "")) === "service_owner";
   const isFieldLocked = (fieldName: string) =>
     isEdit && isServiceOwnerOnly && !SERVICE_OWNER_EDITABLE_FIELDS.includes(fieldName);
@@ -122,7 +125,7 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
     initialCI?.revenueSource || "Declared by owner"
   );
   const [revenueValidFrom, setRevenueValidFrom] = useState<string>(
-    initialCI?.revenueValidFrom || new Date().toISOString().split("T")[0]
+    initialCI?.revenueValidFrom || formatDateKeyInTimeZone(new Date(), timezone)
   );
   const [rtoMinutesInput, setRtoMinutesInput] = useState<string>(
     initialCI?.rtoMinutes !== undefined ? String(initialCI.rtoMinutes) : ""
@@ -132,7 +135,7 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
   );
   const [poNumber, setPoNumber] = useState(initialCI?.po_number || "PO-99201");
   const [installDate, setInstallDate] = useState(
-    initialCI?.installDate || new Date().toISOString().split("T")[0]
+    initialCI?.installDate || formatDateKeyInTimeZone(new Date(), timezone)
   );
   const [warrantyEnd, setWarrantyEnd] = useState(initialCI?.warrantyEnd || "2028-12-31");
 
@@ -313,7 +316,7 @@ export function CIForm({ initialCI, isEdit = false }: CIFormProps) {
           : undefined,
       revenueDeclaredAt:
         ciClass === "Business Service" || ciClass === "Service Offering"
-          ? new Date().toISOString().split("T")[0]
+          ? formatDateKeyInTimeZone(new Date(), timezone)
           : undefined,
       rtoMinutes:
         (ciClass === "Business Service" || ciClass === "Service Offering") &&

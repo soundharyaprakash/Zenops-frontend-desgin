@@ -14,6 +14,8 @@ import { useCMDB } from "@/context/cmdb-context";
 import { previewReasoningSteps, respond } from "@/lib/copilot/mockEngine";
 import { computePageInsights, type CopilotInsight } from "@/lib/copilot/insights";
 import { resolvePageContext } from "@/lib/copilot/pageContext";
+import { resolveTenantId } from "@/lib/attestation/selectors";
+import { submitCustomerRequest } from "@/lib/plan/requests-store";
 import type {
   ActionProposalCardData,
   CopilotContext,
@@ -57,6 +59,7 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
     dataQualityTasks,
     attestationCampaigns,
     activeTenant,
+    activeTenantPlan,
     userRole,
     session,
     getCIById,
@@ -111,6 +114,8 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
   const currentContext: CopilotContext = useMemo(
     () => ({
       tenantName: activeTenant,
+      tenantId: resolveTenantId(activeTenant),
+      activePlan: activeTenantPlan,
       userRole,
       userName: session?.name,
       userEmail: session?.email,
@@ -129,6 +134,7 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       activeTenant,
+      activeTenantPlan,
       userRole,
       session?.name,
       session?.email,
@@ -435,10 +441,36 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
             },
           }
         );
+        return;
+      }
+
+      if (card.actionKind === "submit_plan_request") {
+        const created = submitCustomerRequest({
+          tenantId: resolveTenantId(activeTenant) || card.targetId,
+          tenantName: activeTenant,
+          type: card.payload.requestType || "add_feature",
+          featureKey: card.payload.featureKey,
+          targetPlan: card.payload.targetPlan,
+          title: card.payload.requestTitle || card.title,
+          message: card.payload.requestMessage || card.description || card.title,
+          priority: card.payload.requestPriority || "normal",
+          contactName: session?.name || "Customer Admin",
+          contactEmail: session?.email || "admin@zenops.io",
+          actor,
+        });
+        setProposalCardStatus(messageId, card.proposalId, "applied");
+        showToast(
+          "success",
+          `Request ${created.id} submitted`,
+          `Sent "${created.title}" to Platform Admin. View it in Plan & Add-ons → Requests.`
+        );
+        return;
       }
     },
     [
+      activeTenant,
       session?.name,
+      session?.email,
       updateCI,
       createCopilotDQTask,
       removeCopilotDQTask,

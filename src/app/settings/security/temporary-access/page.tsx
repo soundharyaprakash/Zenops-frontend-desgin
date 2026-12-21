@@ -15,8 +15,10 @@ import {
   PERMISSIONS,
 } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 export default function TemporaryAccessPage() {
+  const { formatDateTime } = useTimezone();
   const [exceptions, setExceptions] = useState<TemporaryAccessException[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -161,8 +163,8 @@ export default function TemporaryAccessPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="text-[11px] font-mono">
-                        <p className="text-default">Expires: {new Date(exc.endDate).toLocaleString()}</p>
-                        <p className="text-muted text-[10px]">Granted: {new Date(exc.startDate).toLocaleDateString()}</p>
+                        <p className="text-default">Expires: {formatDateTime(exc.endDate)}</p>
+                        <p className="text-muted text-[10px]">Granted: {formatDateTime(exc.startDate, { style: "date" })}</p>
                       </div>
                     </td>
                     <td className="px-4 py-3 text-secondary text-[11px]">

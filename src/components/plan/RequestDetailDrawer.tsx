@@ -18,8 +18,10 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/ui/Modal";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { useTimezone } from "@/lib/timezone/timezone-context";
-import { usePermission } from "@/components/rbac/usePermission";
+import { addDaysDateOnly, formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
+import { usePermissionStrict } from "@/lib/rbac/usePermissionStrict";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
+import { AskAdminButton } from "./AskAdminButton";
 import { useCMDB } from "@/context/cmdb-context";
 import {
   isQuoteExpired,
@@ -76,9 +78,9 @@ export function RequestDetailDrawer({
   onSimulateAdminStatus,
 }: RequestDetailDrawerProps) {
   const { formatDisplayMoney } = useDisplayCurrency();
-  const { formatDateTime } = useTimezone();
+  const { timezone, tenantDefaultTimezone, formatDateTime } = useTimezone();
   const { showToast } = useCMDB();
-  const { allowed: canPay } = usePermission(PERMISSIONS.ROLES_DEFINE);
+  const { allowed: canPay } = usePermissionStrict(PERMISSIONS.PLAN_MANAGE);
 
   const [confirmAction, setConfirmAction] = useState<"cancel" | "decline" | null>(null);
   const [simQuoteAmount, setSimQuoteAmount] = useState("99");
@@ -92,7 +94,7 @@ export function RequestDetailDrawer({
 
   const badge = getRequestStatusBadge(request.status);
   const isDevMode = process.env.NODE_ENV !== "production";
-  const quoteExpired = request.status === "quoted" && isQuoteExpired(request.quote);
+  const quoteExpired = request.status === "quoted" && isQuoteExpired(request.quote, tenantDefaultTimezone || "UTC");
 
   const handleConfirm = () => {
     if (confirmAction === "cancel") {
@@ -231,10 +233,7 @@ export function RequestDetailDrawer({
                       Accept and pay
                     </Button>
                   ) : (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-warning">
-                      <Lock className="w-3.5 h-3.5" />
-                      Ask your admin to accept &amp; pay
-                    </span>
+                    <AskAdminButton />
                   )}
 
                   <Button
@@ -282,7 +281,7 @@ export function RequestDetailDrawer({
                   Activate now
                 </Button>
               ) : (
-                <span className="text-xs font-semibold text-warning">Ask your admin</span>
+                <AskAdminButton />
               )}
             </div>
           )}
@@ -344,9 +343,10 @@ export function RequestDetailDrawer({
                     onSimulateAdminStatus(request.id, "quoted", {
                       amount: amt,
                       currency: "USD",
-                      validUntil: new Date(Date.now() + 14 * 86400000)
-                        .toISOString()
-                        .slice(0, 10),
+                      validUntil: addDaysDateOnly(
+                        formatDateKeyInTimeZone(new Date(), timezone),
+                        14
+                      ),
                       note: "Simulated admin quote for testing.",
                       billing: "monthly",
                     });

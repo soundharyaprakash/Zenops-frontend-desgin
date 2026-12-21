@@ -18,6 +18,7 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { AccessAuditService, can, PERMISSIONS } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 interface BreakGlassEvent {
   id: string;
@@ -30,6 +31,7 @@ interface BreakGlassEvent {
 }
 
 export default function BreakGlassPage() {
+  const { formatDateTime } = useTimezone();
   const [activeSession, setActiveSession] = useState<BreakGlassEvent | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [ticketId, setTicketId] = useState("INC-9912");
@@ -155,7 +157,7 @@ export default function BreakGlassPage() {
             Incident Ref: <span className="font-mono font-semibold text-rose-700 dark:text-rose-300">{activeSession.ticketId}</span> &bull; Reason: {activeSession.reason}
           </p>
           <div className="flex items-center justify-between text-[10px] text-muted pt-2 border-t border-rose-500/20">
-            <span>Activated at: {new Date(activeSession.timestamp).toLocaleTimeString()}</span>
+            <span>Activated at: {formatDateTime(activeSession.timestamp, { style: "time" })}</span>
             <span className="font-mono">Audit Alert Flag: SECURITY_ALERT_BREAK_GLASS_USED</span>
           </div>
         </div>
@@ -236,7 +238,7 @@ export default function BreakGlassPage() {
               <p className="text-secondary text-[11px]">{evt.reason}</p>
               <div className="flex items-center justify-between text-[10px] text-muted pt-1 border-t border-border/40 font-mono">
                 <span>Incident Ref: {evt.ticketId}</span>
-                <span>{new Date(evt.timestamp).toLocaleString()}</span>
+                <span>{formatDateTime(evt.timestamp)}</span>
               </div>
             </div>
           ))}

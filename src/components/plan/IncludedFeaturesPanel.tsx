@@ -32,6 +32,9 @@ import {
   type PlanCatalogSnapshot,
 } from "@/lib/plan/plan-selectors";
 import { cn } from "@/lib/utils";
+import { usePermissionStrict } from "@/lib/rbac/usePermissionStrict";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
+import { AskAdminButton } from "./AskAdminButton";
 import styles from "./includedFeatures.module.css";
 
 interface IncludedFeaturesPanelProps {
@@ -136,6 +139,7 @@ export function IncludedFeaturesPanel({
     () => buildTenantFeatureBreakdown(snapshot, planId, entitlements),
     [snapshot, planId, entitlements]
   );
+  const { allowed: canManagePlan } = usePermissionStrict(PERMISSIONS.PLAN_MANAGE);
 
   const totalCount = snapshot.features.length;
   const includedCount = breakdown.included.length;
@@ -604,27 +608,35 @@ export function IncludedFeaturesPanel({
 
                               {viewMode === "addons" && (
                                 <div className="pt-1">
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => onAddAddon(item)}
-                                  >
-                                    Add to plan
-                                  </Button>
+                                  {canManagePlan ? (
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => onAddAddon(item)}
+                                    >
+                                      Add to plan
+                                    </Button>
+                                  ) : (
+                                    <AskAdminButton />
+                                  )}
                                 </div>
                               )}
 
                               {viewMode === "locked" && (
                                 <div className="pt-1">
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={onOpenUpgrade}
-                                  >
-                                    Upgrade
-                                  </Button>
+                                  {canManagePlan ? (
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={onOpenUpgrade}
+                                    >
+                                      Upgrade
+                                    </Button>
+                                  ) : (
+                                    <AskAdminButton />
+                                  )}
                                 </div>
                               )}
                             </div>

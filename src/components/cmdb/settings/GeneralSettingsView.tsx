@@ -28,6 +28,7 @@ export function GeneralSettingsView() {
   } = useCMDB();
   const {
     timezone: activeTimezone,
+    formatDateTime,
     isAutoDetect,
     useAutoTimezone,
   } = useTimezone();
@@ -166,7 +167,7 @@ export function GeneralSettingsView() {
             <Info className="w-4 h-4 text-primary shrink-0 mt-0.5" />
             <div className="space-y-1">
               <p className="font-semibold text-default">
-                FX Reference Table: {ratesTable.label} (as of {ratesTable.asOf.slice(0, 10)})
+                FX Reference Table: {ratesTable.label} (as of {formatDateTime(ratesTable.asOf, { style: "date" })})
                 {ratesStale && " · Stale (>7d)"}
               </p>
               <p className="text-[11px] text-muted">

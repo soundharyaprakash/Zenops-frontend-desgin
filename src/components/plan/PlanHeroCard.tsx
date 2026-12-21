@@ -8,6 +8,9 @@ import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import type { PlatformPlanConfig } from "@/lib/platform/plans-store";
 import type { TenantPlan, TenantStatus } from "@/lib/platform/types";
 import { cn } from "@/lib/utils";
+import { usePermissionStrict } from "@/lib/rbac/usePermissionStrict";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
+import { AskAdminButton } from "./AskAdminButton";
 import styles from "./planHero.module.css";
 
 interface PlanHeroCardProps {
@@ -34,6 +37,7 @@ export function PlanHeroCard({
   onOpenContactSales,
 }: PlanHeroCardProps) {
   const { formatDisplayMoney } = useDisplayCurrency();
+  const { allowed: canManagePlan } = usePermissionStrict(PERMISSIONS.PLAN_MANAGE);
   const monthlyPrice = formatDisplayMoney(planConfig.priceMonthlyUsd, "USD").formatted;
 
   const statusBadgeVariant =
@@ -180,14 +184,18 @@ export function PlanHeroCard({
               <Button variant="outline" size="sm" onClick={onOpenContactSales}>
                 Contact sales
               </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                rightIcon={<ArrowUpRight className="w-3.5 h-3.5" />}
-                onClick={onOpenUpgrade}
-              >
-                Upgrade to Enterprise
-              </Button>
+              {canManagePlan ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  rightIcon={<ArrowUpRight className="w-3.5 h-3.5" />}
+                  onClick={onOpenUpgrade}
+                >
+                  Upgrade to Enterprise
+                </Button>
+              ) : (
+                <AskAdminButton />
+              )}
             </div>
           </div>
         </div>
@@ -242,14 +250,18 @@ export function PlanHeroCard({
             <Button variant="outline" size="sm" onClick={onOpenContactSales}>
               Contact sales
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              rightIcon={<ArrowUpRight className="w-3.5 h-3.5" />}
-              onClick={onOpenUpgrade}
-            >
-              Upgrade to Mid-level
-            </Button>
+            {canManagePlan ? (
+              <Button
+                variant="primary"
+                size="sm"
+                rightIcon={<ArrowUpRight className="w-3.5 h-3.5" />}
+                onClick={onOpenUpgrade}
+              >
+                Upgrade to Mid-level
+              </Button>
+            ) : (
+              <AskAdminButton />
+            )}
           </div>
         </div>
       </div>

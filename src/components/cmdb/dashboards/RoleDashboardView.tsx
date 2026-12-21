@@ -33,7 +33,7 @@ import { useLocationFilter } from "@/lib/location/location-context";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { getDashboardMetrics, TRUST_TARGET } from "@/lib/dashboard/metrics";
 import { getCanonicalServiceRecords } from "@/lib/services/serviceRecord";
-import { formatDateTime } from "@/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 import type { CIItem, UserRole } from "@/types/cmdb";
 
 export type NormalizedDashboardRole =
@@ -171,6 +171,7 @@ interface RoleDashboardViewProps {
 }
 
 export function RoleDashboardView({ onOpenEstateHealth }: RoleDashboardViewProps) {
+  const { formatDateTime } = useTimezone();
   const {
     cis,
     relationships,

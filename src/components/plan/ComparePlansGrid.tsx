@@ -11,6 +11,9 @@ import { getFeatureStateForPlan, type PlanCatalogSnapshot } from "@/lib/plan/pla
 import { PLAN_ORDER } from "@/lib/platform/plans";
 import type { TenantPlan } from "@/lib/platform/types";
 import { cn } from "@/lib/utils";
+import { usePermissionStrict } from "@/lib/rbac/usePermissionStrict";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
+import { AskAdminButton } from "./AskAdminButton";
 
 interface ComparePlansGridProps {
   snapshot: PlanCatalogSnapshot;
@@ -26,6 +29,7 @@ export function ComparePlansGrid({
   onContactSales,
 }: ComparePlansGridProps) {
   const { formatDisplayMoney } = useDisplayCurrency();
+  const { allowed: canManagePlan } = usePermissionStrict(PERMISSIONS.PLAN_MANAGE);
   const [billingCycle, setBillingCycle] = useState<"monthly" | "annual">("monthly");
 
   const currentIdx = PLAN_ORDER.indexOf(currentPlan);
@@ -166,36 +170,40 @@ export function ComparePlansGrid({
                     Current plan
                   </Button>
                 ) : isHigher ? (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    className="w-full"
-                    rightIcon={<ArrowUpRight className="w-4 h-4" />}
-                    onClick={() => {
-                      const currentPlanCfg = snapshot.plans[currentPlan];
-                      const currentIncludedIds = new Set(
-                        snapshot.features
-                          .filter((f) => getFeatureStateForPlan(snapshot, f, currentPlan) === "on")
-                          .map((f) => f.id)
-                      );
-                      const unlockedFeatures = includedFeatures
-                        .filter((f) => !currentIncludedIds.has(f.id))
-                        .map((f) => f.name);
-                      onStartUpgrade({
-                        kind: "upgrade",
-                        fromPlan: currentPlan,
-                        fromPlanName: currentPlanCfg.name,
-                        toPlan: planId,
-                        toPlanName: plan.name,
-                        newPlanPriceUsd: plan.priceMonthlyUsd,
-                        creditUsd: currentPlanCfg.priceMonthlyUsd,
-                        billingCycle,
-                        unlockedFeatures,
-                      });
-                    }}
-                  >
-                    Upgrade to {plan.name}
-                  </Button>
+                  canManagePlan ? (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      className="w-full"
+                      rightIcon={<ArrowUpRight className="w-4 h-4" />}
+                      onClick={() => {
+                        const currentPlanCfg = snapshot.plans[currentPlan];
+                        const currentIncludedIds = new Set(
+                          snapshot.features
+                            .filter((f) => getFeatureStateForPlan(snapshot, f, currentPlan) === "on")
+                            .map((f) => f.id)
+                        );
+                        const unlockedFeatures = includedFeatures
+                          .filter((f) => !currentIncludedIds.has(f.id))
+                          .map((f) => f.name);
+                        onStartUpgrade({
+                          kind: "upgrade",
+                          fromPlan: currentPlan,
+                          fromPlanName: currentPlanCfg.name,
+                          toPlan: planId,
+                          toPlanName: plan.name,
+                          newPlanPriceUsd: plan.priceMonthlyUsd,
+                          creditUsd: currentPlanCfg.priceMonthlyUsd,
+                          billingCycle,
+                          unlockedFeatures,
+                        });
+                      }}
+                    >
+                      Upgrade to {plan.name}
+                    </Button>
+                  ) : (
+                    <AskAdminButton className="w-full" />
+                  )
                 ) : isLower ? (
                   <Button
                     type="button"

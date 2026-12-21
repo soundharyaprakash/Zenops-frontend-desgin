@@ -26,6 +26,7 @@ import {
 } from "@/lib/rbac";
 import { useCMDB } from "@/context/cmdb-context";
 import { resolveTenantId } from "@/lib/attestation/selectors";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 const PAGE_SIZE = 20;
 
@@ -33,6 +34,7 @@ function AccessAuditContent() {
   const searchParams = useSearchParams();
   const searchParamQuery = searchParams?.get("search") || "";
   const { session, userRole, activeTenant } = useCMDB();
+  const { formatDateTime } = useTimezone();
 
   const [alerts, setAlerts] = useState<AccessAlert[]>([]);
   const [searchQuery, setSearchQuery] = useState(searchParamQuery);
@@ -174,7 +176,7 @@ function AccessAuditContent() {
                       )}
                     </div>
                     <span className="text-[10px] text-muted font-mono">
-                      {new Date(alert.timestamp).toLocaleTimeString()}
+                      {formatDateTime(alert.timestamp, { style: "time" })}
                     </span>
                   </div>
 
@@ -332,7 +334,7 @@ function AccessAuditContent() {
                         {log.id}
                       </td>
                       <td className="px-4 py-3 font-mono text-[11px] text-muted whitespace-nowrap">
-                        {new Date(log.timestamp).toLocaleString()}
+                        {formatDateTime(log.timestamp)}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <Lozenge variant={log.allowed ? "success" : "danger"} size="xs">

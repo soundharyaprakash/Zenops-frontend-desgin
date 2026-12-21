@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/Table";
 import { useTimezone } from "@/lib/timezone/timezone-context";
 import { useCMDB } from "@/context/cmdb-context";
+import { formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 import { resolveTenantDisplay } from "@/lib/platform/tenant-resolve";
 import type { Tenant } from "@/lib/platform/types";
 import {
@@ -74,8 +75,7 @@ export function CustomerRequestsTab({ tenants }: CustomerRequestsTabProps) {
   );
 
   const kpis = useMemo(() => {
-    const now = new Date();
-    const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const ym = formatDateKeyInTimeZone(new Date(), "UTC").slice(0, 7);
     return {
       newCount: requests.filter((r) => r.status === "submitted").length,
       inReviewCount: requests.filter((r) => r.status === "in_review").length,

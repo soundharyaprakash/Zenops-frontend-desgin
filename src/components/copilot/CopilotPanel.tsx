@@ -23,13 +23,12 @@ import { MarkdownText } from "./MarkdownText";
 import { CopilotCardRenderer } from "./CopilotCards";
 import { ReasoningSteps } from "./ReasoningSteps";
 import { SourceChips } from "./SourceChips";
-import { cn, formatDateTime } from "@/lib/utils";
-
-function formatMsgTime(iso: string): string {
-  return formatDateTime(iso, { includeAbbreviation: true });
-}
+import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 export function CopilotPanel() {
+  const { formatDateTime } = useTimezone();
+  const formatMsgTime = (iso: string) => formatDateTime(iso, { includeAbbreviation: true });
   const {
     isOpen,
     close,

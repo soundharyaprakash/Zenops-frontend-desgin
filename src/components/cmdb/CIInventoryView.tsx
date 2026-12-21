@@ -22,6 +22,8 @@ import { CIRetireModal } from "@/components/cmdb/CIRetireModal";
 import { CIBulkUploadModal } from "@/components/cmdb/CIBulkUploadModal";
 import { useCMDB } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 import { safeGetJson, safeSetJson } from "@/lib/storage";
 import { CIItem } from "@/types/cmdb";
 import { cn } from "@/lib/utils";
@@ -66,6 +68,7 @@ export function CIInventoryView() {
     locationsById,
   } = useLocationFilter();
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
+  const { timezone } = useTimezone();
   const [filters, setFilters] = useState<CIFilterState>(initialFilters);
   const [activeSavedView, setActiveSavedView] = useState<string>("all");
   const [retireTarget, setRetireTarget] = useState<CIItem | null>(null);
@@ -480,7 +483,7 @@ export function CIInventoryView() {
         downloadAnchor.setAttribute("href", url);
         downloadAnchor.setAttribute(
           "download",
-          `zenops-cis-${activeTenant.toLowerCase().replace(/\s+/g, "-")}-${new Date().toISOString().split("T")[0]}.csv`
+          `zenops-cis-${activeTenant.toLowerCase().replace(/\s+/g, "-")}-${formatDateKeyInTimeZone(new Date(), timezone)}.csv`
         );
         document.body.appendChild(downloadAnchor);
         downloadAnchor.click();

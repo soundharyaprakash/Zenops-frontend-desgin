@@ -6,6 +6,8 @@
  * are never mutated.
  */
 
+import { formatDateTime } from "./timezone/timezone";
+
 export const SUPPORTED_CURRENCIES = [
   "USD",
   "INR",
@@ -528,7 +530,7 @@ export function formatConvertedMoney(
   const displayRounded = roundForCurrency(res.amount, dstCode);
   const formatted = formatMoney(res.amount, dstCode, fmtOpts);
   const isConverted = srcCode !== dstCode;
-  const dateLabel = res.asOf.slice(0, 10);
+  const dateLabel = formatDateTime(res.asOf, { timeZone: "UTC", style: "date", dateFormat: "YYYY-MM-DD" });
   const srcFull = formatMoney(sourceAmount, srcCode, { compact: false, unit: fmtOpts.unit });
   const rateDigits = res.rate >= 10 ? 2 : 4;
   const formattedRate = Number(res.rate.toFixed(rateDigits)).toString();

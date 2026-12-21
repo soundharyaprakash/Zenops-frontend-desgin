@@ -34,9 +34,11 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 export function UserProfileView() {
   const { session, userRole, activeTenant, auditHistory, logout, switchUser, updateUserProfile } = useCMDB();
+  const { formatDateTime } = useTimezone();
 
   const [activeTab, setActiveTab] = useState<"overview" | "personas" | "permissions" | "activity">("overview");
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -75,13 +77,7 @@ export function UserProfileView() {
     .filter((log: CIAuditHistory) => log.changedBy?.toLowerCase() === (session?.name || "").toLowerCase())
     .slice(0, 8);
 
-  const expiresDate = session?.expiresAt ? new Date(session.expiresAt).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }) : "30 Days (Active)";
+  const expiresDate = session?.expiresAt ? formatDateTime(session.expiresAt) : "30 Days (Active)";
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -669,7 +665,7 @@ export function UserProfileView() {
                   {userActivities.map((act: CIAuditHistory) => (
                     <tr key={act.id} className="hover:bg-sunken/40 transition-colors">
                       <td className="py-2.5 px-3 font-mono text-[11px] text-text-muted whitespace-nowrap">
-                        {new Date(act.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        {formatDateTime(act.timestamp, { style: "time" })}
                       </td>
                       <td className="py-2.5 px-3">
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-primary/10 text-primary">

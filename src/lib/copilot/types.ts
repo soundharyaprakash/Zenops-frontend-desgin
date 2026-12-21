@@ -137,7 +137,8 @@ export interface TaskListCardData {
 export type CopilotActionKind =
   | "assign_owner"
   | "create_dq_task"
-  | "draft_attestation_reminder";
+  | "draft_attestation_reminder"
+  | "submit_plan_request";
 
 export interface ActionProposalCardData {
   type: "action_proposal";
@@ -165,6 +166,12 @@ export interface ActionProposalCardData {
     pendingCount?: number;
     draftText?: string;
     previousRemindedAt?: string;
+    requestType?: "add_feature" | "upgrade_plan" | "custom_development" | "other";
+    featureKey?: string;
+    targetPlan?: "small" | "mid" | "enterprise";
+    requestTitle?: string;
+    requestMessage?: string;
+    requestPriority?: "normal" | "urgent";
   };
 }
 
@@ -248,6 +255,8 @@ export interface CopilotSourceChip {
 
 export interface CopilotContext {
   tenantName: string;
+  tenantId?: string;
+  activePlan?: "small" | "mid" | "enterprise";
   userRole: string;
   userName?: string;
   userEmail?: string;

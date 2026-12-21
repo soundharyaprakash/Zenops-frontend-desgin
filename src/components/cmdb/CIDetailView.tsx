@@ -68,13 +68,15 @@ import { CIRetireModal } from "@/components/cmdb/CIRetireModal";
 import { CI360DependencyGraph } from "@/components/cmdb/graph/ci360/CI360DependencyGraph";
 import { useCMDB } from "@/context/cmdb-context";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
-import { formatDateTime, formatDate, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 interface CIDetailViewProps {
   ci: CIItem;
 }
 
 export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
+  const { formatDateTime, formatDateOnly } = useTimezone();
   const router = useRouter();
   const {
     getCIRelationships,
@@ -575,12 +577,12 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
 
                     <div className="p-2.5 rounded bg-sunken/60 border border-border/80">
                       <span className="text-text-muted text-[11px] block">Installed Date</span>
-                      <p className="font-mono text-text-default mt-0.5">{formatDate(ci.installDate || "2024-01-15")}</p>
+                      <p className="font-mono text-text-default mt-0.5">{formatDateOnly(ci.installDate || "2024-01-15")}</p>
                     </div>
 
                     <div className="p-2.5 rounded bg-sunken/60 border border-border/80">
                       <span className="text-text-muted text-[11px] block">Warranty Expiration</span>
-                      <p className="font-mono text-text-default mt-0.5">{formatDate(ci.warrantyEnd || "2028-12-31")}</p>
+                      <p className="font-mono text-text-default mt-0.5">{formatDateOnly(ci.warrantyEnd || "2028-12-31")}</p>
                     </div>
 
                     <div className="p-2.5 rounded bg-sunken/60 border border-border/80">
@@ -941,15 +943,15 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
             <CardContent className="space-y-2 text-xs">
               <div className="flex justify-between py-1 border-b border-border/60">
                 <span className="text-text-muted">First Discovered:</span>
-                <span className="font-mono text-text-default">{formatDate(ci.firstDiscovered)}</span>
+                <span className="font-mono text-text-default">{formatDateTime(ci.firstDiscovered, { style: "date" })}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-border/60">
                 <span className="text-text-muted">Last Discovered:</span>
-                <span className="font-mono text-text-default">{formatDate(ci.lastDiscovered)}</span>
+                <span className="font-mono text-text-default">{formatDateTime(ci.lastDiscovered, { style: "date" })}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-border/60">
                 <span className="text-text-muted">Last Attested:</span>
-                <span className="font-mono text-text-default">{formatDate(ci.lastVerified)}</span>
+                <span className="font-mono text-text-default">{formatDateTime(ci.lastVerified, { style: "date" })}</span>
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-text-muted">Data Classification:</span>

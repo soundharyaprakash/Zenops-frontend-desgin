@@ -1,15 +1,8 @@
 "use client";
 
 import React, { memo } from "react";
-import {
-  Handle,
-  Position,
-  NodeProps,
-  EdgeProps,
-  getBezierPath,
-  BaseEdge,
-  EdgeLabelRenderer,
-} from "@xyflow/react";
+import { Handle, Position, NodeProps, EdgeProps, getBezierPath, BaseEdge, EdgeLabelRenderer } from "@xyflow/react";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 import {
   Activity,
   Briefcase,
@@ -83,6 +76,7 @@ export interface RuleSourceNodePropsData {
 }
 
 export const RuleSourceNode = memo(function RuleSourceNode({ data }: NodeProps) {
+  useTimezone();
   const d = data as unknown as RuleSourceNodePropsData;
   const { model, isSelected, isFaded, onSelectSource } = d;
 
@@ -163,6 +157,7 @@ export interface RuleHubNodePropsData {
 }
 
 export const RuleHubNode = memo(function RuleHubNode({ data }: NodeProps) {
+  useTimezone();
   const { model, isFaded } = data as unknown as RuleHubNodePropsData;
 
   return (
@@ -254,6 +249,7 @@ export interface RuleClassNodePropsData {
 }
 
 export const RuleClassNode = memo(function RuleClassNode({ data }: NodeProps) {
+  useTimezone();
   const { model, isSelected, isFaded, onSelectClass } =
     data as unknown as RuleClassNodePropsData;
 
@@ -340,6 +336,7 @@ export interface RuleServiceNodePropsData {
 }
 
 export const RuleServiceNode = memo(function RuleServiceNode({ data }: NodeProps) {
+  useTimezone();
   const { model, isFaded } = data as unknown as RuleServiceNodePropsData;
 
   return (
@@ -404,6 +401,7 @@ export const RuleImpactEdge = memo(function RuleImpactEdge({
   targetPosition,
   data,
 }: EdgeProps) {
+  useTimezone();
   const { edgeStyle, label, isHighlighted, isFaded } =
     (data as unknown as RuleImpactEdgePropsData) || {
       edgeStyle: "discovered",

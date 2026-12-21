@@ -84,7 +84,7 @@ export function RoleRequestsList({
 
             <div className="flex items-center gap-3 shrink-0">
               <span className="text-[11px] font-mono text-muted tabular-nums">
-                {formatDateTime(req.createdAt, { dateOnly: true })}
+                {formatDateTime(req.createdAt, { style: "date" })}
               </span>
               <Button
                 type="button"

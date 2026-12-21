@@ -34,6 +34,7 @@ export const PERMISSIONS = {
   ROLES_ASSIGN: "roles.assign",
   SECURITY_POLICY_EDIT: "security.policy.edit",
   SECURITY_SOD_EDIT: "security.sod.edit",
+  PLAN_MANAGE: "plan.manage",
 
   // Observability & Auditing
   AUDIT_VIEW: "audit.view",
@@ -241,6 +242,14 @@ export const PERMISSION_CATALOG: Record<PermissionKey, PermissionDefinition> = {
     description: "Inspect attestation campaign items, owner progress, audit history, and export compliance CSV evidence.",
     riskLevel: "Low",
     requiresAudit: false,
+  },
+  [PERMISSIONS.PLAN_MANAGE]: {
+    key: PERMISSIONS.PLAN_MANAGE,
+    label: "Manage Plan, Add-ons & Billing",
+    category: "Security & Admin",
+    description: "View tenant billing invoices, submit feature/plan requests, purchase add-ons, and upgrade subscription plans.",
+    riskLevel: "Critical",
+    requiresAudit: true,
   },
 };
 

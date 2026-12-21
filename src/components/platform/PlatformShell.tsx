@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { PlatformSidebar } from "./PlatformSidebar";
 import { PlatformHeader } from "./PlatformHeader";
 import { PageStatusBar } from "./PageStatusBar";
@@ -8,6 +9,7 @@ import { ActiveSessionBanner } from "./ActiveSessionBanner";
 import { PlatformScopeProviders } from "./PlatformScopeProviders";
 import { ToastContainer } from "@/components/ui/Toast";
 import {
+  getPlatformSession,
   getPlatformSidebarCollapsed,
   setPlatformSidebarCollapsed,
 } from "@/lib/platform/storage";
@@ -17,12 +19,24 @@ interface PlatformShellProps {
 }
 
 export function PlatformShell({ children }: PlatformShellProps) {
+  const router = useRouter();
+  const [authorized, setAuthorized] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
+    const session = getPlatformSession();
+    if (!session || !session.email) {
+      router.replace("/platform/login");
+      return;
+    }
+    setAuthorized(true);
     setCollapsed(getPlatformSidebarCollapsed());
-  }, []);
+  }, [router]);
+
+  if (!authorized) {
+    return null;
+  }
 
   const handleToggleCollapse = () => {
     setCollapsed((prev) => {

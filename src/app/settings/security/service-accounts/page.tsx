@@ -8,8 +8,11 @@ import {
   ServiceAccountService,
   ServiceAccount,
 } from "@/lib/rbac";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { addDaysDateOnly } from "@/lib/timezone/timezone";
 
 export default function ServiceAccountsPage() {
+  const { formatDateOnly } = useTimezone();
   const [accounts, setAccounts] = useState<ServiceAccount[]>([]);
   const [rotatedMessage, setRotatedMessage] = useState<string | null>(null);
   const [ipCheckMessage, setIpCheckMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -108,13 +111,13 @@ export default function ServiceAccountsPage() {
                 <div>
                   <span className="text-muted block text-[10px] uppercase font-semibold">Last Token Rotation</span>
                   <span className={isOverdue ? "text-danger font-bold" : "font-semibold text-default"}>
-                    {daysSince} days ago ({new Date(sa.lastRotated).toLocaleDateString()})
+                    {daysSince} days ago ({formatDateOnly(sa.lastRotated)})
                   </span>
                 </div>
                 <div>
                   <span className="text-muted block text-[10px] uppercase font-semibold">Credential Expiry</span>
                   <span className="font-semibold text-default">
-                    {new Date(new Date(sa.lastRotated).getTime() + sa.rotationIntervalDays * 86400000).toLocaleDateString()}
+                    {formatDateOnly(addDaysDateOnly(sa.lastRotated, sa.rotationIntervalDays))}
                   </span>
                 </div>
                 <div>

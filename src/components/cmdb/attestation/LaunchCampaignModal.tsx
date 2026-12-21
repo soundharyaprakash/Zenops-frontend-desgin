@@ -17,17 +17,17 @@ import { useCMDB } from "@/context/cmdb-context";
 import { buildMasterLocationTree } from "@/lib/cmdb/locations";
 import { LocationFilterDropdown } from "@/components/cmdb/LocationFilterDropdown";
 import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { addDaysDateOnly, formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 
 const EXCLUDABLE_LIFECYCLES = ["Retired", "Decommissioning", "Disposed", "Pipeline", "In Stock"];
 
-function getTomorrowIsoDate(): string {
-  const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  return d.toISOString().split("T")[0];
+function getTomorrowIsoDate(timeZone: string): string {
+  return addDaysDateOnly(formatDateKeyInTimeZone(new Date(), timeZone), 1);
 }
 
-function getDefaultFutureDueDate(): string {
-  const d = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-  return d.toISOString().split("T")[0];
+function getDefaultFutureDueDate(timeZone: string): string {
+  return addDaysDateOnly(formatDateKeyInTimeZone(new Date(), timeZone), 30);
 }
 
 interface LaunchCampaignModalProps {
@@ -59,6 +59,7 @@ export function LaunchCampaignModal({
 }: LaunchCampaignModalProps) {
   const tenantId = useMemo(() => resolveTenantId(activeTenant), [activeTenant]);
   const { locations } = useCMDB();
+  const { timezone } = useTimezone();
 
   const [name, setName] = useState("");
   const [ciClasses, setCiClasses] = useState<string[]>([]);
@@ -69,7 +70,7 @@ export function LaunchCampaignModal({
     "Decommissioning",
   ]);
   const [savedFilterLabel, setSavedFilterLabel] = useState("");
-  const [dueDate, setDueDate] = useState(getDefaultFutureDueDate);
+  const [dueDate, setDueDate] = useState(() => getDefaultFutureDueDate(timezone));
   const [graceDays, setGraceDays] = useState(7);
   const [recurrence, setRecurrence] = useState<"None" | "Quarterly">("None");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -90,7 +91,7 @@ export function LaunchCampaignModal({
         editingDraft.scope.excludeLifecycle || ["Retired", "Decommissioning"]
       );
       setSavedFilterLabel(editingDraft.scope.savedFilterLabel || "");
-      setDueDate(editingDraft.dueDate || getDefaultFutureDueDate());
+      setDueDate(editingDraft.dueDate || getDefaultFutureDueDate(timezone));
       setGraceDays(editingDraft.graceDays ?? 7);
       setRecurrence(editingDraft.recurrence || "None");
     } else {
@@ -100,12 +101,12 @@ export function LaunchCampaignModal({
       setLocationIds([]);
       setExcludeLifecycle(["Retired", "Decommissioning"]);
       setSavedFilterLabel("");
-      setDueDate(getDefaultFutureDueDate());
+      setDueDate(getDefaultFutureDueDate(timezone));
       setGraceDays(7);
       setRecurrence("None");
     }
     setErrorMsg(null);
-  }, [isOpen, editingDraft]);
+  }, [isOpen, editingDraft, timezone]);
 
   const currentScope: CampaignScope = useMemo(
     () => ({
@@ -145,9 +146,9 @@ export function LaunchCampaignModal({
 
   const isFutureDate = useMemo(() => {
     if (!dueDate) return false;
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayStr = formatDateKeyInTimeZone(new Date(), timezone);
     return dueDate > todayStr;
-  }, [dueDate]);
+  }, [dueDate, timezone]);
 
   const toggleItem = (list: string[], setList: React.Dispatch<React.SetStateAction<string[]>>, val: string) => {
     setList((prev) => (prev.includes(val) ? prev.filter((item) => item !== val) : [...prev, val]));
@@ -378,7 +379,7 @@ export function LaunchCampaignModal({
             </label>
             <input
               type="date"
-              min={getTomorrowIsoDate()}
+              min={getTomorrowIsoDate(timezone)}
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
               className="w-full bg-surface border border-border rounded-md px-2.5 py-2 text-xs text-text-default focus:outline-none focus:ring-2 focus:ring-primary/40"

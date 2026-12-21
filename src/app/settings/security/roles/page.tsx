@@ -61,6 +61,8 @@ import { usePermission } from "@/components/rbac/usePermission";
 import { useCMDB } from "@/context/cmdb-context";
 import { AuthService } from "@/services/auth-service";
 import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { addDaysDateOnly, formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 
 // Pluralization helpers
 function formatPermCount(count: number): string {
@@ -204,6 +206,8 @@ function getSodBlockReason(roleKey: string, permKey: PermissionKey): string | nu
 
 export default function RolesManagementPage() {
   const { session, userRole, activeTenant, createApprovalRequest, showToast } = useCMDB();
+  const { timezone, tenantDefaultTimezone, formatDateTime } = useTimezone();
+  const orgTimeZone = tenantDefaultTimezone || "UTC";
   const definePerm = usePermission(PERMISSIONS.ROLES_DEFINE);
   const assignPerm = usePermission(PERMISSIONS.ROLES_ASSIGN);
   const canDefineRole = definePerm.allowed;
@@ -364,8 +368,8 @@ export default function RolesManagementPage() {
       ownerBackup: "David Chen",
       reviewDate: "Quarterly",
       reviewCadence: "Quarterly",
-      lastReviewed: new Date().toISOString().split("T")[0],
-      nextReviewDue: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      lastReviewed: formatDateKeyInTimeZone(new Date(), timezone),
+      nextReviewDue: addDaysDateOnly(formatDateKeyInTimeZone(new Date(), timezone), 90),
       isOverdue: false,
       isSystem: false,
       version: newVersion,
@@ -590,7 +594,7 @@ export default function RolesManagementPage() {
                           Deprecated, migrate
                         </span>
                       )}
-                      {isRoleReviewOverdue(role) && (
+                      {isRoleReviewOverdue(role, Date.now(), orgTimeZone) && (
                         <span className="text-[9px] uppercase font-bold text-rose-600 bg-rose-500/10 px-1.5 py-0.2 rounded border border-rose-500/20">
                           Overdue
                         </span>
@@ -659,7 +663,7 @@ export default function RolesManagementPage() {
                         Deprecated, migrate
                       </Lozenge>
                     )}
-                    {isRoleReviewOverdue(selectedRole) ? (
+                    {isRoleReviewOverdue(selectedRole, Date.now(), orgTimeZone) ? (
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/10 text-rose-600 border border-rose-500/20">
                         REVIEW OVERDUE
                       </span>
@@ -1059,7 +1063,7 @@ export default function RolesManagementPage() {
                             By: <strong className="text-default font-medium">{chg.assignedBy}</strong>
                             {chg.secondApprover ? ` (Dual approver: ${chg.secondApprover})` : ""}
                           </span>
-                          <span>{new Date(chg.timestamp).toLocaleString()}</span>
+                          <span>{formatDateTime(chg.timestamp)}</span>
                         </div>
                       </div>
                     ))}

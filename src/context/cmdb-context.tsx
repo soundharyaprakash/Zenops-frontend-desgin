@@ -3486,7 +3486,7 @@ export function CMDBProvider({
     }
 
     const nowIso = new Date().toISOString();
-    const year = new Date().getFullYear();
+    const year = new Date().getUTCFullYear();
     const nextNum = attestationCampaigns.length + 1;
     const id = `ATC-${year}-${String(nextNum).padStart(3, "0")}`;
     const actor = auth.actor;

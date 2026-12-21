@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { Clock } from "lucide-react";
-import { cn, formatDateTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { useTimezone } from "@/lib/timezone/timezone-context";
 
 export interface RelativeTimeProps {
@@ -27,7 +27,7 @@ export const RelativeTime: React.FC<RelativeTimeProps> = ({
   className,
 }) => {
   const [showAbsolute, setShowAbsolute] = useState(false);
-  const { timezone } = useTimezone();
+  const { timezone, formatDateTime } = useTimezone();
 
   const date = new Date(isoString);
   const isValid = !isNaN(date.getTime());

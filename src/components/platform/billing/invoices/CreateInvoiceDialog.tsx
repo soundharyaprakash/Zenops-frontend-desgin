@@ -1,5 +1,7 @@
 "use client";
 
+import { addDaysDateOnly, formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
+
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Plus, Trash2 } from "lucide-react";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/ui/Modal";
@@ -51,14 +53,9 @@ export function CreateInvoiceDialog({
 
   useEffect(() => {
     if (!isOpen) return;
-    const now = new Date();
-    const yr = now.getFullYear();
-    const mo = String(now.getMonth() + 1).padStart(2, "0");
-    const dd = String(now.getDate()).padStart(2, "0");
-    const due = new Date(now.getTime() + 15 * 86400000);
-    const dueStr = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, "0")}-${String(
-      due.getDate()
-    ).padStart(2, "0")}`;
+    const todayStr = formatDateKeyInTimeZone(new Date(), "UTC");
+    const [yr, mo, dd] = todayStr.split("-");
+    const dueStr = addDaysDateOnly(todayStr, 15);
 
     setTenantId(tenants[0]?.id || "");
     setPeriod(`${yr}-${mo}`);

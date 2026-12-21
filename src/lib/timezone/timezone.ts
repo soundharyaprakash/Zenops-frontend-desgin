@@ -8,6 +8,61 @@
 
 export type TimezoneDateFormat = "DD MMM YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD";
 export type TimezoneHourFormat = "12h" | "24h";
+export type TimezoneMode = "device" | "organisation" | "custom";
+
+export interface UserTimezonePreferences {
+  mode: TimezoneMode;
+  userTimezone: string | null;
+  recentTimezones: string[];
+  pinnedTimezones: string[];
+  hourFormat: TimezoneHourFormat;
+  dateFormat: TimezoneDateFormat;
+}
+
+export const DEFAULT_TIMEZONE_PREFS: UserTimezonePreferences = {
+  mode: "device",
+  userTimezone: null,
+  recentTimezones: [],
+  pinnedTimezones: [],
+  hourFormat: "12h",
+  dateFormat: "DD MMM YYYY",
+};
+
+export function normalizeStoredTimezonePrefs(
+  raw: Record<string, unknown> | null | undefined,
+  allowOrganisationMode = true
+): UserTimezonePreferences {
+  if (!raw || typeof raw !== "object") return DEFAULT_TIMEZONE_PREFS;
+  const rawMode = raw.mode;
+  let mode: TimezoneMode = "device";
+  if (rawMode === "custom") mode = "custom";
+  else if (rawMode === "organisation" && allowOrganisationMode) mode = "organisation";
+  else if (rawMode === "auto" || rawMode === "device") mode = "device";
+
+  const userTimezone =
+    mode === "custom" && isValidTimeZone(raw.userTimezone as string | null | undefined)
+      ? (raw.userTimezone as string).trim()
+      : null;
+  if (mode === "custom" && !userTimezone) {
+    mode = "device";
+  }
+
+  return {
+    mode,
+    userTimezone,
+    recentTimezones: Array.isArray(raw.recentTimezones)
+      ? raw.recentTimezones.filter((t): t is string => isValidTimeZone(t as string)).slice(0, 5)
+      : [],
+    pinnedTimezones: Array.isArray(raw.pinnedTimezones)
+      ? raw.pinnedTimezones.filter((t): t is string => isValidTimeZone(t as string)).slice(0, 3)
+      : [],
+    hourFormat: raw.hourFormat === "24h" ? "24h" : "12h",
+    dateFormat:
+      raw.dateFormat === "MM/DD/YYYY" || raw.dateFormat === "YYYY-MM-DD"
+        ? raw.dateFormat
+        : "DD MMM YYYY",
+  };
+}
 
 export interface TimezoneOption {
   id: string; // IANA timezone ID
@@ -26,7 +81,7 @@ export interface FormatDateTimeOptions {
   includeAbbreviation?: boolean;
   includeOffset?: boolean;
   includeUtc?: boolean;
-  dateOnly?: boolean;
+  style?: "date" | "time" | "datetime";
 }
 
 export const TIMEZONE_CATALOG: readonly TimezoneOption[] = [
@@ -73,6 +128,7 @@ export const TIMEZONE_CATALOG: readonly TimezoneOption[] = [
 
   // Asia-Pacific
   { id: "Asia/Singapore", country: "Singapore", countryCode: "SG", flag: "🇸🇬", city: "Singapore", abbreviations: ["SGT"] },
+  { id: "Asia/Kuala_Lumpur", country: "Malaysia", countryCode: "MY", flag: "🇲🇾", city: "Kuala Lumpur", abbreviations: ["MYT"] },
   { id: "Asia/Tokyo", country: "Japan", countryCode: "JP", flag: "🇯🇵", city: "Tokyo", abbreviations: ["JST"] },
   { id: "Asia/Seoul", country: "South Korea", countryCode: "KR", flag: "🇰🇷", city: "Seoul", abbreviations: ["KST"] },
   { id: "Asia/Shanghai", country: "China", countryCode: "CN", flag: "🇨🇳", city: "Shanghai / Beijing", abbreviations: ["CST"] },
@@ -92,10 +148,25 @@ export const TIMEZONE_CATALOG: readonly TimezoneOption[] = [
   { id: "Asia/Vladivostok", country: "Russia", countryCode: "RU", flag: "🇷🇺", city: "Vladivostok", abbreviations: ["VLAT"] },
 ];
 
+const formatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getCachedFormatter(
+  locale: string,
+  options: Intl.DateTimeFormatOptions
+): Intl.DateTimeFormat {
+  const key = `${locale}|${JSON.stringify(options)}`;
+  let fmt = formatterCache.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, options);
+    formatterCache.set(key, fmt);
+  }
+  return fmt;
+}
+
 export function isValidTimeZone(tz: string | null | undefined): tz is string {
   if (!tz || typeof tz !== "string" || !tz.trim()) return false;
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz.trim() });
+    getCachedFormatter("en-US", { timeZone: tz.trim() });
     return true;
   } catch {
     return false;
@@ -117,18 +188,32 @@ export function getDeviceTimeZone(): string {
 }
 
 export function resolveEffectiveTimezone(params: {
+  mode?: TimezoneMode;
   userTimezone?: string | null;
   tenantDefaultTimezone?: string | null;
   deviceTimezone?: string | null;
+  allowOrganisationMode?: boolean;
 }): string {
-  if (isValidTimeZone(params.userTimezone)) {
+  const allowOrg = params.allowOrganisationMode !== false;
+  const mode = params.mode;
+
+  if (mode === "custom") {
+    if (isValidTimeZone(params.userTimezone)) {
+      return params.userTimezone.trim();
+    }
+  } else if (mode === "organisation") {
+    if (allowOrg && isValidTimeZone(params.tenantDefaultTimezone)) {
+      return params.tenantDefaultTimezone.trim();
+    }
+  } else if (!mode && isValidTimeZone(params.userTimezone)) {
     return params.userTimezone.trim();
   }
-  if (isValidTimeZone(params.tenantDefaultTimezone)) {
-    return params.tenantDefaultTimezone.trim();
-  }
+
   if (isValidTimeZone(params.deviceTimezone)) {
     return params.deviceTimezone.trim();
+  }
+  if (allowOrg && isValidTimeZone(params.tenantDefaultTimezone)) {
+    return params.tenantDefaultTimezone.trim();
   }
   return "UTC";
 }
@@ -175,7 +260,7 @@ export function getUtcOffsetString(date: Date, timeZone: string): string {
   const tz = normalizeTimeZone(timeZone);
   if (tz === "UTC") return "UTC+00:00";
   try {
-    const parts = new Intl.DateTimeFormat("en-US", {
+    const parts = getCachedFormatter("en-US", {
       timeZone: tz,
       timeZoneName: "longOffset",
       hour: "2-digit",
@@ -203,7 +288,7 @@ export function getTimeZoneAbbreviation(date: Date, timeZone: string): string {
   if (tz === "UTC") return "UTC";
   if (tz === "Asia/Kolkata") return "IST";
   try {
-    const parts = new Intl.DateTimeFormat("en-US", {
+    const parts = getCachedFormatter("en-US", {
       timeZone: tz,
       timeZoneName: "short",
     }).formatToParts(date);
@@ -222,7 +307,7 @@ export function getTimeZoneAbbreviation(date: Date, timeZone: string): string {
 export function isWithinBusinessHours(date: Date, timeZone: string): boolean {
   const tz = normalizeTimeZone(timeZone);
   try {
-    const parts = new Intl.DateTimeFormat("en-GB", {
+    const parts = getCachedFormatter("en-GB", {
       timeZone: tz,
       hour: "2-digit",
       hour12: false,
@@ -235,35 +320,8 @@ export function isWithinBusinessHours(date: Date, timeZone: string): boolean {
   }
 }
 
-// Module-level active display preferences synchronized by TimezoneProvider
-let activeDisplayPrefs: {
-  timeZone: string;
-  hourFormat: TimezoneHourFormat;
-  dateFormat: TimezoneDateFormat;
-} = {
-  timeZone: "UTC",
-  hourFormat: "12h",
-  dateFormat: "DD MMM YYYY",
-};
-
-export function setActiveDisplayTimezonePrefs(prefs: {
-  timeZone: string;
-  hourFormat: TimezoneHourFormat;
-  dateFormat: TimezoneDateFormat;
-}): void {
-  activeDisplayPrefs = {
-    timeZone: normalizeTimeZone(prefs.timeZone),
-    hourFormat: prefs.hourFormat,
-    dateFormat: prefs.dateFormat,
-  };
-}
-
-export function getActiveDisplayTimezonePrefs() {
-  return activeDisplayPrefs;
-}
-
 function formatDatePart(date: Date, timeZone: string, dateFormat: TimezoneDateFormat): string {
-  const parts = new Intl.DateTimeFormat("en-GB", {
+  const parts = getCachedFormatter("en-GB", {
     timeZone,
     day: "2-digit",
     month: "short",
@@ -278,7 +336,7 @@ function formatDatePart(date: Date, timeZone: string, dateFormat: TimezoneDateFo
     return `${day} ${monthShort} ${year}`;
   }
 
-  const numParts = new Intl.DateTimeFormat("en-US", {
+  const numParts = getCachedFormatter("en-US", {
     timeZone,
     day: "2-digit",
     month: "2-digit",
@@ -301,7 +359,7 @@ export function formatTimePart(
   hour12: boolean,
   includeSeconds: boolean = false
 ): string {
-  return new Intl.DateTimeFormat("en-US", {
+  return getCachedFormatter("en-US", {
     timeZone,
     hour: "2-digit",
     minute: "2-digit",
@@ -310,24 +368,186 @@ export function formatTimePart(
   }).format(date);
 }
 
+const MONTH_SHORT_NAMES = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+] as const;
+
 /**
- * Formats an ISO string, timestamp, or Date into the configured timezone & format.
- * Falls back gracefully to "—" on empty input or UTC on invalid timezone IDs.
+ * Formats a calendar date-only value (e.g. "2026-12-25") without timezone shifting.
+ */
+export function formatDateOnly(
+  input: Date | string | number | null | undefined,
+  options: { dateFormat?: TimezoneDateFormat } = {}
+): string {
+  if (input === null || input === undefined || input === "") return "—";
+  const dateFormat = options.dateFormat ?? "DD MMM YYYY";
+
+  if (typeof input === "string") {
+    const match = input.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (match) {
+      const [, yyyy, mm, dd] = match;
+      const monthIdx = Number(mm) - 1;
+      if (monthIdx >= 0 && monthIdx < 12) {
+        if (dateFormat === "YYYY-MM-DD") return `${yyyy}-${mm}-${dd}`;
+        if (dateFormat === "MM/DD/YYYY") return `${mm}/${dd}/${yyyy}`;
+        return `${dd} ${MONTH_SHORT_NAMES[monthIdx]} ${yyyy}`;
+      }
+    }
+  }
+
+  const date = toDate(input);
+  if (!date) return typeof input === "string" ? input : "—";
+  return formatDatePart(date, "UTC", dateFormat);
+}
+
+/**
+ * Adds `days` calendar days to a YYYY-MM-DD (or ISO) date-only string without timezone drift.
+ */
+export function addDaysDateOnly(input: string, days: number): string {
+  const match = input.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return input;
+  const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days));
+  const yyyy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/**
+ * Computes the UTC epoch ms for the end of calendar day (23:59:59.999) in an IANA timezone.
+ */
+export function endOfDateInTimeZoneMs(dateStr: string, timeZone: string): number {
+  const match = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) {
+    const parsed = Date.parse(dateStr);
+    return Number.isNaN(parsed) ? Number.MAX_SAFE_INTEGER : parsed;
+  }
+  const yyyy = Number(match[1]);
+  const mm = Number(match[2]);
+  const dd = Number(match[3]);
+  const tz = normalizeTimeZone(timeZone);
+  const targetUtcWallMs = Date.UTC(yyyy, mm - 1, dd, 23, 59, 59, 999);
+
+  let guess = targetUtcWallMs;
+  for (let i = 0; i < 2; i++) {
+    const parts = getCachedFormatter("en-US", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(guess));
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value || 0);
+    let h = get("hour");
+    if (h === 24) h = 0;
+    const wallMs = Date.UTC(get("year"), get("month") - 1, get("day"), h, get("minute"), get("second"), 999);
+    guess += targetUtcWallMs - wallMs;
+  }
+  return guess;
+}
+
+/**
+ * Returns the YYYY-MM-DD calendar date of a Date instant in the given IANA timezone.
+ */
+export function formatDateKeyInTimeZone(date: Date, timeZone: string): string {
+  return formatDatePart(date, normalizeTimeZone(timeZone), "YYYY-MM-DD");
+}
+
+/**
+ * Formats weekdayShort, shortLabel (day of month), and fullLabel for a calendar date in an IANA timezone.
+ */
+export function formatDayMetaInTimeZone(
+  date: Date,
+  timeZone: string
+): { weekdayShort: string; shortLabel: string; fullLabel: string } {
+  const tz = normalizeTimeZone(timeZone);
+  const weekdayShort = getCachedFormatter("en-US", { timeZone: tz, weekday: "short" }).format(date);
+  const shortLabel = getCachedFormatter("en-US", { timeZone: tz, day: "numeric" }).format(date);
+  const fullLabel = getCachedFormatter("en-US", {
+    timeZone: tz,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(date);
+  return { weekdayShort, shortLabel, fullLabel };
+}
+
+/**
+ * Converts a local wall-clock string ("YYYY-MM-DDTHH:mm" or "YYYY-MM-DDTHH:mm:ss")
+ * in the given IANA timezone to a UTC ISO-8601 string ending with "Z".
+ */
+export function zonedTimeToUtc(localString: string, ianaZone: string): string {
+  const match = localString
+    .trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!match) {
+    const parsed = toDate(localString);
+    return parsed ? parsed.toISOString() : "";
+  }
+  const yyyy = Number(match[1]);
+  const mm = Number(match[2]);
+  const dd = Number(match[3]);
+  const hh = Number(match[4]);
+  const min = Number(match[5]);
+  const ss = Number(match[6] || 0);
+  const tz = normalizeTimeZone(ianaZone);
+  const targetWallMs = Date.UTC(yyyy, mm - 1, dd, hh, min, ss, 0);
+
+  let guess = targetWallMs;
+  for (let i = 0; i < 3; i++) {
+    const parts = getCachedFormatter("en-US", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(guess));
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value || 0);
+    let h = get("hour");
+    if (h === 24) h = 0;
+    const wallMs = Date.UTC(get("year"), get("month") - 1, get("day"), h, get("minute"), get("second"), 0);
+    const diff = targetWallMs - wallMs;
+    if (diff === 0) break;
+    guess += diff;
+  }
+  return new Date(guess).toISOString();
+}
+
+/**
+ * Pure timestamp formatter: converts UTC ISO/Date/epoch into the explicit IANA timezone.
+ * Defaults to "UTC" if no timeZone is supplied.
  */
 export function formatDateTime(
   input: Date | string | number | null | undefined,
   options: FormatDateTimeOptions = {}
 ): string {
   if (input === null || input === undefined || input === "") return "—";
+  const dateFormat = options.dateFormat ?? "DD MMM YYYY";
+  const style = options.style ?? "datetime";
+
   const date = toDate(input);
   if (!date) return typeof input === "string" ? input : "—";
 
-  const tz = normalizeTimeZone(options.timeZone ?? activeDisplayPrefs.timeZone);
-  const hour12 = options.hour12 ?? activeDisplayPrefs.hourFormat === "12h";
-  const dateFormat = options.dateFormat ?? activeDisplayPrefs.dateFormat;
+  const tz = normalizeTimeZone(options.timeZone ?? "UTC");
+  const hour12 = options.hour12 ?? true;
+
+  if (style === "time") {
+    const timeStr = formatTimePart(date, tz, hour12, options.includeSeconds);
+    const abbr = options.includeAbbreviation ? ` ${getTimeZoneAbbreviation(date, tz)}` : "";
+    const offset = options.includeOffset ? ` (${getUtcOffsetString(date, tz)})` : "";
+    return `${timeStr}${abbr}${offset}`;
+  }
 
   const dateStr = formatDatePart(date, tz, dateFormat);
-  if (options.dateOnly) {
+  if (style === "date") {
     return dateStr;
   }
 

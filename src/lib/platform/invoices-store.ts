@@ -5,6 +5,7 @@ import { safeGetJson, safeSetJson } from "@/lib/storage";
 import type { CurrencyCode } from "@/lib/currency";
 import { appendPlatformAuditEvent } from "./platform-audit-store";
 import { getPlatformSession } from "./storage";
+import { formatDateKeyInTimeZone } from "../timezone/timezone";
 import { getCanonicalTenantName, mapLegacyTenantId } from "./tenant-resolve";
 import { usePlatformTenants } from "./tenants-store";
 import { usePlatformPlans } from "./plans-store";
@@ -94,7 +95,7 @@ export function recordPaidSelfServeInvoice(input: {
   const nowIso = new Date().toISOString();
   const current = readInvoicesFromStorage();
   const [yrStr, moStr] = input.period.split("-");
-  const yr = Number(yrStr) || new Date().getFullYear();
+  const yr = Number(yrStr) || new Date().getUTCFullYear();
   const moIdx = (Number(moStr) || 1) - 1;
   const id = nextInvoiceId(current, yr, moIdx);
   const totals = computeInvoiceTotals(input.lineItems, input.currency);
@@ -190,8 +191,8 @@ export function useInvoices() {
       existing,
       tenants,
       plans,
-      now.getFullYear(),
-      now.getMonth()
+      now.getUTCFullYear(),
+      now.getUTCMonth()
     );
     if (missing.length > 0) {
       const merged = [...missing, ...existing].sort((a, b) =>
@@ -218,7 +219,7 @@ export function useInvoices() {
       const nowIso = new Date().toISOString();
       const current = readInvoicesFromStorage();
       const [yrStr, moStr] = input.period.split("-");
-      const yr = Number(yrStr) || new Date().getFullYear();
+      const yr = Number(yrStr) || new Date().getUTCFullYear();
       const moIdx = (Number(moStr) || 1) - 1;
       const id = nextInvoiceId(current, yr, moIdx);
       const totals = computeInvoiceTotals(input.lineItems, input.currency);
@@ -379,7 +380,7 @@ export function useInvoices() {
           return {
             ...inv,
             status: nextStatus,
-            paidDate: nextStatus === "paid" ? nowIso.slice(0, 10) : inv.paidDate,
+            paidDate: nextStatus === "paid" ? formatDateKeyInTimeZone(new Date(nowIso), "UTC") : inv.paidDate,
             locked: nextStatus === "paid" || nextStatus === "void" ? true : inv.locked,
             history: [
               {
@@ -444,8 +445,8 @@ export function useInvoices() {
       [],
       tenants,
       plans,
-      now.getFullYear(),
-      now.getMonth()
+      now.getUTCFullYear(),
+      now.getUTCMonth()
     ).sort((a, b) => b.period.localeCompare(a.period));
     writeInvoicesToStorage(fresh);
     setInvoices(syncWithEffectiveStatus(fresh));

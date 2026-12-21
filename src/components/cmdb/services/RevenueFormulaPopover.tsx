@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { ServiceRecord } from "@/lib/services/serviceRecord";
 import { TRUST_TARGET } from "@/lib/services/bands";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 interface RevenueFormulaPopoverProps {
   service?: ServiceRecord;
@@ -40,6 +41,7 @@ export function RevenueFormulaPopover({
 }: RevenueFormulaPopoverProps) {
   const [open, setOpen] = useState(false);
   const { formatDisplayMoney, displayCurrency, ratesTable } = useDisplayCurrency();
+  const { formatDateTime } = useTimezone();
 
   const revConv =
     service && service.revenueRisk.isKnown
@@ -160,8 +162,8 @@ export function RevenueFormulaPopover({
                 <ShieldCheck className="w-3 h-3 text-primary shrink-0" />
                 <span>
                   Declared by <strong className="text-text-default">{service.revenueRisk.declaredBy}</strong>{" "}
-                  on <span className="font-mono">{service.revenueRisk.declaredAt}</span> (valid from{" "}
-                  <span className="font-mono">{service.revenueRisk.validFrom}</span>)
+                  on <span className="font-mono">{formatDateTime(service.revenueRisk.declaredAt, { style: "date" })}</span> (valid from{" "}
+                  <span className="font-mono">{formatDateTime(service.revenueRisk.validFrom, { style: "date" })}</span>)
                 </span>
               </div>
             </div>
@@ -182,7 +184,7 @@ export function RevenueFormulaPopover({
                 </span>
               </div>
               <div className="text-[10px] text-text-muted pt-1 border-t border-border/50">
-                FX table: {ratesTable.label} (as of {ratesTable.asOf.slice(0, 10)})
+                FX table: {ratesTable.label} (as of {formatDateTime(ratesTable.asOf, { style: "date" })})
               </div>
             </div>
           )}

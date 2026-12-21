@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { RoleHoldersService, RoleHolder, AccessAuditService, PERMISSIONS, getAllRoles, isRoleReviewOverdue } from "@/lib/rbac";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 import { cn } from "@/lib/utils";
 
 interface ReviewDecision {
@@ -26,6 +27,8 @@ interface ReviewDecision {
 }
 
 export default function AccessReviewsPage() {
+  const { tenantDefaultTimezone } = useTimezone();
+  const orgTimeZone = tenantDefaultTimezone || "UTC";
   const allHolders = RoleHoldersService.getAllHolders();
   const [decisions, setDecisions] = useState<Record<string, ReviewDecision>>({
     "usr-admin-01": { holderId: "usr-admin-01", status: "certified", decisionBy: "Sarah Jenkins", decisionAt: "2026-11-18T10:00:00Z" },
@@ -234,7 +237,7 @@ export default function AccessReviewsPage() {
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {Object.values(getAllRoles()).map((role) => {
-            const overdue = isRoleReviewOverdue(role);
+            const overdue = isRoleReviewOverdue(role, Date.now(), orgTimeZone);
             return (
               <div
                 key={role.key}

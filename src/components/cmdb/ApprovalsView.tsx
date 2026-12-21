@@ -29,7 +29,8 @@ import { useCMDB } from "@/context/cmdb-context";
 import { usePermission } from "@/components/rbac/usePermission";
 import { AccessDenied } from "@/components/rbac/AccessDenied";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
-import { formatDateTime, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 import type { FourEyesActionType, FourEyesApprovalRequest } from "@/types/cmdb";
 
 const ACTION_ICONS: Record<FourEyesActionType, React.ComponentType<{ className?: string }>> = {
@@ -39,6 +40,7 @@ const ACTION_ICONS: Record<FourEyesActionType, React.ComponentType<{ className?:
 };
 
 export function ApprovalsView() {
+  const { formatDateTime } = useTimezone();
   const {
     activeTenant,
     session,

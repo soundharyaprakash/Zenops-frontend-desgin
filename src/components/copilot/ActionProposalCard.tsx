@@ -5,6 +5,7 @@ import { ArrowRight, CheckCircle2, ShieldAlert, Sparkles, XCircle } from "lucide
 import { useCMDB } from "@/context/cmdb-context";
 import { useCopilot } from "./CopilotProvider";
 import { usePermission } from "@/components/rbac/usePermission";
+import { usePermissionStrict } from "@/lib/rbac/usePermissionStrict";
 import { PERMISSIONS, type ResourceContext } from "@/lib/rbac";
 import { resolveTenantId } from "@/lib/attestation/selectors";
 import type { ActionProposalCardData } from "@/lib/copilot/types";
@@ -25,10 +26,13 @@ export function ActionProposalCard({ messageId, card }: ActionProposalCardProps)
   const requiredPermission =
     card.actionKind === "draft_attestation_reminder"
       ? PERMISSIONS.ATTESTATION_MANAGE
+      : card.actionKind === "submit_plan_request"
+      ? PERMISSIONS.PLAN_MANAGE
       : PERMISSIONS.CI_EDIT;
 
   const resource: ResourceContext =
-    card.actionKind === "draft_attestation_reminder"
+    card.actionKind === "draft_attestation_reminder" ||
+    card.actionKind === "submit_plan_request"
       ? { tenantId }
       : targetCI
       ? {
@@ -41,8 +45,11 @@ export function ActionProposalCard({ messageId, card }: ActionProposalCardProps)
         }
       : { id: card.targetId, tenantId, name: card.targetName };
 
-  // Check RBAC via canonical usePermission hook (memoized policy decision)
-  const decision = usePermission(requiredPermission, resource);
+  // Check RBAC via canonical usePermission hook (strict for financial/plan actions)
+  const standardDecision = usePermission(requiredPermission, resource);
+  const strictPlanDecision = usePermissionStrict(PERMISSIONS.PLAN_MANAGE, resource);
+  const decision =
+    card.actionKind === "submit_plan_request" ? strictPlanDecision : standardDecision;
 
   const isApplied = status === "applied";
   const isDismissed = status === "dismissed";
@@ -118,7 +125,7 @@ export function ActionProposalCard({ messageId, card }: ActionProposalCardProps)
             title={!decision.allowed ? decision.reason : "Apply change to CMDB state"}
             className="px-3 py-1 rounded-lg bg-primary hover:bg-primary-hover text-white font-semibold text-[11.5px] transition-colors disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
           >
-            Apply
+            {card.actionKind === "submit_plan_request" ? "Submit Request" : "Apply"}
           </button>
         </div>
       )}

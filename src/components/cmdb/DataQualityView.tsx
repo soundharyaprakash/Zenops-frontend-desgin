@@ -42,11 +42,13 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
-import { formatDateTime, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 import { canApproveTask } from "@/lib/rbac-lite/canApproveTask";
 import {
   DQ_SEVERITY_LEVELS,
   DQ_CATEGORIES,
+  isDataQualityTaskOverdue,
   CANONICAL_CATEGORY_LIST,
   DQCategoryTab,
   isResolvedDQStatus,
@@ -63,6 +65,7 @@ import { AccessDenied } from "@/components/rbac/AccessDenied";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 
 export function DataQualityView() {
+  const { formatDateTime } = useTimezone();
   const { allowed: canViewCI, reason: denyReason } = usePermission(PERMISSIONS.CI_VIEW);
   const {
     dismissDQTask,
@@ -1423,6 +1426,8 @@ function TaskCardItem({
     ciName: task.ciName,
     ciClass: task.ciClass,
   });
+  const { formatDateTime, tenantDefaultTimezone } = useTimezone();
+  const isOverdue = isDataQualityTaskOverdue(task, tenantDefaultTimezone || "UTC");
 
   // Confidence explanation text (Priority 4, Item 20)
   const confidenceExplanation =
@@ -1588,7 +1593,14 @@ function TaskCardItem({
             {task.dueDate && (
               <>
                 <span>&bull;</span>
-                <span className="text-amber-600 font-medium">Due: {task.dueDate}</span>
+                <span
+                  className={cn(
+                    "font-medium",
+                    isOverdue ? "text-danger font-semibold" : "text-amber-600"
+                  )}
+                >
+                  {isOverdue ? `Overdue · Due: ${task.dueDate}` : `Due: ${task.dueDate}`}
+                </span>
               </>
             )}
 

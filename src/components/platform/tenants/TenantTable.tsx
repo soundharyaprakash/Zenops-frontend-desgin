@@ -123,7 +123,7 @@ export function TenantTable({ tenants, onSelectTenant }: TenantTableProps) {
               </TableCell>
 
               <TableCell className="px-4 py-3 text-right text-xs text-muted tabular-nums whitespace-nowrap">
-                {formatDateTime(tenant.createdAt, { dateOnly: true })}
+                {formatDateTime(tenant.createdAt, { style: "date" })}
               </TableCell>
             </TableRow>
           );

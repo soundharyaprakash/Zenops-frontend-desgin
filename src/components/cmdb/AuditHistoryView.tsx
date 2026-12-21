@@ -37,7 +37,9 @@ import { Drawer } from "@/components/ui/Drawer";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
 import { useLocationFilter } from "@/lib/location/location-context";
-import { formatDateTime, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 import {
   ActorChip,
   RelativeTime,
@@ -297,6 +299,7 @@ const CANONICAL_AUDIT_LOGS: EnrichedAuditEvent[] = [
 ];
 
 export function AuditHistoryView() {
+  const { timezone, formatDateTime } = useTimezone();
   const {
     activeTenant,
     showToast,
@@ -731,7 +734,7 @@ export function AuditHistoryView() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `zenops-audit-log-${new Date().toISOString().split("T")[0]}.csv`;
+        a.download = `zenops-audit-log-${formatDateKeyInTimeZone(new Date(), timezone)}.csv`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -742,7 +745,7 @@ export function AuditHistoryView() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `zenops-audit-manifest-${new Date().toISOString().split("T")[0]}.pdf`;
+        a.download = `zenops-audit-manifest-${formatDateKeyInTimeZone(new Date(), timezone)}.pdf`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);

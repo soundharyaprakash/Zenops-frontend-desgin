@@ -1,5 +1,12 @@
 import businessServicesData from "../../data/business-services.json";
 import { isAttestationValid } from "../cmdb-metrics/trust-score";
+import {
+  addDaysDateOnly,
+  endOfDateInTimeZoneMs,
+  formatDateKeyInTimeZone,
+  formatDateOnly,
+  formatDateTime,
+} from "../timezone/timezone";
 import type { ResourceContext, UserContext } from "../rbac/scope";
 import type { CIItem, CILocation, CIRelationship } from "../../types/cmdb";
 import {
@@ -108,22 +115,15 @@ export function getOwnerRoleLabel(
   return isBusinessOwner ? "Business Owner" : "Technical Owner";
 }
 
-export function formatShortDate(iso?: string): string {
+export function formatShortDate(iso?: string, timeZone: string = "UTC"): string {
   if (!iso) return "No activity yet";
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return "No activity yet";
-  return d.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  const formatted = formatDateTime(iso, { timeZone, style: "date" });
+  return formatted === "—" ? "No activity yet" : formatted;
 }
 
-function endOfDayMs(dateStr: string): number {
+function endOfDayMs(dateStr: string, orgTimeZone: string = "UTC"): number {
   if (!dateStr) return Number.MAX_SAFE_INTEGER;
-  const iso = dateStr.includes("T") ? dateStr : `${dateStr}T23:59:59.999Z`;
-  const ts = new Date(iso).getTime();
-  return isNaN(ts) ? Number.MAX_SAFE_INTEGER : ts;
+  return endOfDateInTimeZoneMs(dateStr, orgTimeZone);
 }
 
 /**
@@ -480,30 +480,32 @@ export interface CampaignUrgencyInfo {
  */
 export function getCampaignUrgencyInfo(
   campaign: AttestationCampaign,
-  now: Date = new Date()
+  now: Date = new Date(),
+  orgTimeZone: string = "UTC"
 ): CampaignUrgencyInfo {
   const effStatus = computeEffectiveCampaignStatus(campaign, now);
   if (effStatus === "Closed" || effStatus === "Cancelled" || !campaign.dueDate) {
     return { show: false, label: "", tone: "neutral", diffDays: 0 };
   }
 
-  const duePart = campaign.dueDate.split("T")[0];
-  const dueMs = new Date(`${duePart}T00:00:00Z`).getTime();
-  if (isNaN(dueMs)) {
+  const duePart = formatDateOnly(campaign.dueDate, { dateFormat: "YYYY-MM-DD" });
+  const deadlineMs = endOfDateInTimeZoneMs(duePart, orgTimeZone);
+  if (deadlineMs === Number.MAX_SAFE_INTEGER) {
     return { show: false, label: "", tone: "neutral", diffDays: 0 };
   }
 
-  const todayPart = now.toISOString().split("T")[0];
+  const dueMs = new Date(`${duePart}T00:00:00Z`).getTime();
+  const todayPart = formatDateKeyInTimeZone(now, orgTimeZone);
   const todayMs = new Date(`${todayPart}T00:00:00Z`).getTime();
   const diffDays = Math.round((dueMs - todayMs) / (24 * 60 * 60 * 1000));
 
-  if (diffDays < 0) {
-    const absDays = Math.abs(diffDays);
+  if (now.getTime() > deadlineMs) {
+    const absDays = Math.max(1, Math.abs(diffDays));
     return {
       show: true,
       label: `Overdue by ${absDays} ${absDays === 1 ? "day" : "days"}`,
       tone: "danger",
-      diffDays,
+      diffDays: -absDays,
     };
   }
 
@@ -655,21 +657,21 @@ export interface GracePeriodInfo {
  */
 export function getGracePeriodInfo(
   campaign: AttestationCampaign,
-  now: Date = new Date()
+  now: Date = new Date(),
+  orgTimeZone: string = "UTC"
 ): GracePeriodInfo {
   const eff = computeEffectiveCampaignStatus(campaign, now);
-  const duePart = (campaign.dueDate || "").split("T")[0];
+  const duePart = formatDateOnly(campaign.dueDate || "", { dateFormat: "YYYY-MM-DD" });
   const graceDays = campaign.graceDays ?? 7;
   if (eff !== "Closing" || !duePart) {
     return { inGrace: false, daysLeft: 0, unattestedDate: "", bannerText: "" };
   }
-  const dueDateObj = new Date(`${duePart}T00:00:00Z`);
-  if (isNaN(dueDateObj.getTime())) {
+  const unattestedDate = addDaysDateOnly(duePart, graceDays);
+  const unattestedMs = new Date(`${unattestedDate}T00:00:00Z`).getTime();
+  if (isNaN(unattestedMs)) {
     return { inGrace: false, daysLeft: 0, unattestedDate: "", bannerText: "" };
   }
-  const unattestedMs = dueDateObj.getTime() + graceDays * 24 * 60 * 60 * 1000;
-  const unattestedDate = new Date(unattestedMs).toISOString().split("T")[0];
-  const todayPart = now.toISOString().split("T")[0];
+  const todayPart = formatDateKeyInTimeZone(now, orgTimeZone);
   const todayMs = new Date(`${todayPart}T00:00:00Z`).getTime();
   const daysLeft = Math.max(0, Math.round((unattestedMs - todayMs) / (24 * 60 * 60 * 1000)));
   return {
@@ -696,7 +698,7 @@ export function getNextQuarterStartDate(
   const targetYear = nextQuarterStartMonth >= 12 ? year + 1 : year;
   const targetMonth = nextQuarterStartMonth % 12;
   const d = new Date(Date.UTC(targetYear, targetMonth, 1));
-  return d.toISOString().split("T")[0];
+  return formatDateKeyInTimeZone(d, "UTC");
 }
 
 /**

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { CIItem, CIClass } from "@/types/cmdb";
 import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 export interface CustomCINodeData {
   ci: CIItem;
@@ -82,6 +83,7 @@ function getStatusIndicatorColor(status: string) {
 }
 
 export const CustomCINode = memo(function CustomCINode({ data }: NodeProps) {
+  useTimezone();
   const nodeData = data as unknown as CustomCINodeData;
   const {
     ci,

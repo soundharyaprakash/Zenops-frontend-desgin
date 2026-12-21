@@ -28,7 +28,7 @@ export function TenantCard({ tenant, onClick, isPreview = false }: TenantCardPro
 
   const createdLabel = isPreview
     ? "Today"
-    : formatDateTime(tenant.createdAt, { dateOnly: true });
+    : formatDateTime(tenant.createdAt, { style: "date" });
 
   return (
     <Card

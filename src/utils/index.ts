@@ -29,7 +29,7 @@ export function formatDate(
   isoString: string | Date | number | null | undefined,
   options?: FormatDateTimeOptions
 ): string {
-  return formatTimezoneDateTime(isoString, { ...options, dateOnly: true });
+  return formatTimezoneDateTime(isoString, { ...options, style: "date" });
 }
 
 /**

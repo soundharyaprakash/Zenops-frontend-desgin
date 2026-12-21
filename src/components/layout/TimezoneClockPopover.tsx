@@ -19,12 +19,15 @@ import {
 
 type QuickActionItem =
   | { kind: "auto"; id: "__auto__"; label: string }
+  | { kind: "org"; id: "__org__"; label: string }
   | { kind: "tz"; id: string; option?: TimezoneOption };
 
 export function TimezoneClockPopover() {
   const {
     timezone,
+    mode,
     deviceTimezone,
+    tenantDefaultTimezone,
     isAutoDetect,
     hydrated,
     pinnedTimezones,
@@ -32,7 +35,8 @@ export function TimezoneClockPopover() {
     hourFormat,
     dateFormat,
     setUserTimezone,
-    useAutoTimezone,
+    useAutoTimezone: selectDeviceTimezone,
+    selectOrganisationTimezone,
     togglePinTimezone,
     setHourFormat,
     setDateFormat,
@@ -65,22 +69,27 @@ export function TimezoneClockPopover() {
 
   const filteredOptions = useMemo(() => searchTimezones(search), [search]);
 
-  // Flat keyboard-navigable list: Auto-detect + UTC + filtered options
+  // Flat keyboard-navigable list: Auto-detect + Organisation (if configured) + UTC + filtered options
   const navigableItems = useMemo<QuickActionItem[]>(() => {
     const items: QuickActionItem[] = [];
     const q = search.trim().toLowerCase();
     if (!q || "auto device detect".includes(q)) {
       items.push({ kind: "auto", id: "__auto__", label: "Use my device timezone (auto-detect)" });
     }
+    if (tenantDefaultTimezone && (!q || "organisation organization tenant org".includes(q) || tenantDefaultTimezone.toLowerCase().includes(q))) {
+      items.push({ kind: "org", id: "__org__", label: `Use organisation timezone (${tenantDefaultTimezone})` });
+    }
     filteredOptions.forEach((opt) => {
       items.push({ kind: "tz", id: opt.id, option: opt });
     });
     return items;
-  }, [filteredOptions, search]);
+  }, [filteredOptions, search, tenantDefaultTimezone]);
 
   const handleSelectItem = (item: QuickActionItem) => {
     if (item.kind === "auto") {
-      useAutoTimezone();
+      selectDeviceTimezone();
+    } else if (item.kind === "org") {
+      selectOrganisationTimezone();
     } else {
       setUserTimezone(item.id);
     }
@@ -333,25 +342,56 @@ export function TimezoneClockPopover() {
                           ? "bg-selected text-primary font-semibold"
                           : isHighlighted
                           ? "bg-sunken text-default"
-                          : "hover:bg-sunken text-default"
+                          : "hover:bg-sunken/70 text-default"
                       )}
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <Laptop className="w-3.5 h-3.5 text-primary shrink-0" />
-                        <div className="truncate">
-                          <span>Use my device timezone (auto-detect)</span>
-                          <span className="block text-[10px] text-muted font-mono">
-                            {deviceTimezone}
-                          </span>
+                        <div className="min-w-0">
+                          <p className="truncate">{item.label}</p>
+                          <p className="text-[10px] text-muted font-mono truncate">
+                            Detected: {deviceTimezone}
+                          </p>
                         </div>
                       </div>
                       {isAutoDetect && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
                     </button>
                   );
                 }
+                if (item.kind === "org") {
+                  const isOrgSelected = mode === "organisation";
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isOrgSelected}
+                      onClick={() => handleSelectItem(item)}
+                      className={cn(
+                        "w-full px-2 py-1.5 rounded-md flex items-center justify-between text-xs text-left transition-colors",
+                        isOrgSelected
+                          ? "bg-selected text-primary font-semibold"
+                          : isHighlighted
+                          ? "bg-sunken text-default"
+                          : "hover:bg-sunken/70 text-default"
+                      )}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Globe className="w-3.5 h-3.5 text-primary shrink-0" />
+                        <div className="min-w-0">
+                          <p className="truncate">{item.label}</p>
+                          <p className="text-[10px] text-muted font-mono truncate">
+                            Organisation default
+                          </p>
+                        </div>
+                      </div>
+                      {isOrgSelected && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
+                    </button>
+                  );
+                }
 
                 const opt = item.option!;
-                const isSelected = !isAutoDetect && timezone === opt.id;
+                const isSelected = mode === "custom" && timezone === opt.id;
                 const isPinned = pinnedTimezones.includes(opt.id);
                 const localTime = formatTimePart(now, opt.id, hourFormat === "12h", false);
                 const offset = getUtcOffsetString(now, opt.id);

@@ -18,6 +18,7 @@ import {
   Cloud,
 } from "lucide-react";
 import { CIRelationship, RelationshipType } from "@/types/cmdb";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 import { getEdgeBaseColor, getCriticalityStrokeWidth } from "./graph-theme";
 import { cn } from "@/lib/utils";
 
@@ -45,6 +46,7 @@ export const CustomCIEdge = memo(function CustomCIEdge({
   data,
   markerEnd,
 }: EdgeProps) {
+  const { formatDateTime } = useTimezone();
   const edgeData = data as unknown as CustomCIEdgeData;
   const {
     relationship,
@@ -235,7 +237,7 @@ export const CustomCIEdge = memo(function CustomCIEdge({
                 {relationship.lastSeen && (
                   <p>
                     <span className="text-text-secondary">Last Seen:</span>{" "}
-                    {new Date(relationship.lastSeen).toLocaleDateString()}
+                    {formatDateTime(relationship.lastSeen, { style: "date" })}
                   </p>
                 )}
               </div>

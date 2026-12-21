@@ -19,6 +19,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Lozenge } from "@/components/ui/Lozenge";
 import { TrustScoreRing } from "@/components/ui/TrustScoreRing";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 import { ServiceRecord } from "@/lib/services/serviceRecord";
 import { isBelowTarget } from "@/lib/services/bands";
 import {
@@ -54,6 +56,7 @@ export function ServiceDetailDrawer({
 }: ServiceDetailDrawerProps) {
   const { dataQualityTasks, updateCI, canEdit, session } = useCMDB();
   const { formatDisplayMoney } = useDisplayCurrency();
+  const { timezone, formatDateTime } = useTimezone();
 
   const [editing, setEditing] = useState(false);
   const [amount, setAmount] = useState("");
@@ -74,11 +77,11 @@ export function ServiceDetailDrawer({
     setValidFrom(
       service.revenueRisk.validFrom !== "-"
         ? service.revenueRisk.validFrom
-        : new Date().toISOString().split("T")[0]
+        : formatDateKeyInTimeZone(new Date(), timezone)
     );
     setRto(service.rtoMinutes !== null ? String(service.rtoMinutes) : "");
     setRpo(service.rpoMinutes !== null ? String(service.rpoMinutes) : "");
-  }, [service]);
+  }, [service, timezone]);
 
   useEffect(() => {
     if (!service) return;
@@ -149,9 +152,9 @@ export function ServiceDetailDrawer({
         currency,
         revenueCurrency: currency,
         revenueSource: source,
-        revenueValidFrom: validFrom || new Date().toISOString().split("T")[0],
+        revenueValidFrom: validFrom || formatDateKeyInTimeZone(new Date(), timezone),
         revenueDeclaredBy: session?.name || service.businessOwner.name,
-        revenueDeclaredAt: new Date().toISOString().split("T")[0],
+        revenueDeclaredAt: formatDateKeyInTimeZone(new Date(), timezone),
         rtoMinutes: parsedRto,
         rpoMinutes: parsedRpo,
       },
@@ -235,7 +238,7 @@ export function ServiceDetailDrawer({
                   </Lozenge>
                 </div>
                 <p className="text-[11px] text-text-muted">
-                  Score as of <span className="font-mono">{service.scoreAsOf.slice(0, 10)}</span>
+                  Score as of <span className="font-mono">{formatDateTime(service.scoreAsOf, { style: "date" })}</span>
                 </p>
               </div>
             </div>
@@ -416,7 +419,7 @@ export function ServiceDetailDrawer({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
                   <span>
                     Declared by <strong className="text-text-default">{service.revenueRisk.declaredBy}</strong>{" "}
-                    on <span className="font-mono">{service.revenueRisk.declaredAt}</span>
+                    on <span className="font-mono">{formatDateTime(service.revenueRisk.declaredAt, { style: "date" })}</span>
                   </span>
                   <Lozenge appearance="subtle" variant={confMeta.variant} size="xs">
                     {confMeta.label}
@@ -481,7 +484,7 @@ export function ServiceDetailDrawer({
             </div>
             <div className="p-2.5 rounded bg-surface border border-border">
               <span className="text-[10px] text-text-muted block">Last Attested</span>
-              <span className="font-mono font-bold text-xs">{service.liveContext.lastAttestationDate}</span>
+              <span className="font-mono font-bold text-xs">{formatDateTime(service.liveContext.lastAttestationDate, { style: "date" })}</span>
             </div>
           </div>
 

@@ -146,6 +146,14 @@ export const PAGE_SUGGESTED_PROMPTS: Record<CopilotPageKey, PromptBuilder> = {
     "Tell me about the Auditor role",
   ],
 
+  "plan-addons": () => [
+    "What is included in my current plan?",
+    "Compare Small, Mid-level, and Enterprise plans",
+    "What add-ons or upgrades are available?",
+    "Check my CI usage and plan limits",
+    "Request a new feature or plan upgrade",
+  ],
+
   relationships: (context) => {
     const { topCI, criticalCIs } = getTenantStats(context);
     const focusName = topCI?.name || "PROD-DB-MUMBAI-01";

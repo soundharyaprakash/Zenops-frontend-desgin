@@ -24,6 +24,7 @@ import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { PlatformTopologyGraph } from "@/components/platform/login/PlatformTopologyGraph";
 import {
   DEFAULT_DEMO_ADMIN,
+  PLATFORM_SESSION_COOKIE_NAME,
   getPlatformSession,
   setPlatformSession,
 } from "@/lib/platform/storage";
@@ -61,6 +62,7 @@ function setDemoMiddlewareCookie(email: string) {
   const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
   const maxAgeSec = Math.floor(SESSION_MAX_AGE_MS / 1000);
   document.cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(encoded)}; path=/; max-age=${maxAgeSec}; SameSite=Lax`;
+  document.cookie = `${PLATFORM_SESSION_COOKIE_NAME}=${encodeURIComponent(encoded)}; path=/; max-age=${maxAgeSec}; SameSite=Lax`;
 }
 
 export default function PlatformLoginPage() {
@@ -84,6 +86,7 @@ export default function PlatformLoginPage() {
   useEffect(() => {
     const existing = getPlatformSession();
     if (existing && existing.email) {
+      setDemoMiddlewareCookie(existing.email);
       router.replace("/platform/tenants");
       const fallbackTimer = setTimeout(() => {
         if (typeof window !== "undefined" && window.location.pathname.startsWith("/platform/login")) {

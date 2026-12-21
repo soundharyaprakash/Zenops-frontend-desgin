@@ -30,7 +30,6 @@ import { Button } from "@/components/ui/Button";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { useCMDB } from "@/context/cmdb-context";
 import { cn } from "@/lib/utils";
-import { formatDateTime } from "@/utils";
 import { TelemetryTrendChart } from "@/components/cmdb/TelemetryTrendChart";
 import { RadialArchitectureChart } from "@/components/cmdb/RadialArchitectureChart";
 import { TrustScoreAnalyticsCard } from "@/components/cmdb/TrustScoreAnalyticsCard";

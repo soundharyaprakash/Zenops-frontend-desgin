@@ -18,6 +18,7 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { useTimezone } from "@/lib/timezone/timezone-context";
+import { formatDateOnly } from "@/lib/timezone/timezone";
 import type { TenantBillingRecord } from "@/lib/platform/billing";
 import type { TenantPlan, TenantStatus } from "@/lib/platform/types";
 
@@ -34,7 +35,7 @@ export function SubscriptionsTable({
 }: SubscriptionsTableProps) {
   const router = useRouter();
   const { formatDisplayMoney, displayCurrency } = useDisplayCurrency();
-  const { formatDateTime } = useTimezone();
+  const { formatDateOnly } = useTimezone();
 
   const [search, setSearch] = useState("");
   const [planFilter, setPlanFilter] = useState<"all" | TenantPlan>("all");
@@ -92,7 +93,7 @@ export function SubscriptionsTable({
         r.tenant.status,
         formatDisplayMoney(r.monthlyTotalUsd).formatted,
         r.monthlyTotalUsd,
-        r.nextRenewalDate.slice(0, 10),
+        formatDateOnly(r.nextRenewalDate, { dateFormat: "YYYY-MM-DD" }),
         r.isBillable ? r.paymentStatus : "non_billable",
       ]
         .map(esc)
@@ -264,7 +265,7 @@ export function SubscriptionsTable({
 
                 <TableCell className="px-4 py-3 text-xs text-secondary tabular-nums">
                   {rec.isBillable
-                    ? formatDateTime(rec.nextRenewalDate, { dateOnly: true })
+                    ? formatDateOnly(rec.nextRenewalDate)
                     : "Non-billable"}
                 </TableCell>
 

@@ -12,8 +12,10 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Button } from "@/components/ui/Button";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 export default function SecurityLayout({ children }: { children: React.ReactNode }) {
+  const { formatDateTime } = useTimezone();
   const permDefine = usePermission(PERMISSIONS.ROLES_DEFINE);
   const permAssign = usePermission(PERMISSIONS.ROLES_ASSIGN);
   const permPolicy = usePermission(PERMISSIONS.SECURITY_POLICY_EDIT);
@@ -172,7 +174,7 @@ export default function SecurityLayout({ children }: { children: React.ReactNode
                 {modeDetails.expiresAt && (
                   <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                     <Clock className="w-3 h-3" />
-                    Expires: {new Date(modeDetails.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} (Dual-approved by {modeDetails.secondApprover || "CMDB Manager"})
+                    Expires: {formatDateTime(modeDetails.expiresAt, { style: "time" })} (Dual-approved by {modeDetails.secondApprover || "CMDB Manager"})
                   </span>
                 )}
               </span>

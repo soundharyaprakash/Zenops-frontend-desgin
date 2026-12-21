@@ -69,6 +69,18 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // 1b. Platform Admin plane isolation (/platform/* except /platform/login requires zenops_platform_session)
+  if (pathname === "/platform" || pathname.startsWith("/platform/")) {
+    if (pathname === "/platform/login" || pathname.startsWith("/platform/login/")) {
+      return NextResponse.next();
+    }
+    const platformCookie = request.cookies.get("zenops_platform_session")?.value;
+    if (!isValidSessionCookieValue(platformCookie)) {
+      return NextResponse.redirect(buildRedirectUrl(request, "/platform/login"));
+    }
+    return NextResponse.next();
+  }
+
   // 2. Read & validate session cookie
   const sessionCookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const isAuthenticated = isValidSessionCookieValue(sessionCookie);

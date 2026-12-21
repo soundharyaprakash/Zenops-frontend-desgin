@@ -27,6 +27,8 @@ import { Lozenge } from "@/components/ui/Lozenge";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useCMDB } from "@/context/cmdb-context";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { addDaysDateOnly, formatDateKeyInTimeZone } from "@/lib/timezone/timezone";
 import { getLocationDisplayName } from "@/lib/cmdb/locations";
 import { safeGetJson, safeSetJson } from "@/lib/storage";
 import { can } from "@/lib/rbac/policy";
@@ -135,6 +137,8 @@ export function OwnerTasksWorkspace({
 }: OwnerTasksWorkspaceProps) {
   const { session } = useCMDB();
   const { displayCurrency, ratesTable } = useDisplayCurrency();
+  const { timezone, tenantDefaultTimezone } = useTimezone();
+  const orgTimeZone = tenantDefaultTimezone || "UTC";
   const sessionUserCtx = useMemo(
     () => buildSessionUserContext(session, activeTenant),
     [session, activeTenant]
@@ -162,10 +166,9 @@ export function OwnerTasksWorkspace({
   // Delegate modal state
   const [isDelegateOpen, setIsDelegateOpen] = useState(false);
   const [delegateTo, setDelegateTo] = useState("");
-  const [delegateExpiry, setDelegateExpiry] = useState(() => {
-    const d = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    return d.toISOString().split("T")[0];
-  });
+  const [delegateExpiry, setDelegateExpiry] = useState(() =>
+    addDaysDateOnly(formatDateKeyInTimeZone(new Date(), timezone), 7)
+  );
   const [delegateReason, setDelegateReason] = useState("");
   const [delegateError, setDelegateError] = useState<string | null>(null);
 
@@ -438,9 +441,9 @@ export function OwnerTasksWorkspace({
                       <span>
                         Due {campaign.dueDate} &bull; {items.length} task(s) in queue
                       </span>
-                      {getGracePeriodInfo(campaign).inGrace && (
+                      {getGracePeriodInfo(campaign, new Date(), orgTimeZone).inGrace && (
                         <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                          {getGracePeriodInfo(campaign).bannerText}
+                          {getGracePeriodInfo(campaign, new Date(), orgTimeZone).bannerText}
                         </span>
                       )}
                     </p>

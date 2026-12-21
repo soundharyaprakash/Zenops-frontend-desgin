@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { safeGetJson, safeSetJson } from "@/lib/storage";
+import { endOfDateInTimeZoneMs } from "@/lib/timezone/timezone";
 import type { CurrencyCode } from "@/lib/currency";
 import { appendPlatformAuditEvent } from "@/lib/platform/platform-audit-store";
 import {
@@ -175,6 +176,54 @@ function nextRequestId(existing: CustomerRequest[], year: number): string {
   return `${prefix}${String(maxSeq + 1).padStart(4, "0")}`;
 }
 
+export function submitCustomerRequest(input: CreateCustomerRequestInput): CustomerRequest {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const all = readAllRequests();
+  const id = nextRequestId(all, now.getUTCFullYear());
+  const actor = input.actor || input.contactName || "Customer Admin";
+
+  const created: CustomerRequest = {
+    id,
+    tenantId: input.tenantId,
+    tenantName: input.tenantName,
+    type: input.type,
+    featureKey: input.featureKey,
+    targetPlan: input.targetPlan,
+    title: input.title.trim(),
+    message: input.message.trim(),
+    priority: input.priority,
+    contactName: input.contactName.trim(),
+    contactEmail: input.contactEmail.trim(),
+    status: "submitted",
+    history: [
+      {
+        at: nowIso,
+        actor,
+        action: "request.submitted",
+        note: `Submitted ${input.type.replace(/_/g, " ")} request (${input.priority})`,
+      },
+    ],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  writeAllRequests([created, ...all]);
+
+  appendPlatformAuditEvent({
+    module: "tenants",
+    action: "plan_request.submitted",
+    target: `${input.tenantName} (${created.id})`,
+    tenantId: input.tenantId,
+    tenantName: input.tenantName,
+    summary: `Customer requested: ${created.title}`,
+    afterValue: "submitted",
+    severity: input.priority === "urgent" ? "notice" : "info",
+  });
+
+  return created;
+}
+
 export function useCustomerRequests(tenantId: string) {
   const [requests, setRequests] = useState<CustomerRequest[]>([]);
   const [hydrated, setHydrated] = useState(false);
@@ -205,51 +254,7 @@ export function useCustomerRequests(tenantId: string) {
 
   const createRequest = useCallback(
     (input: CreateCustomerRequestInput): CustomerRequest => {
-      const now = new Date();
-      const nowIso = now.toISOString();
-      const all = readAllRequests();
-      const id = nextRequestId(all, now.getFullYear());
-      const actor = input.actor || input.contactName || "Customer Admin";
-
-      const created: CustomerRequest = {
-        id,
-        tenantId: input.tenantId,
-        tenantName: input.tenantName,
-        type: input.type,
-        featureKey: input.featureKey,
-        targetPlan: input.targetPlan,
-        title: input.title.trim(),
-        message: input.message.trim(),
-        priority: input.priority,
-        contactName: input.contactName.trim(),
-        contactEmail: input.contactEmail.trim(),
-        status: "submitted",
-        history: [
-          {
-            at: nowIso,
-            actor,
-            action: "request.submitted",
-            note: `Submitted ${input.type.replace(/_/g, " ")} request (${input.priority})`,
-          },
-        ],
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-
-      writeAllRequests([created, ...all]);
-
-      appendPlatformAuditEvent({
-        module: "tenants",
-        action: "plan_request.submitted",
-        target: `${input.tenantName} (${created.id})`,
-        tenantId: input.tenantId,
-        tenantName: input.tenantName,
-        summary: `Customer requested: ${created.title}`,
-        afterValue: "submitted",
-        severity: input.priority === "urgent" ? "notice" : "info",
-      });
-
-      return created;
+      return submitCustomerRequest(input);
     },
     []
   );
@@ -449,11 +454,14 @@ export function useCustomerRequests(tenantId: string) {
   };
 }
 
-export function isQuoteExpired(quote?: CustomerRequestQuote): boolean {
+export function isQuoteExpired(
+  quote?: CustomerRequestQuote,
+  orgTimeZone: string = "UTC"
+): boolean {
   if (!quote || !quote.validUntil) return false;
-  const endMs = new Date(`${quote.validUntil}T23:59:59Z`).getTime();
-  if (!Number.isFinite(endMs)) return false;
-  return endMs < Date.now();
+  const endMs = endOfDateInTimeZoneMs(quote.validUntil, orgTimeZone);
+  if (endMs === Number.MAX_SAFE_INTEGER) return false;
+  return Date.now() > endMs;
 }
 
 export function listAllRequests(): CustomerRequest[] {

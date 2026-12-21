@@ -23,6 +23,8 @@ import { Can } from "@/components/rbac/Can";
 import { usePermission } from "@/components/rbac/usePermission";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
+import { useTimezone } from "@/lib/timezone/timezone-context";
+import { formatDateOnly } from "@/lib/timezone/timezone";
 import {
   OwnerAttestationProgress,
   deriveCampaignOwnerProgress,
@@ -441,6 +443,8 @@ export function CampaignCard({
 }: CampaignCardProps) {
   const { allowed: canManage } = usePermission(PERMISSIONS.ATTESTATION_MANAGE);
   const { displayCurrency, ratesTable } = useDisplayCurrency();
+  const { tenantDefaultTimezone } = useTimezone();
+  const orgTimeZone = tenantDefaultTimezone || "UTC";
 
   const businessImpact = useMemo(
     () =>
@@ -459,8 +463,14 @@ export function CampaignCard({
     [campaign]
   );
   const stats = useMemo(() => campaignStats(campaign), [campaign]);
-  const urgency = useMemo(() => getCampaignUrgencyInfo(campaign), [campaign]);
-  const graceInfo = useMemo(() => getGracePeriodInfo(campaign), [campaign]);
+  const urgency = useMemo(
+    () => getCampaignUrgencyInfo(campaign, new Date(), orgTimeZone),
+    [campaign, orgTimeZone]
+  );
+  const graceInfo = useMemo(
+    () => getGracePeriodInfo(campaign, new Date(), orgTimeZone),
+    [campaign, orgTimeZone]
+  );
   const escalationCandidates = useMemo(
     () => computeEscalationCandidates(campaign),
     [campaign]
@@ -491,7 +501,7 @@ export function CampaignCard({
         : order.indexOf(effStatus as (typeof order)[number]);
     const unattestedEstimate =
       graceInfo.unattestedDate ||
-      (campaign.dueDate ? campaign.dueDate.split("T")[0] : "");
+      (campaign.dueDate ? formatDateOnly(campaign.dueDate, { dateFormat: "YYYY-MM-DD" }) : "");
     return [
       {
         key: "Draft",

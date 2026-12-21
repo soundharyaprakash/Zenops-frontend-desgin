@@ -8,6 +8,18 @@ import {
   HEALTH_BANDS,
   getHealthBand,
 } from "../services/serviceRecord";
+import { endOfDateInTimeZoneMs, formatDateKeyInTimeZone } from "../timezone/timezone";
+
+export function isDataQualityTaskOverdue(
+  task: Pick<DataQualityTask, "dueDate" | "status">,
+  orgTimeZone = "UTC",
+  nowMs: number = Date.now()
+): boolean {
+  if (!task.dueDate) return false;
+  if (task.status !== "Pending" && task.status !== "Awaiting owner acceptance") return false;
+  const deadlineMs = endOfDateInTimeZoneMs(task.dueDate, orgTimeZone);
+  return Number.isFinite(deadlineMs) && nowMs > deadlineMs;
+}
 
 export { HEALTH_BANDS, getHealthBand };
 
@@ -723,7 +735,7 @@ export function enrichAndReconcileTasks(
     if (!enriched.dueDate) {
       const createdTime = new Date(enriched.createdAt).getTime();
       const dueTime = isNaN(createdTime) ? now + 3 * 86400000 : createdTime + 7 * 86400000;
-      enriched.dueDate = new Date(dueTime).toISOString().split("T")[0];
+      enriched.dueDate = formatDateKeyInTimeZone(new Date(dueTime), "UTC");
     }
 
     // Specific enrichments with approved non-admin approvers (Follow-up Item 4)

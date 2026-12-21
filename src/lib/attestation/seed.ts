@@ -7,6 +7,7 @@ import {
 } from "./selectors";
 import type { AttestationCampaign, AttestationItem, CampaignScope } from "./types";
 import type { CIItem } from "../../types/cmdb";
+import { formatDateKeyInTimeZone } from "../timezone/timezone";
 
 function tenantNumericPrefix(tenantId: string): string {
   const resolved = resolveTenantId(tenantId);
@@ -24,7 +25,7 @@ function tenantLabel(tenantId: string): string {
 
 function addDaysDateStr(base: Date, deltaDays: number): string {
   const d = new Date(base.getTime() + deltaDays * 24 * 60 * 60 * 1000);
-  return d.toISOString().slice(0, 10);
+  return formatDateKeyInTimeZone(d, "UTC");
 }
 
 function addDaysIsoStr(base: Date, deltaDays: number, hhmmss = "10:00:00"): string {

@@ -117,7 +117,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
 
         {/* Footer */}
         <div className="relative z-10 flex items-center justify-between text-xs text-muted pt-4 border-t border-border/60">
-          <span>&copy; {new Date().getFullYear()} ZenDev Software Technologies</span>
+          <span>&copy; {new Date().getUTCFullYear()} ZenDev Software Technologies</span>
           <span className="font-mono text-[11px]">v3.2.0 • ISO 27001 Certified</span>
         </div>
       </div>
@@ -233,7 +233,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
 
         {/* Mobile footer */}
         <div className="lg:hidden text-center text-xs text-muted pt-4 border-t border-border/40 w-full max-w-md mx-auto">
-          &copy; {new Date().getFullYear()} ZenDev Software Technologies
+          &copy; {new Date().getUTCFullYear()} ZenDev Software Technologies
         </div>
       </div>
     </div>

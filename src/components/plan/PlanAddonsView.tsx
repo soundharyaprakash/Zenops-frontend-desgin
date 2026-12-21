@@ -50,6 +50,9 @@ import { TenantBillingTab } from "./TenantBillingTab";
 import { TenantRequestsTab } from "./TenantRequestsTab";
 import { RequestFormModal } from "./RequestFormModal";
 import { RequestDetailDrawer } from "./RequestDetailDrawer";
+import { usePermissionStrict } from "@/lib/rbac/usePermissionStrict";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
+import { AskAdminButton } from "./AskAdminButton";
 
 type PlanTabId = "overview" | "compare" | "addons" | "billing" | "requests";
 
@@ -65,6 +68,7 @@ export function PlanAddonsView() {
     showToast,
   } = useCMDB();
   const { formatDisplayMoney } = useDisplayCurrency();
+  const { allowed: canManagePlan } = usePermissionStrict(PERMISSIONS.PLAN_MANAGE);
 
   const [mounted, setMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<PlanTabId>("overview");
@@ -168,6 +172,12 @@ export function PlanAddonsView() {
     setContactOpen(true);
   };
 
+  useEffect(() => {
+    if (!canManagePlan && (activeTab === "billing" || activeTab === "requests")) {
+      setActiveTab("overview");
+    }
+  }, [canManagePlan, activeTab]);
+
   if (!mounted || !snapshot || !breakdown) {
     return (
       <div className="space-y-5">
@@ -231,11 +241,16 @@ export function PlanAddonsView() {
     { id: "overview", label: "Overview" },
     { id: "compare", label: "Compare plans" },
     { id: "addons", label: "Add-ons", count: breakdown.addons.length },
-    { id: "billing", label: "Billing" },
-    { id: "requests", label: "Requests", count: tenantRequests.length },
+    ...(canManagePlan
+      ? [
+          { id: "billing", label: "Billing" },
+          { id: "requests", label: "Requests", count: tenantRequests.length },
+        ]
+      : []),
   ];
 
   const handleAddAddon = (item: CategorizedFeatureItem) => {
+    if (!canManagePlan) return;
     setCheckoutOrder({
       kind: "addon",
       featureKey: item.feature.key,
@@ -249,6 +264,7 @@ export function PlanAddonsView() {
   };
 
   const handleStartUpgrade = (order: CheckoutOrder) => {
+    if (!canManagePlan) return;
     setCheckoutOrder(order);
     setCheckoutOpen(true);
   };
@@ -268,14 +284,18 @@ export function PlanAddonsView() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <Button
-            variant="outline"
-            size="sm"
-            leftIcon={<MessageSquarePlus className="w-3.5 h-3.5" />}
-            onClick={() => openRequestForm({ type: "add_feature" })}
-          >
-            Request a feature or customization
-          </Button>
+          {canManagePlan ? (
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<MessageSquarePlus className="w-3.5 h-3.5" />}
+              onClick={() => openRequestForm({ type: "add_feature" })}
+            >
+              Request a feature or customization
+            </Button>
+          ) : (
+            <AskAdminButton />
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -284,16 +304,19 @@ export function PlanAddonsView() {
           >
             Contact sales
           </Button>
-          {nextUpgradeName && (
-            <Button
-              variant="primary"
-              size="sm"
-              rightIcon={<ArrowUpRight className="w-3.5 h-3.5" />}
-              onClick={() => setUpgradeOpen(true)}
-            >
-              Upgrade to {nextUpgradeName}
-            </Button>
-          )}
+          {nextUpgradeName &&
+            (canManagePlan ? (
+              <Button
+                variant="primary"
+                size="sm"
+                rightIcon={<ArrowUpRight className="w-3.5 h-3.5" />}
+                onClick={() => setUpgradeOpen(true)}
+              >
+                Upgrade to {nextUpgradeName}
+              </Button>
+            ) : (
+              <AskAdminButton />
+            ))}
         </div>
       </div>
 
@@ -441,28 +464,34 @@ export function PlanAddonsView() {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="flex-1"
-                        leftIcon={<Plus className="w-3.5 h-3.5" />}
-                        onClick={() => handleAddAddon(item)}
-                      >
-                        Add to plan
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          openRequestForm({
-                            type: "add_feature",
-                            featureKey: item.feature.key,
-                            title: `Enable ${item.feature.name}`,
-                          })
-                        }
-                      >
-                        Request instead
-                      </Button>
+                      {canManagePlan ? (
+                        <>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="flex-1"
+                            leftIcon={<Plus className="w-3.5 h-3.5" />}
+                            onClick={() => handleAddAddon(item)}
+                          >
+                            Add to plan
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              openRequestForm({
+                                type: "add_feature",
+                                featureKey: item.feature.key,
+                                title: `Enable ${item.feature.name}`,
+                              })
+                            }
+                          >
+                            Request instead
+                          </Button>
+                        </>
+                      ) : (
+                        <AskAdminButton className="flex-1" />
+                      )}
                     </div>
                   </Card>
                 ))}
@@ -523,16 +552,19 @@ export function PlanAddonsView() {
                       Features currently locked on {planConfig.name}.
                     </p>
                   </div>
-                  {nextUpgradeName && (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      rightIcon={<ArrowUpRight className="w-3.5 h-3.5" />}
-                      onClick={() => setUpgradeOpen(true)}
-                    >
-                      Upgrade to {nextUpgradeName}
-                    </Button>
-                  )}
+                  {nextUpgradeName &&
+                    (canManagePlan ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        rightIcon={<ArrowUpRight className="w-3.5 h-3.5" />}
+                        onClick={() => setUpgradeOpen(true)}
+                      >
+                        Upgrade to {nextUpgradeName}
+                      </Button>
+                    ) : (
+                      <AskAdminButton />
+                    ))}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -640,29 +672,37 @@ export function PlanAddonsView() {
                       Active
                     </Button>
                   ) : isAvailable ? (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      leftIcon={<Plus className="w-3.5 h-3.5" />}
-                      onClick={() => handleAddAddon(item)}
-                    >
-                      Add to plan
-                    </Button>
+                    canManagePlan ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        leftIcon={<Plus className="w-3.5 h-3.5" />}
+                        onClick={() => handleAddAddon(item)}
+                      >
+                        Add to plan
+                      </Button>
+                    ) : (
+                      <AskAdminButton />
+                    )
                   ) : (
                     <div className="flex items-center gap-1.5">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          openRequestForm({
-                            type: "add_feature",
-                            featureKey: item.feature.key,
-                            title: `Request ${item.feature.name}`,
-                          })
-                        }
-                      >
-                        Request instead
-                      </Button>
+                      {canManagePlan ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            openRequestForm({
+                              type: "add_feature",
+                              featureKey: item.feature.key,
+                              title: `Request ${item.feature.name}`,
+                            })
+                          }
+                        >
+                          Request instead
+                        </Button>
+                      ) : (
+                        <AskAdminButton />
+                      )}
                       <Button
                         variant="outline"
                         size="sm"
@@ -680,12 +720,12 @@ export function PlanAddonsView() {
       )}
 
       {/* BILLING TAB */}
-      {activeTab === "billing" && (
+      {canManagePlan && activeTab === "billing" && (
         <TenantBillingTab tenantId={activeManagedTenant.id} tenantName={activeTenant} />
       )}
 
       {/* REQUESTS TAB */}
-      {activeTab === "requests" && (
+      {canManagePlan && activeTab === "requests" && (
         <TenantRequestsTab
           requests={tenantRequests}
           hydrated={requestsHydrated}

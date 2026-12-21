@@ -165,9 +165,12 @@ export function AuditFeed({
                     </div>
                   </div>
 
-                  <span className="font-mono text-[11px] text-muted tabular-nums shrink-0">
-                    {mounted ? formatDateTime(evt.timestamp) : evt.timestamp.slice(0, 16)}
-                  </span>
+                  <time
+                    dateTime={evt.timestamp}
+                    className="font-mono text-[11px] text-muted tabular-nums shrink-0"
+                  >
+                    {mounted ? formatDateTime(evt.timestamp) : "—"}
+                  </time>
                 </button>
               );
             })}

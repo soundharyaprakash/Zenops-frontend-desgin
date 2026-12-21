@@ -16,9 +16,11 @@ import {
 } from "@/lib/currency";
 import {
   TimezoneContext,
+  normalizeStoredTimezonePrefs,
   type UserTimezonePreferences,
 } from "@/lib/timezone/timezone-context";
 import {
+  formatDateOnly as formatTzDateOnly,
   formatDateTime as formatTzDateTime,
   getDeviceTimeZone,
   isValidTimeZone,
@@ -37,11 +39,12 @@ import { safeGetItem, safeGetJson, safeRemoveItem, safeSetItem, safeSetJson } fr
 
 const PLATFORM_CURRENCY_KEY = "zenops_platform_currency";
 const PLATFORM_CURRENCY_COMPACT_KEY = "zenops_platform_currency_compact";
-const PLATFORM_TIMEZONE_KEY = "zenops_platform_timezone_prefs_v1";
+const LEGACY_PLATFORM_TIMEZONE_KEY = "zenops_platform_timezone_prefs_v1";
+const PLATFORM_TIMEZONE_KEY = "zenops_platform_timezone_prefs_v2";
 const PLATFORM_LOCATION_KEY = "zenops_platform_location_ids_v1";
 
 const DEFAULT_PLATFORM_TZ_PREFS: UserTimezonePreferences = {
-  mode: "auto",
+  mode: "device",
   userTimezone: null,
   recentTimezones: [],
   pinnedTimezones: [],
@@ -138,28 +141,30 @@ function PlatformTimezoneProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setDeviceTimezone(getDeviceTimeZone());
-    const stored = safeGetJson<Partial<UserTimezonePreferences> | null>(
-      PLATFORM_TIMEZONE_KEY,
-      null
-    );
-    if (stored && typeof stored === "object") {
-      setPrefs({
-        mode: stored.mode === "custom" ? "custom" : "auto",
-        userTimezone: isValidTimeZone(stored.userTimezone) ? stored.userTimezone : null,
-        recentTimezones: Array.isArray(stored.recentTimezones)
-          ? stored.recentTimezones.filter((t) => isValidTimeZone(t)).slice(0, 5)
-          : [],
-        pinnedTimezones: Array.isArray(stored.pinnedTimezones)
-          ? stored.pinnedTimezones.filter((t) => isValidTimeZone(t)).slice(0, 3)
-          : [],
-        hourFormat: stored.hourFormat === "24h" ? "24h" : "12h",
-        dateFormat:
-          stored.dateFormat === "MM/DD/YYYY" || stored.dateFormat === "YYYY-MM-DD"
-            ? stored.dateFormat
-            : "DD MMM YYYY",
-      });
+    const v2 = safeGetJson<Record<string, unknown> | null>(PLATFORM_TIMEZONE_KEY, null);
+    if (v2 && typeof v2 === "object") {
+      setPrefs(normalizeStoredTimezonePrefs(v2, false));
+    } else {
+      const v1 = safeGetJson<Record<string, unknown> | null>(LEGACY_PLATFORM_TIMEZONE_KEY, null);
+      if (v1 && typeof v1 === "object") {
+        const migrated = normalizeStoredTimezonePrefs(v1, false);
+        setPrefs(migrated);
+        safeSetJson(PLATFORM_TIMEZONE_KEY, migrated);
+      }
     }
     setHydrated(true);
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== PLATFORM_TIMEZONE_KEY) return;
+      try {
+        const parsed = e.newValue ? (JSON.parse(e.newValue) as Record<string, unknown>) : null;
+        setPrefs(normalizeStoredTimezonePrefs(parsed, false));
+      } catch {
+        setPrefs(DEFAULT_PLATFORM_TZ_PREFS);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   const persistPrefs = (next: UserTimezonePreferences) => {
@@ -170,9 +175,11 @@ function PlatformTimezoneProvider({ children }: { children: React.ReactNode }) {
   const effectiveTimezone = useMemo(
     () =>
       resolveEffectiveTimezone({
-        userTimezone: prefs.mode === "custom" ? prefs.userTimezone : null,
+        mode: prefs.mode,
+        userTimezone: prefs.userTimezone,
         tenantDefaultTimezone: null,
         deviceTimezone,
+        allowOrganisationMode: false,
       }),
     [prefs.mode, prefs.userTimezone, deviceTimezone]
   );
@@ -180,11 +187,13 @@ function PlatformTimezoneProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo(
     () => ({
       timezone: effectiveTimezone,
+      mode: prefs.mode,
       deviceTimezone,
       tenantDefaultTimezone: null,
-      userTimezone: prefs.userTimezone,
-      isAutoDetect: prefs.mode === "auto" || !prefs.userTimezone,
+      userTimezone: prefs.mode === "custom" ? prefs.userTimezone : null,
+      isAutoDetect: prefs.mode === "device" || !prefs.userTimezone,
       hydrated,
+      ready: hydrated,
       pinnedTimezones: prefs.pinnedTimezones,
       recentTimezones: prefs.recentTimezones,
       hourFormat: prefs.hourFormat,
@@ -206,10 +215,11 @@ function PlatformTimezoneProvider({ children }: { children: React.ReactNode }) {
       useAutoTimezone: () => {
         persistPrefs({
           ...prefs,
-          mode: "auto",
+          mode: "device",
           userTimezone: null,
         });
       },
+      selectOrganisationTimezone: () => {},
       togglePinTimezone: (tz: string) => {
         if (!isValidTimeZone(tz)) return;
         const clean = tz.trim();
@@ -228,13 +238,24 @@ function PlatformTimezoneProvider({ children }: { children: React.ReactNode }) {
       formatDateTime: (
         date: Date | string | number | null | undefined,
         options: FormatDateTimeOptions = {}
-      ) =>
-        formatTzDateTime(date, {
+      ) => {
+        if (!hydrated) return "—";
+        return formatTzDateTime(date, {
           timeZone: effectiveTimezone,
           hour12: prefs.hourFormat === "12h",
           dateFormat: prefs.dateFormat,
           ...options,
-        }),
+        });
+      },
+      formatDateOnly: (
+        date: Date | string | number | null | undefined,
+        options: { dateFormat?: TimezoneDateFormat } = {}
+      ) => {
+        if (!hydrated) return "—";
+        return formatTzDateOnly(date, {
+          dateFormat: options.dateFormat ?? prefs.dateFormat,
+        });
+      },
     }),
     [effectiveTimezone, deviceTimezone, prefs, hydrated]
   );

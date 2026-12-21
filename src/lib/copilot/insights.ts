@@ -5,6 +5,8 @@ import {
   findTopOverdueAttestor,
 } from "./mockData";
 import { dashboardAttestationMetrics } from "../attestation/selectors";
+import { getCopilotFeatureState, readCopilotPlanSnapshot } from "./planHelper";
+import { PLAN_CATALOG } from "../platform/plans";
 import type { CopilotContext } from "./types";
 
 export interface CopilotInsight {
@@ -129,6 +131,50 @@ export function computePageInsights(context: CopilotContext): CopilotInsight[] {
         prompt: "Which CIs have no owner?",
       });
     }
+  } else if (pageKey === "plan-addons") {
+    const planId = context.activePlan || "enterprise";
+    const snapshot = readCopilotPlanSnapshot();
+    const planMeta = PLAN_CATALOG[planId];
+    const planConfig = snapshot.plans[planId];
+    const ciLimit = planConfig?.ciLimit ?? planMeta.defaultCiLimit;
+    const ciLimitLabel = planId === "enterprise" ? "25,000+" : ciLimit.toLocaleString();
+    const addonCount = snapshot.features.filter(
+      (f) => getCopilotFeatureState(snapshot, f, planId) === "addon"
+    ).length;
+    const lockedCount = snapshot.features.filter(
+      (f) => getCopilotFeatureState(snapshot, f, planId) === "off"
+    ).length;
+
+    add({
+      id: "plan-summary",
+      label: `${planMeta.name} plan · ${cis.length} / ${ciLimitLabel} CIs`,
+      detail: `${planMeta.tagline}`,
+      severity: cis.length >= ciLimit ? "critical" : "info",
+      prompt: "What is included in my current plan?",
+    });
+    add({
+      id: "plan-addons-available",
+      label:
+        addonCount + lockedCount > 0
+          ? `${addonCount} add-on(s) · ${lockedCount} higher-tier feature(s)`
+          : "All 23 capabilities unlocked",
+      detail:
+        addonCount + lockedCount > 0
+          ? "Ask about add-on pricing ($39/mo) or plan upgrades."
+          : "Compare limits or request custom capabilities.",
+      severity: "info",
+      prompt:
+        addonCount + lockedCount > 0
+          ? "What add-ons or upgrades are available?"
+          : "Compare Small, Mid-level, and Enterprise plans",
+    });
+    add({
+      id: "plan-raise-req",
+      label: "Need a feature or custom capability?",
+      detail: "Raise a plan or customization request directly from Copilot.",
+      severity: "info",
+      prompt: "Request a new feature or plan upgrade",
+    });
   } else if (pageKey === "relationships" || pageKey === "services") {
     if (tier1CIs.length > 0) {
       add({

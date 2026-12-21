@@ -56,7 +56,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
-import { cn, formatDateTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { useTimezone } from "@/lib/timezone/timezone-context";
 
 interface LocationFormState {
   name: string;
@@ -147,6 +148,7 @@ function filterTree(
 }
 
 export function LocationsManagementView() {
+  const { formatDateTime } = useTimezone();
   const {
     cis,
     locations,
@@ -305,6 +307,21 @@ export function LocationsManagementView() {
     () => (importOpen && csvText.trim() ? previewLocationsCSVImport(csvText, locations, activeTenant) : []),
     [importOpen, csvText, locations, activeTenant]
   );
+
+  const validParentsForFormType = useMemo(() => {
+    const allowed = ALLOWED_PARENTS_BY_TYPE[form.type] || [];
+    return locations.filter(
+      (l) => allowed.includes(l.type) && !editingExcludeIds.has(l.id)
+    );
+  }, [form.type, locations, editingExcludeIds]);
+
+  const validParentsForMove = useMemo(() => {
+    if (!selectedLoc) return [];
+    const allowed = ALLOWED_PARENTS_BY_TYPE[selectedLoc.type] || [];
+    return locations.filter(
+      (l) => allowed.includes(l.type) && !excludeSelfAndDescendants.has(l.id)
+    );
+  }, [selectedLoc, locations, excludeSelfAndDescendants]);
 
   if (!canView) {
     return (
@@ -576,21 +593,6 @@ export function LocationsManagementView() {
       </div>
     );
   };
-
-  const validParentsForFormType = useMemo(() => {
-    const allowed = ALLOWED_PARENTS_BY_TYPE[form.type] || [];
-    return locations.filter(
-      (l) => allowed.includes(l.type) && !editingExcludeIds.has(l.id)
-    );
-  }, [form.type, locations, editingExcludeIds]);
-
-  const validParentsForMove = useMemo(() => {
-    if (!selectedLoc) return [];
-    const allowed = ALLOWED_PARENTS_BY_TYPE[selectedLoc.type] || [];
-    return locations.filter(
-      (l) => allowed.includes(l.type) && !excludeSelfAndDescendants.has(l.id)
-    );
-  }, [selectedLoc, locations, excludeSelfAndDescendants]);
 
   const needsReplacementForDelete =
     Boolean(deleteImpact && (deleteImpact.totalAffectedCIs > 0 || deleteImpact.childLocations > 0));

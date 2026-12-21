@@ -141,7 +141,7 @@ export function TenantDetailDrawer({
             </p>
             <p className="text-[11px] text-secondary tabular-nums">
               Created{" "}
-              {formatDateTime(tenant.createdAt, { dateOnly: true })}
+              {formatDateTime(tenant.createdAt, { style: "date" })}
             </p>
           </div>
         </div>

@@ -305,11 +305,11 @@ export function getCanonicalServiceRecords(
     const currency = (ci.revenueCurrency || ci.currency || "USD").trim().toUpperCase();
     const revenueSource: RevenueFigureSource =
       ci.revenueSource || (hasRevenue ? "Declared by owner" : "Estimated");
-    const revenueValidFrom = ci.revenueValidFrom || ci.installDate || (ci.createdAt ? ci.createdAt.slice(0, 10) : "-");
+    const revenueValidFrom = ci.revenueValidFrom || ci.installDate || ci.createdAt || "-";
     const revenueDeclaredBy =
       ci.revenueDeclaredBy ||
       cleanOwnerName((ci.attributes?.businessOwner as string | undefined) || ci.owner || seedHint?.owner);
-    const revenueDeclaredAt = ci.revenueDeclaredAt || ci.lastVerified || (ci.updatedAt ? ci.updatedAt.slice(0, 10) : "-");
+    const revenueDeclaredAt = ci.revenueDeclaredAt || ci.lastVerified || ci.updatedAt || "-";
 
     const rtoExposure =
       hasRevenue && rtoMinutes !== null
@@ -473,7 +473,7 @@ export function getCanonicalServiceRecords(
       liveContext: {
         openIncidents: openIncidentsCount,
         upcomingChanges: upcomingChangesCount,
-        lastAttestationDate: ci.lastVerified ? ci.lastVerified.slice(0, 10) : "-",
+        lastAttestationDate: ci.lastVerified || "-",
         staleCiCount: staleCount,
         scoreTrend,
       },

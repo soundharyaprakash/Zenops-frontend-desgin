@@ -33,7 +33,7 @@ export function PlatformTopologyGraph() {
   const glowId = `cp-glow-${uid}`;
 
   return (
-    <div className="relative rounded-card border border-white/10 bg-[#0B1222]/90 p-4 shadow-raised overflow-hidden">
+    <div className="relative max-w-[430px] rounded-card border border-white/10 bg-[#0B1222]/90 p-3 shadow-raised overflow-hidden">
       <div
         className="pointer-events-none absolute inset-0 opacity-20"
         style={{
@@ -45,7 +45,7 @@ export function PlatformTopologyGraph() {
 
       <svg
         viewBox="0 0 520 336"
-        className="w-full h-auto relative z-10"
+        className="w-full max-h-[195px] xl:max-h-[225px] h-auto relative z-10"
         role="img"
         aria-label="ZenOps Control Plane topology connecting Acme Corp, ZenDev, API Gateway, IRE Engine, and CMDB Graph"
       >
@@ -200,7 +200,7 @@ export function PlatformTopologyGraph() {
         </g>
       </svg>
 
-      <div className="mt-2 pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-[#94A3B8]">
+      <div className="mt-1.5 pt-1.5 border-t border-white/10 flex items-center justify-between text-[10px] text-[#94A3B8]">
         <span className="inline-flex items-center gap-1.5 font-mono">
           <span className="w-2 h-2 rounded-full bg-[#3EF2B5] animate-pulse motion-reduce:animate-none" />
           Topology: LIVE

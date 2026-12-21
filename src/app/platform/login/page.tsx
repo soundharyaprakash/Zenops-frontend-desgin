@@ -9,13 +9,13 @@ import {
   AlertTriangle,
   ArrowRight,
   Building2,
-  CheckCircle2,
   Eye,
   EyeOff,
   KeyRound,
-  Layers,
+  LayoutGrid,
   Lock,
-  ShieldCheck,
+  Mail,
+  Shield,
   Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -35,18 +35,18 @@ import { cn } from "@/lib/utils";
 const FEATURE_HIGHLIGHTS = [
   {
     icon: Building2,
-    title: "Multi-tenant lifecycle & isolation",
-    description: "Provision workspaces, enforce partition boundaries, and monitor SLA health.",
+    title: "Tenants & Plans",
+    colorClass: "text-[#4B8AFF]",
   },
   {
-    icon: Layers,
-    title: "Plans, entitlements & metering",
-    description: "Manage subscription tiers, CI quotas, and billing telemetry from one catalog.",
+    icon: LayoutGrid,
+    title: "Drag-and-drop Feature Catalog",
+    colorClass: "text-[#38BDF8]",
   },
   {
-    icon: ShieldCheck,
-    title: "Governed support & immutable audit",
-    description: "Run tenant diagnostics and inspect cross-plane administrative actions.",
+    icon: Shield,
+    title: "Single Admin role — full control-plane access",
+    colorClass: "text-[#3EF2B5]",
   },
 ];
 
@@ -156,9 +156,9 @@ export default function PlatformLoginPage() {
   }
 
   return (
-    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-[55fr_45fr] bg-app text-default font-sans">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden grid grid-cols-1 lg:grid-cols-[55fr_45fr] bg-app text-default font-sans">
       {/* Left: BrandPanel (55%) */}
-      <section className="relative flex flex-col justify-between bg-[#0B0F19] text-[#F8FAFC] p-6 sm:p-10 lg:p-12 overflow-hidden border-b lg:border-b-0 lg:border-r border-white/10">
+      <section className="relative flex flex-col justify-between bg-[#0B0F19] text-[#F8FAFC] p-5 sm:p-7 lg:px-10 lg:py-6 overflow-hidden border-b lg:border-b-0 lg:border-r border-white/10">
         {/* Subtle 36px CSS grid texture masked with radial fade */}
         <div
           className="pointer-events-none absolute inset-0"
@@ -179,54 +179,66 @@ export default function PlatformLoginPage() {
 
         {/* Top Logo */}
         <div className="relative z-10 flex items-center justify-between gap-4">
-          <Image
-            src="/brand/zenops-logo-dark.png"
-            alt="ZenOps Control Plane"
-            width={156}
-            height={36}
-            className="h-8 w-auto object-contain"
-            priority
-          />
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] font-mono text-[#CBD5E1]">
-            <Lock className="w-3 h-3 text-[#4B8AFF]" />
-            CONTROL PLANE
+          <div className="inline-flex items-center gap-2.5 select-none">
+            <Image
+              src="/brand/zenops-mark.svg"
+              alt="ZenOps Control Plane"
+              width={36}
+              height={36}
+              className="h-8 w-auto object-contain"
+              priority
+            />
+            <div className="flex flex-col leading-none">
+              <span className="text-[20px] font-bold tracking-tight">
+                <span className="text-white">Zen</span>
+                <span className="text-[#38BDF8]">Ops</span>
+              </span>
+              <span className="text-[7.5px] font-semibold tracking-[0.14em] text-[#94A3B8] uppercase mt-0.5">
+                Service Management Platform
+              </span>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] font-medium text-[#CBD5E1]">
+            <Shield className="w-3.5 h-3.5 text-[#4B8AFF]" />
+            Platform Plane
           </span>
         </div>
 
-        {/* Center: Topology + Headline + Features */}
-        <div className="relative z-10 my-8 space-y-7 max-w-xl">
-          <PlatformTopologyGraph />
-
-          <div className="space-y-3">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+        {/* Center: Headline + Subtitle + Features + Topology */}
+        <div className="relative z-10 my-3 space-y-3.5 max-w-xl">
+          <div className="space-y-1.5">
+            <h1 className="text-2xl sm:text-3xl xl:text-[32px] font-bold tracking-tight text-white leading-[1.15]">
               Control every tenant. One control plane.
             </h1>
-            <div className="space-y-2.5 pt-1">
-              {FEATURE_HIGHLIGHTS.map((feat) => {
-                const Icon = feat.icon;
-                return (
-                  <div key={feat.title} className="flex items-start gap-3">
-                    <div className="w-7 h-7 rounded-button-sm bg-white/5 border border-white/10 flex items-center justify-center shrink-0 mt-0.5">
-                      <Icon className="w-3.5 h-3.5 text-[#4B8AFF]" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold text-white">{feat.title}</p>
-                      <p className="text-xs text-[#94A3B8] leading-relaxed">
-                        {feat.description}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <p className="text-xs sm:text-[13px] text-[#94A3B8] leading-relaxed max-w-lg">
+              Organizations, plans and feature entitlements — isolated from every customer CMDB workspace.
+            </p>
           </div>
+
+          <div className="space-y-2">
+            {FEATURE_HIGHLIGHTS.map((feat) => {
+              const Icon = feat.icon;
+              return (
+                <div key={feat.title} className="flex items-center gap-2.5">
+                  <div className="w-6 h-6 rounded-md bg-white/5 border border-white/10 flex items-center justify-center shrink-0">
+                    <Icon className={cn("w-3.5 h-3.5", feat.colorClass)} />
+                  </div>
+                  <p className="text-xs font-medium text-[#E2E8F0]">{feat.title}</p>
+                </div>
+              );
+            })}
+          </div>
+
+          <PlatformTopologyGraph />
         </div>
 
         {/* Bottom Trust Strip */}
-        <div className="relative z-10 pt-4 border-t border-white/10 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-[#94A3B8]">
+        <div className="relative z-10 pt-3 border-t border-white/10 flex flex-wrap items-center gap-2 text-[11px] text-[#CBD5E1]">
           {TRUST_BADGES.map((badge) => (
-            <span key={badge} className="inline-flex items-center gap-1.5 font-mono">
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#3EF2B5]" />
+            <span
+              key={badge}
+              className="px-2.5 py-1 rounded-md bg-white/5 border border-white/10 font-mono"
+            >
               {badge}
             </span>
           ))}
@@ -234,7 +246,7 @@ export default function PlatformLoginPage() {
       </section>
 
       {/* Right: PlatformLoginForm (45%) */}
-      <section className="flex flex-col justify-between p-6 sm:p-10 lg:p-12 bg-app">
+      <section className="flex flex-col justify-between p-5 sm:p-7 lg:px-10 lg:py-6 bg-app">
         {/* Top bar: mobile logo + theme toggle */}
         <div className="flex items-center justify-between">
           <div className="lg:hidden">
@@ -253,23 +265,20 @@ export default function PlatformLoginPage() {
         </div>
 
         {/* Centered Form Card */}
-        <div className="w-full max-w-md mx-auto my-8">
-          <div className="rounded-card bg-surface border border-border shadow-card p-6 sm:p-8 space-y-6">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xl font-bold tracking-tight text-default">
-                  Platform Admin Sign In
+        <div className="w-full max-w-md mx-auto my-2 space-y-4">
+          <div className="rounded-card bg-surface border border-border shadow-card p-5 sm:p-6 space-y-4">
+            <div className="space-y-1">
+              <div className="flex items-start justify-between gap-2">
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-default leading-snug">
+                  Welcome back, Platform Admin
                 </h2>
                 {showDemoAuth && (
-                  <Lozenge appearance="subtle" variant="info" size="sm">
-                    <Sparkles className="w-3 h-3 mr-1 inline" />
+                  <Lozenge appearance="subtle" variant="info" size="sm" className="shrink-0 mt-0.5">
                     Demo mode
                   </Lozenge>
                 )}
               </div>
-              <p className="text-xs text-secondary">
-                Sign in to manage tenants, plans, billing, and platform audit logs.
-              </p>
+              <p className="text-xs text-muted">ZenOps staff only</p>
             </div>
 
             {error && (
@@ -282,9 +291,10 @@ export default function PlatformLoginPage() {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {/* Floating-label Email */}
+            <form onSubmit={handleSubmit} className="space-y-3.5">
+              {/* Work Email */}
               <div className="relative">
+                <Mail className="w-4 h-4 text-muted pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   id={emailId}
                   type="email"
@@ -292,12 +302,12 @@ export default function PlatformLoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder=" "
-                  className="peer w-full h-12 px-3.5 pt-4 pb-1 rounded-input bg-surface border border-border-strong text-sm text-default focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
+                  className="peer w-full h-12 pl-10 pr-3.5 pt-4 pb-1 rounded-input bg-surface border border-border text-sm text-default focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
                 />
                 <label
                   htmlFor={emailId}
                   className={cn(
-                    "pointer-events-none absolute left-3.5 transition-all duration-150 text-muted",
+                    "pointer-events-none absolute left-10 transition-all duration-150 text-muted",
                     "top-3.5 text-xs peer-focus:top-1.5 peer-focus:text-[10px] peer-focus:text-primary",
                     "peer-[:not(:placeholder-shown)]:top-1.5 peer-[:not(:placeholder-shown)]:text-[10px]"
                   )}
@@ -306,9 +316,10 @@ export default function PlatformLoginPage() {
                 </label>
               </div>
 
-              {/* Floating-label Password + Show/Hide + Caps Lock */}
+              {/* Password + Show/Hide + Caps Lock */}
               <div className="space-y-1.5">
                 <div className="relative">
+                  <Lock className="w-4 h-4 text-muted pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     id={passwordId}
                     type={showPassword ? "text" : "password"}
@@ -318,12 +329,12 @@ export default function PlatformLoginPage() {
                     onKeyDown={handleKeyEvent}
                     onKeyUp={handleKeyEvent}
                     placeholder=" "
-                    className="peer w-full h-12 pl-3.5 pr-10 pt-4 pb-1 rounded-input bg-surface border border-border-strong text-sm text-default focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
+                    className="peer w-full h-12 pl-10 pr-10 pt-4 pb-1 rounded-input bg-surface border border-border text-sm text-default focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
                   />
                   <label
                     htmlFor={passwordId}
                     className={cn(
-                      "pointer-events-none absolute left-3.5 transition-all duration-150 text-muted",
+                      "pointer-events-none absolute left-10 transition-all duration-150 text-muted",
                       "top-3.5 text-xs peer-focus:top-1.5 peer-focus:text-[10px] peer-focus:text-primary",
                       "peer-[:not(:placeholder-shown)]:top-1.5 peer-[:not(:placeholder-shown)]:text-[10px]"
                     )}
@@ -353,7 +364,7 @@ export default function PlatformLoginPage() {
               </div>
 
               {/* Remember device + Forgot password */}
-              <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center justify-between gap-2 text-xs pt-0.5">
                 <label
                   htmlFor={rememberId}
                   className="inline-flex items-center gap-2 text-secondary cursor-pointer select-none"
@@ -369,7 +380,7 @@ export default function PlatformLoginPage() {
                 </label>
 
                 <Link
-                  href="/forgot-password"
+                  href="/platform/forgot-password"
                   className="font-medium text-primary hover:underline"
                 >
                   Forgot password?
@@ -379,51 +390,47 @@ export default function PlatformLoginPage() {
               <Button
                 type="submit"
                 variant="primary"
-                className="w-full h-11 rounded-button"
+                className="w-full h-11 rounded-button border-0 text-white shadow-sm hover:opacity-95 transition-opacity"
+                style={{
+                  background: "linear-gradient(90deg, #1F6BFF 0%, #1692FF 55%, #06B6D4 100%)",
+                }}
                 isLoading={submitting}
                 rightIcon={<ArrowRight className="w-4 h-4" />}
               >
-                Sign in to Control Plane
+                Sign in to Platform Admin
               </Button>
             </form>
 
-            <div className="relative flex items-center py-1">
+            <div className="relative flex items-center py-0.5">
               <div className="flex-grow border-t border-border" />
-              <span className="px-3 text-[11px] uppercase tracking-wider text-muted">
-                or
+              <span className="px-3 text-[10.5px] uppercase tracking-wider text-muted">
+                OR
               </span>
               <div className="flex-grow border-t border-border" />
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <Button
                 type="button"
-                variant="outline"
-                className="w-full h-10 rounded-button"
-                leftIcon={<KeyRound className="w-4 h-4" />}
+                variant="secondary"
+                className="w-full h-10 rounded-button bg-sunken hover:bg-border/50 border border-border/60"
+                leftIcon={<KeyRound className="w-4 h-4 text-muted" />}
                 onClick={handleSso}
               >
                 Continue with SSO
               </Button>
 
               {showDemoAuth && (
-                <Button
+                <button
                   type="button"
-                  variant="secondary"
-                  className="w-full h-10 rounded-button"
-                  leftIcon={<Sparkles className="w-4 h-4 text-primary" />}
                   onClick={handleDemoAdmin}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-1 text-xs font-medium text-primary hover:underline transition-colors cursor-pointer"
                 >
-                  Continue as demo admin ({DEFAULT_DEMO_ADMIN.name})
-                </Button>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Continue as demo admin
+                </button>
               )}
             </div>
-
-            {showDemoAuth && (
-              <p className="text-[11px] text-center text-muted font-mono">
-                Demo: {DEFAULT_DEMO_ADMIN.email} · accepts any non-empty credentials
-              </p>
-            )}
 
             <div className="pt-4 border-t border-border/60 text-center text-xs text-muted">
               Not a platform admin?{" "}
@@ -435,16 +442,26 @@ export default function PlatformLoginPage() {
               </Link>
             </div>
           </div>
-        </div>
 
-        {/* Bottom footer */}
-        <div className="text-center text-[11px] text-muted flex items-center justify-center gap-2">
-          <span>&copy; 2026 ZenOps</span>
-          <span>&middot;</span>
-          <Link href="/login" className="hover:text-default transition-colors">
-            Tenant sign-in
-          </Link>
+          {/* Card Footer */}
+          <div className="text-center text-[11px] text-muted flex items-center justify-center gap-2">
+            <span>&copy; 2026 ZenOps</span>
+            <span>&middot;</span>
+            <Link href="/login" className="hover:text-default transition-colors">
+              Privacy
+            </Link>
+            <span>&middot;</span>
+            <Link href="/login" className="hover:text-default transition-colors">
+              Terms
+            </Link>
+            <span>&middot;</span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+              Status
+            </span>
+          </div>
         </div>
+        <div className="hidden lg:block" aria-hidden="true" />
       </section>
     </div>
   );

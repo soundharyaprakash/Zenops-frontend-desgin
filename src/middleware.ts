@@ -16,6 +16,9 @@ const PUBLIC_AUTH_PATHS = [
   "/accept-invite",
   "/logout",
   "/platform/login",
+  "/platform/forgot-password",
+  "/platform/verify-otp",
+  "/platform/reset-password",
 ];
 
 // Auth entry paths from which an already logged-in user is redirected to /dashboard (or safe ?next=)
@@ -69,9 +72,18 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 1b. Platform Admin plane isolation (/platform/* except /platform/login requires zenops_platform_session)
+  // 1b. Platform Admin plane isolation (/platform/* except public platform auth routes requires zenops_platform_session)
   if (pathname === "/platform" || pathname.startsWith("/platform/")) {
-    if (pathname === "/platform/login" || pathname.startsWith("/platform/login/")) {
+    if (
+      pathname === "/platform/login" ||
+      pathname.startsWith("/platform/login/") ||
+      pathname === "/platform/forgot-password" ||
+      pathname.startsWith("/platform/forgot-password/") ||
+      pathname === "/platform/reset-password" ||
+      pathname.startsWith("/platform/reset-password/") ||
+      pathname === "/platform/verify-otp" ||
+      pathname.startsWith("/platform/verify-otp/")
+    ) {
       return NextResponse.next();
     }
     const platformCookie = request.cookies.get("zenops_platform_session")?.value;

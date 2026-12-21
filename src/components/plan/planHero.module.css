@@ -1,0 +1,59 @@
+.enterpriseBorder {
+  position: relative;
+  background: linear-gradient(
+    135deg,
+    rgba(31, 107, 255, 0.45),
+    rgba(25, 200, 240, 0.45),
+    rgba(62, 242, 181, 0.45),
+    rgba(31, 107, 255, 0.45)
+  );
+  background-size: 240% 240%;
+  animation: auroraShift 10s ease infinite;
+}
+
+.enterpriseMesh {
+  background:
+    radial-gradient(circle at 12% 18%, rgba(31, 107, 255, 0.22), transparent 46%),
+    radial-gradient(circle at 86% 24%, rgba(25, 200, 240, 0.18), transparent 44%),
+    radial-gradient(circle at 62% 88%, rgba(62, 242, 181, 0.16), transparent 48%);
+}
+
+.particleOne {
+  animation: particleFloat 7s ease-in-out infinite;
+}
+
+.particleTwo {
+  animation: particleFloat 9s ease-in-out infinite reverse;
+}
+
+@keyframes auroraShift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes particleFloat {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translateY(-6px) scale(1.15);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enterpriseBorder,
+  .particleOne,
+  .particleTwo {
+    animation: none;
+  }
+}

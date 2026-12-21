@@ -333,6 +333,12 @@ export function Sidebar({
           },
         ]
       : []),
+    {
+      name: "Plan & Add-ons",
+      href: "/plan-addons",
+      icon: Sparkles,
+      active: pathname.startsWith("/plan-addons"),
+    },
   ];
 
   const isAnyAdvancedActive = advancedItems.some((item) => item.active);

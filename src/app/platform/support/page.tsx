@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Clock, History, Inbox, Plus, RotateCcw, Shield, UserCheck } from "lucide-react";
+import { Clock, History, Inbox, MessageSquarePlus, Plus, RotateCcw, Shield, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Tabs } from "@/components/ui/Tabs";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -16,6 +16,8 @@ import { AccessWizard } from "@/components/platform/support/AccessWizard";
 import { SessionCard } from "@/components/platform/support/SessionCard";
 import { RoleRequestsList } from "@/components/platform/support/RoleRequestsList";
 import { SupportHistory } from "@/components/platform/support/SupportHistory";
+import { CustomerRequestsTab } from "@/components/platform/support/customer-requests/CustomerRequestsTab";
+import { useAllCustomerRequests } from "@/lib/plan/requests-store";
 
 export default function PlatformSupportPage() {
   const { showToast } = useCMDB();
@@ -30,6 +32,7 @@ export default function PlatformSupportPage() {
     resetMockData,
   } = useSupport();
   const { tenants, hydrated: tenantsHydrated } = usePlatformTenants();
+  const { requests: customerRequests } = useAllCustomerRequests();
 
   const [activeTab, setActiveTab] = useState("requests");
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
@@ -39,6 +42,9 @@ export default function PlatformSupportPage() {
   const selectedRequest = requests.find((r) => r.id === selectedRequestId) || null;
   const pendingCount = requests.filter((r) => r.status === "pending").length;
   const roleCount = requests.filter((r) => r.type === "role_escalation").length;
+  const openCustomerReqCount = customerRequests.filter((r) =>
+    ["submitted", "in_review", "quoted", "approved"].includes(r.status)
+  ).length;
 
   if (!hydrated) {
     return (
@@ -123,6 +129,12 @@ export default function PlatformSupportPage() {
             label: "History",
             icon: <History className="w-3.5 h-3.5" />,
           },
+          {
+            id: "customer_requests",
+            label: "Customer requests",
+            count: openCustomerReqCount,
+            icon: <MessageSquarePlus className="w-3.5 h-3.5" />,
+          },
         ]}
       />
 
@@ -180,6 +192,10 @@ export default function PlatformSupportPage() {
             showToast("success", "History exported", `${count} support records exported to CSV.`)
           }
         />
+      )}
+
+      {activeTab === "customer_requests" && (
+        <CustomerRequestsTab tenants={tenants} />
       )}
 
       {/* Request Detail Drawer */}

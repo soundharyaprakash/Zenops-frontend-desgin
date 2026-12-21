@@ -78,6 +78,105 @@ export function getManagedTenantByNameOrId(nameOrId: string): Tenant | undefined
   );
 }
 
+export function grantTenantFeatureOverride(
+  tenantId: string,
+  featureKey: string,
+  reason: string,
+  approvedBy = "Self-serve Checkout"
+): boolean {
+  const current = readStateFromStorage();
+  const target = current.tenants.find((t) => t.id === tenantId);
+  if (!target) return false;
+
+  const existingOverrides = Array.isArray(target.overrides) ? target.overrides : [];
+  const filtered = existingOverrides.filter((o) => o.feature !== featureKey);
+  const nextOverrides = [
+    ...filtered,
+    {
+      feature: featureKey,
+      effect: "grant" as const,
+      reason,
+      approvedBy,
+    },
+  ];
+
+  const evt = buildAuditEvent({
+    tenantId: target.id,
+    tenantName: target.name,
+    action: "feature.toggled",
+    summary: `Granted add-on feature: ${featureKey}`,
+    beforeValue: "Not granted",
+    afterValue: "Granted (add-on)",
+    reason,
+  });
+
+  writeStateToStorage({
+    tenants: current.tenants.map((t) =>
+      t.id === tenantId ? { ...t, overrides: nextOverrides } : t
+    ),
+    auditEvents: [evt, ...current.auditEvents],
+  });
+
+  appendPlatformAuditEvent({
+    module: "tenants",
+    action: "feature.toggled",
+    target: target.name,
+    tenantId: target.id,
+    tenantName: target.name,
+    summary: `Granted add-on feature ${featureKey} via customer checkout`,
+    afterValue: "Granted",
+    severity: "notice",
+  });
+
+  return true;
+}
+
+export function upgradeTenantPlan(
+  tenantId: string,
+  nextPlan: TenantPlan,
+  resetQuotaToPlanDefault = true
+): boolean {
+  const current = readStateFromStorage();
+  const target = current.tenants.find((t) => t.id === tenantId);
+  if (!target || target.plan === nextPlan) return false;
+
+  const oldPlanName = PLAN_CATALOG[target.plan].name;
+  const newPlanName = PLAN_CATALOG[nextPlan].name;
+  const nextLimit = resetQuotaToPlanDefault
+    ? PLAN_CATALOG[nextPlan].defaultCiLimit
+    : target.ciLimit;
+
+  const evt = buildAuditEvent({
+    tenantId: target.id,
+    tenantName: target.name,
+    action: "plan.changed",
+    summary: `Upgraded subscription plan from ${oldPlanName} to ${newPlanName}`,
+    beforeValue: `${oldPlanName} (${target.ciLimit.toLocaleString()} CIs)`,
+    afterValue: `${newPlanName} (${nextLimit.toLocaleString()} CIs)`,
+  });
+
+  writeStateToStorage({
+    tenants: current.tenants.map((t) =>
+      t.id === tenantId ? { ...t, plan: nextPlan, ciLimit: nextLimit } : t
+    ),
+    auditEvents: [evt, ...current.auditEvents],
+  });
+
+  appendPlatformAuditEvent({
+    module: "tenants",
+    action: "plan.changed",
+    target: target.name,
+    tenantId: target.id,
+    tenantName: target.name,
+    summary: `Customer upgraded plan from ${oldPlanName} to ${newPlanName}`,
+    beforeValue: oldPlanName,
+    afterValue: newPlanName,
+    severity: "notice",
+  });
+
+  return true;
+}
+
 function getActorName(): string {
   return getPlatformSession()?.name || "Aisha Rahman";
 }

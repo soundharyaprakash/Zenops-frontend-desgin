@@ -19,7 +19,7 @@ export { getInvoiceTotal };
 import type { Invoice, InvoiceLineItem, InvoiceStatus } from "./invoice-types";
 
 export const INVOICES_STORAGE_KEY = "zenops_platform_invoices_v1";
-const INVOICES_SYNC_EVENT = "zenops:platform-invoices-updated";
+export const INVOICES_SYNC_EVENT = "zenops:platform-invoices-updated";
 
 function getActorName(): string {
   return getPlatformSession()?.name || "Aisha Rahman";
@@ -74,6 +74,73 @@ function writeInvoicesToStorage(invoices: Invoice[]) {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(INVOICES_SYNC_EVENT));
   }
+}
+
+export function listStoredInvoices(): Invoice[] {
+  return readInvoicesFromStorage();
+}
+
+export function recordPaidSelfServeInvoice(input: {
+  tenantId: string;
+  tenantName: string;
+  period: string;
+  issueDate: string;
+  dueDate: string;
+  currency: CurrencyCode;
+  lineItems: InvoiceLineItem[];
+  note?: string;
+}): Invoice {
+  const actor = "Self-serve Checkout";
+  const nowIso = new Date().toISOString();
+  const current = readInvoicesFromStorage();
+  const [yrStr, moStr] = input.period.split("-");
+  const yr = Number(yrStr) || new Date().getFullYear();
+  const moIdx = (Number(moStr) || 1) - 1;
+  const id = nextInvoiceId(current, yr, moIdx);
+  const totals = computeInvoiceTotals(input.lineItems, input.currency);
+
+  const created: Invoice = {
+    id,
+    tenantId: input.tenantId,
+    tenantName: input.tenantName,
+    period: input.period,
+    issueDate: input.issueDate,
+    dueDate: input.dueDate,
+    paidDate: input.issueDate,
+    status: "paid",
+    currency: input.currency,
+    lineItems: input.lineItems,
+    subtotal: totals.subtotal,
+    tax: totals.tax,
+    total: totals.total,
+    notes: input.note?.trim() || undefined,
+    source: "manual",
+    locked: true,
+    history: [
+      {
+        at: nowIso,
+        actor,
+        action: "invoice.paid",
+        to: "paid",
+        note: input.note?.trim() || "Paid via self-serve checkout",
+      },
+    ],
+  };
+
+  writeInvoicesToStorage([created, ...current]);
+
+  appendPlatformAuditEvent({
+    module: "billing",
+    action: "invoice.created",
+    target: `${input.tenantName} (${created.id})`,
+    tenantId: input.tenantId,
+    tenantName: input.tenantName,
+    summary: `Paid ${input.currency} invoice ${created.id} for ${input.period} (${totals.total.toLocaleString()})`,
+    afterValue: `paid · ${totals.total} ${input.currency}`,
+    severity: "notice",
+  });
+
+  return created;
 }
 
 export interface CreateInvoiceInput {

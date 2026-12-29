@@ -63,6 +63,7 @@ export function middleware(request: NextRequest) {
   // 1. Allow static resources, brand assets, Next internals and API routes
   if (
     pathname.startsWith("/_next") ||
+    pathname.startsWith("/incidents-static/") ||
     pathname.startsWith("/brand") ||
     pathname.startsWith("/api/auth") ||
     pathname === "/favicon.ico" ||

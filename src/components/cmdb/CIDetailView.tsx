@@ -67,6 +67,8 @@ import { TrustScoreRing } from "@/components/ui/TrustScoreRing";
 import { CIRetireModal } from "@/components/cmdb/CIRetireModal";
 import { CI360DependencyGraph } from "@/components/cmdb/graph/ci360/CI360DependencyGraph";
 import { useCMDB } from "@/context/cmdb-context";
+import { resolveTenantId } from "@/lib/attestation/selectors";
+import { useOpenIncidentsForCI } from "@/lib/itsm/useOpenIncidentsForCI";
 import { useDisplayCurrency } from "@/lib/currency/currency-context";
 import { cn } from "@/lib/utils";
 import { useTimezone } from "@/lib/timezone/timezone-context";
@@ -107,6 +109,11 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
   const { locationsById } = useLocationFilter();
   const { formatDisplayMoney } = useDisplayCurrency();
   const resolvedLocation = resolveCILocation(ci, locationsById);
+  const isZenDev = resolveTenantId(activeTenant) === "CMP_1001_ZENDEV";
+  const { status: incidentStatus, incidents: openIncidents } = useOpenIncidentsForCI(
+    ci.id,
+    isZenDev
+  );
 
   // Sync when prop updates
   React.useEffect(() => {
@@ -166,7 +173,7 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
       id: "itsm",
       label: "Related ITSM",
       icon: <FileText className="w-3.5 h-3.5" />,
-      badge: 4,
+      badge: isZenDev ? openIncidents.length : 4,
     },
     {
       id: "financial",
@@ -446,32 +453,116 @@ export function CIDetailView({ ci: initialCI }: CIDetailViewProps) {
           {/* TAB 3: Related ITSM Records */}
           {activeTab === "itsm" && (
             <div className="space-y-4 animate-in fade-in duration-100">
+              {isZenDev && (
+                <Card className="bg-surface border-border">
+                  <CardHeader>
+                    <div>
+                      <CardTitle className="text-xs">Open Incidents</CardTitle>
+                      <CardDescription className="text-xs">
+                        Live incidents linked to {ci.id} (excludes resolved, closed and cancelled)
+                      </CardDescription>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    {incidentStatus === "idle" ? (
+                      <div className="p-4 text-xs text-text-muted">
+                        Loading open incidents...
+                      </div>
+                    ) : incidentStatus === "missing" ? (
+                      <div className="p-4 text-xs text-text-muted">
+                        No incident data found yet. Open Incident Management first to load incidents.
+                      </div>
+                    ) : openIncidents.length === 0 ? (
+                      <div className="p-4 text-xs text-text-muted">
+                        No open incidents linked to this CI.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-border/60 text-xs">
+                        {openIncidents.map((inc) => {
+                          const priorityAppearance = inc.priority === 1 ? "bold" : "subtle";
+                          const priorityVariant =
+                            inc.priority === 1
+                              ? "danger"
+                              : inc.priority === 2
+                              ? "warning"
+                              : inc.priority === 3
+                              ? "info"
+                              : "neutral";
+                          const priorityLabel = `P${inc.priority}`;
+                          const stateKey = inc.state.toLowerCase();
+                          const stateVariant =
+                            stateKey === "on hold"
+                              ? "warning"
+                              : stateKey === "in progress"
+                              ? "info"
+                              : "neutral";
+                          const incidentHref = `/incidents/${encodeURIComponent(inc.id)}`;
+
+                          return (
+                            <div
+                              key={inc.id}
+                              className="p-3.5 flex items-center justify-between gap-3 hover:bg-sunken/40 transition-colors"
+                            >
+                              <div className="min-w-0 flex items-center gap-2">
+                                <Lozenge appearance={priorityAppearance} variant={priorityVariant}>
+                                  {priorityLabel}
+                                </Lozenge>
+                                <a
+                                  href={incidentHref}
+                                  className="font-mono font-bold text-primary hover:underline shrink-0"
+                                >
+                                  {inc.number}
+                                </a>
+                                <span className="text-text-muted shrink-0">&bull;</span>
+                                <a
+                                  href={incidentHref}
+                                  className="font-medium text-text-default hover:underline truncate"
+                                >
+                                  {inc.title}
+                                </a>
+                              </div>
+                              <Lozenge appearance="subtle" variant={stateVariant} className="shrink-0">
+                                {inc.state}
+                              </Lozenge>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
               <Card className="bg-surface border-border">
                 <CardHeader>
                   <div>
-                    <CardTitle className="text-xs">Active Incidents, Changes & Problems</CardTitle>
+                    <CardTitle className="text-xs">
+                      {isZenDev ? "Problems, Changes & Requests" : "Active Incidents, Changes & Problems"}
+                    </CardTitle>
                     <CardDescription className="text-xs">Cross-module operational linkage for {ci.id}</CardDescription>
                   </div>
                 </CardHeader>
                 <CardContent className="p-0">
                   <div className="divide-y divide-border/60 text-xs">
-                    {/* Record 1 */}
-                    <div className="p-3.5 flex items-center justify-between hover:bg-sunken/40 transition-colors">
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <Lozenge appearance="bold" variant="danger">
-                            P1 - CRITICAL
-                          </Lozenge>
-                          <span className="font-mono font-bold text-text-default">INC-1042</span>
-                          <span className="text-text-muted">&bull;</span>
-                          <span className="font-medium text-text-default">High CPU saturation on primary node</span>
+                    {/* Record 1 (non-ZenDev fallback only; ZenDev uses live Open Incidents above) */}
+                    {!isZenDev && (
+                      <div className="p-3.5 flex items-center justify-between hover:bg-sunken/40 transition-colors">
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <Lozenge appearance="bold" variant="danger">
+                              P1 - CRITICAL
+                            </Lozenge>
+                            <span className="font-mono font-bold text-text-default">INC-1042</span>
+                            <span className="text-text-muted">&bull;</span>
+                            <span className="font-medium text-text-default">High CPU saturation on primary node</span>
+                          </div>
+                          <p className="text-[11px] text-text-muted">Reported 22m ago &bull; Assigned to Platform Eng</p>
                         </div>
-                        <p className="text-[11px] text-text-muted">Reported 22m ago &bull; Assigned to Platform Eng</p>
+                        <Lozenge appearance="subtle" variant="danger">
+                          In Triage
+                        </Lozenge>
                       </div>
-                      <Lozenge appearance="subtle" variant="danger">
-                        In Triage
-                      </Lozenge>
-                    </div>
+                    )}
 
                     {/* Record 2 */}
                     <div className="p-3.5 flex items-center justify-between hover:bg-sunken/40 transition-colors">

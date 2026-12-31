@@ -63,6 +63,7 @@ export function middleware(request: NextRequest) {
   // 1. Allow static resources, brand assets, Next internals and API routes
   if (
     pathname.startsWith("/_next") ||
+    pathname.startsWith("/incidents-static/") ||
     pathname.startsWith("/brand") ||
     pathname.startsWith("/api/auth") ||
     pathname === "/favicon.ico" ||
@@ -114,6 +115,23 @@ export function middleware(request: NextRequest) {
     // Allow public auth routes (e.g. /login, /register, /forgot-password, /verify-otp, /reset-password, /accept-invite, /logout)
     if (isPublicAuthPath) {
       return NextResponse.next();
+    }
+
+    // Next.js 14 strips RSC, Next-Router-State-Tree, Next-Router-Prefetch (and `_rsc`)
+    // before middleware runs (see next/dist/server/web/adapter.js FLIGHT_PARAMETERS).
+    // Detect non-document (RSC/fetch) requests via Sec-Fetch-* / Accept headers and return
+    // 401 so the client router performs a full-page (MPA) navigation to the protected URL,
+    // which then receives the normal 307 redirect to /login?next=... without ChunkLoadError.
+    const accept = (request.headers.get("accept") || "").toLowerCase();
+    const secFetchDest = (request.headers.get("sec-fetch-dest") || "").toLowerCase();
+    const secFetchMode = (request.headers.get("sec-fetch-mode") || "").toLowerCase();
+    const isDocumentNavigation =
+      secFetchMode === "navigate" ||
+      secFetchDest === "document" ||
+      (accept.includes("text/html") && secFetchMode !== "cors");
+
+    if (!isDocumentNavigation) {
+      return new NextResponse(null, { status: 401 });
     }
 
     // Redirect protected routes to /login with encoded next target

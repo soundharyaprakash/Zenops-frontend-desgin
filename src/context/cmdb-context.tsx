@@ -74,6 +74,11 @@ import {
 import { can, validateFourEyesApprover } from "@/lib/rbac/policy";
 import { mergeTest2Relationships } from "@/lib/cmdb/seed-test2-relationships";
 import {
+  INCIDENT_SEED_CIS,
+  mergeIncidentRelationships,
+  mergeIncidentSeedCIs,
+} from "@/lib/cmdb/seed-incident-cis";
+import {
   INITIAL_CIS,
   INITIAL_RELATIONSHIPS,
   INITIAL_DISCOVERY_SOURCES,
@@ -843,6 +848,8 @@ export function CMDBProvider({
     const locationsKey = `${STORAGE_KEY_PREFIX}locations_${tenantSlug}`;
     const migrationKey = `${STORAGE_KEY_PREFIX}loc_migration_${tenantSlug}`;
     const seedVersionKey = `${tenantKey}_seed_v`;
+    const incCisSeededKey = `${STORAGE_KEY_PREFIX}inc_cis_seeded_${tenantSlug}`;
+    const incRelsMergedKey = `${STORAGE_KEY_PREFIX}inc_rels_merged_${tenantSlug}`;
 
     // Check TenantCmdbStore bundle first (provisioned demo or empty workspaces; never built-in tenants)
     const managedList = listManagedTenants();
@@ -968,13 +975,26 @@ export function CMDBProvider({
         if (seedVersion !== "3") {
           CMDBService.fetchCIs(activeTenant).then((seededCIs) => {
             if (!isCurrent) return;
+            const incSeedIdSet = new Set(INCIDENT_SEED_CIS.map((c) => c.id));
             const existingIds = new Set(hydrated.map((c) => c.id));
             const existingNames = new Set(hydrated.map((c) => c.name.trim().toLowerCase()));
             const missingSeeded = (seededCIs || []).filter(
-              (c) => !existingIds.has(c.id) && !existingNames.has(c.name.trim().toLowerCase())
+              (c) =>
+                !incSeedIdSet.has(c.id) &&
+                !existingIds.has(c.id) &&
+                !existingNames.has(c.name.trim().toLowerCase())
             );
+            let combinedList =
+              missingSeeded.length > 0 ? [...hydrated, ...missingSeeded] : hydrated;
+            if (
+              activeTenant === "ZenDev Software Technologies" &&
+              safeGetItem(incCisSeededKey) !== "1"
+            ) {
+              combinedList = mergeIncidentSeedCIs(combinedList).cis;
+              safeSetItem(incCisSeededKey, "1");
+            }
             const nextList = backfillCISources(
-              missingSeeded.length > 0 ? [...hydrated, ...missingSeeded] : hydrated,
+              combinedList,
               stagingRecordsData as unknown as StagingDiscoveryRecord[],
               INITIAL_DISCOVERY_SOURCES
             );
@@ -984,6 +1004,14 @@ export function CMDBProvider({
           return () => {
             isCurrent = false;
           };
+        }
+
+        if (
+          activeTenant === "ZenDev Software Technologies" &&
+          safeGetItem(incCisSeededKey) !== "1"
+        ) {
+          hydrated = mergeIncidentSeedCIs(hydrated).cis;
+          safeSetItem(incCisSeededKey, "1");
         }
 
         applyTenantMigration(hydrated);
@@ -1001,6 +1029,10 @@ export function CMDBProvider({
     CMDBService.fetchCIs(activeTenant).then((tenantCIs) => {
       if (isCurrent && tenantCIs) {
         safeSetItem(seedVersionKey, "3");
+        if (activeTenant === "ZenDev Software Technologies") {
+          safeSetItem(incCisSeededKey, "1");
+          safeSetItem(incRelsMergedKey, "1");
+        }
         applyTenantMigration(tenantCIs);
       }
     });
@@ -1071,6 +1103,7 @@ export function CMDBProvider({
     const tenantSlug = activeTenant.replace(/\s+/g, "_");
     const relsKey = `${STORAGE_KEY_PREFIX}rels_${tenantSlug}`;
     const test2MergedKey = `${STORAGE_KEY_PREFIX}test2_rels_merged_${tenantSlug}`;
+    const incRelsMergedKey = `${STORAGE_KEY_PREFIX}inc_rels_merged_${tenantSlug}`;
 
     const storedRels = safeGetJson<CIRelationship[] | null>(
       relsKey,
@@ -1080,6 +1113,9 @@ export function CMDBProvider({
 
     if (!storedRels) {
       const seeded = getSeedRelationshipsForTenant(activeTenant, currentCis);
+      if (activeTenant === "ZenDev Software Technologies") {
+        safeSetItem(incRelsMergedKey, "1");
+      }
       if (
         activeTenant === "ZenDev Software Technologies" &&
         currentCis.some((c) => c.name.startsWith("TEST2-") && !c.name.startsWith("TEST2-BS-"))
@@ -1103,6 +1139,14 @@ export function CMDBProvider({
       if (hasTest2Infra || resolvedRels.length > storedRels.length) {
         safeSetItem(test2MergedKey, "1");
       }
+    }
+
+    if (
+      activeTenant === "ZenDev Software Technologies" &&
+      safeGetItem(incRelsMergedKey) !== "1"
+    ) {
+      resolvedRels = mergeIncidentRelationships(resolvedRels, currentCis);
+      safeSetItem(incRelsMergedKey, "1");
     }
 
     setRelationships(resolvedRels);

@@ -5,6 +5,7 @@ import {
   Boxes,
   Cloud,
   Database,
+  Laptop,
   Layers,
   Network,
   Radio,
@@ -81,6 +82,8 @@ function renderClassIcon(ciClass: CIClass, color: string) {
       return <Radio {...props} />;
     case "Security Devices":
       return <Shield {...props} />;
+    case "Endpoint":
+      return <Laptop {...props} />;
     case "Business Service":
     case "Service Offering":
       return <Layers {...props} />;

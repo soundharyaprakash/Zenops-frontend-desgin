@@ -76,6 +76,14 @@ export const CLASS_HIERARCHY_TREE: readonly ClassSchemaNode[] = [
             directCiClasses: ["Security Devices"],
             attributes: ["ip_address", "firmware_version", "security_zone", "policy_profile"],
           },
+          {
+            id: "cmdb_ci_endpoint",
+            className: "cmdb_ci_endpoint",
+            label: "Endpoint Devices",
+            path: "cmdb_ci > cmdb_ci_hardware > cmdb_ci_endpoint",
+            directCiClasses: ["Endpoint"],
+            attributes: ["hostname", "os", "os_version", "serial_number", "asset_tag", "assigned_to", "location"],
+          },
         ],
       },
       {

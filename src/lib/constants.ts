@@ -13,6 +13,7 @@ export const CI_CLASSES: CIClass[] = [
   "Application",
   "Network Device",
   "Security Devices",
+  "Endpoint",
   "Cloud Resource",
   "SaaS Subscription",
   "Business Service",

@@ -8,6 +8,7 @@ export type CIClass =
   | "Network"
   | "Cloud Resource"
   | "Storage"
+  | "Endpoint"
   | "SaaS Subscription"
   | "Business Service"
   | "Service Offering";

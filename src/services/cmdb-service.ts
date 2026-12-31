@@ -28,6 +28,7 @@ import stagingRecordsData from "../data/staging-records.json";
 import { backfillCISources } from "../lib/discovery/sourceSelectors";
 import { backfillTenantLocations, normalizeCILocation } from "../lib/cmdb/locations";
 import { TEST2_BUSINESS_SERVICE_CIS } from "../lib/cmdb/seed-test2-relationships";
+import { mergeIncidentSeedCIs } from "../lib/cmdb/seed-incident-cis";
 import { buildSeededCampaignsForTenant } from "../lib/attestation/seed";
 import { resolveTenantId } from "../lib/attestation/selectors";
 import {
@@ -119,8 +120,9 @@ export class CMDBService {
         combined.push(bs);
       }
     });
+    const withIncidentCIs = mergeIncidentSeedCIs(combined).cis;
     return backfillTenantLocations(
-      backfillCISources(combined, stagingList, INITIAL_DISCOVERY_SOURCES),
+      backfillCISources(withIncidentCIs, stagingList, INITIAL_DISCOVERY_SOURCES),
       "CMP_1001_ZENDEV"
     );
   }
